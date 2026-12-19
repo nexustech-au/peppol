@@ -1,0 +1,130 @@
+{
+  "$comment": "Converter test vector for @nexustech/au-einvoice. CC0-1.0: no rights reserved. Every party, number and address is fictitious; the ABNs are valid check-digit examples.",
+  "license": "CC0-1.0",
+  "name": "lines-base-quantity",
+  "description": "Prices for a base quantity (ibt-149, ibt-150): 250 screws at 12.00 per 100 is 30.00; 48 rolls at 36.00 per 24 is 72.00, its base quantity unit taken from the line; 300 cable ties at 15.00 with a base quantity of 100 and no price get the price 5.00 per 100.",
+  "covers": ["ibt-129", "ibt-130", "ibt-131", "ibt-146", "ibt-149", "ibt-150"],
+  "document": {
+    "$schema": "https://bookkee.dev/schema/invoice/v1",
+    "bookkee": "0.2",
+    "type": "invoice",
+    "currency": "AUD",
+    "number": "INV-1011",
+    "issue_date": "2026-11-28",
+    "due_date": "2026-12-28",
+    "supplier": {
+      "name": "Harbour Office Supplies Pty Ltd",
+      "tax_id": {
+        "scheme": "AU:ABN",
+        "value": "51824753556"
+      },
+      "address": {
+        "lines": ["12 Wharf St"],
+        "locality": "Pyrmont",
+        "region": "NSW",
+        "postcode": "2009",
+        "country": "AU"
+      }
+    },
+    "buyer": {
+      "name": "Example Cafe Pty Ltd",
+      "tax_id": {
+        "scheme": "AU:ABN",
+        "value": "99000000032"
+      },
+      "address": {
+        "lines": ["3 Bay Rd"],
+        "locality": "Pyrmont",
+        "region": "NSW",
+        "postcode": "2009",
+        "country": "AU"
+      }
+    },
+    "lines": [
+      {
+        "description": "Timber screws 8g × 30 mm",
+        "item": {
+          "name": "Timber screws"
+        },
+        "quantity": "250",
+        "unit_code": "EA",
+        "unit_price": "12.00",
+        "base_quantity": "100",
+        "base_unit_code": "EA",
+        "tax": {
+          "category": "GST",
+          "rate": "standard",
+          "percent": "10"
+        },
+        "net": "30.00"
+      },
+      {
+        "description": "Paper towel rolls",
+        "item": {
+          "name": "Paper towel"
+        },
+        "quantity": "48",
+        "unit_code": "EA",
+        "unit_price": "36.00",
+        "base_quantity": "24",
+        "tax": {
+          "category": "GST",
+          "rate": "standard",
+          "percent": "10"
+        },
+        "net": "72.00"
+      },
+      {
+        "description": "Cable ties 200 mm",
+        "item": {
+          "name": "Cable ties"
+        },
+        "quantity": "300",
+        "unit_code": "EA",
+        "base_quantity": "100",
+        "tax": {
+          "category": "GST",
+          "rate": "standard",
+          "percent": "10"
+        },
+        "net": "15.00"
+      }
+    ],
+    "taxes": [
+      {
+        "category": "GST",
+        "rate": "standard",
+        "percent": "10",
+        "base": "117.00",
+        "amount": "11.70"
+      }
+    ],
+    "totals": {
+      "lines": "117.00",
+      "net": "117.00",
+      "tax": "11.70",
+      "total": "128.70",
+      "due": "128.70"
+    }
+  },
+  "expect": {
+    "ok": true,
+    "derived": [
+      "ibt-010",
+      "ibt-030",
+      "ibt-034",
+      "ibt-047",
+      "ibt-049",
+      "ibt-126",
+      "ibt-126",
+      "ibt-126",
+      "ibt-146",
+      "ibt-150",
+      "ibt-150"
+    ],
+    "warnings": []
+  },
+  "options": {
+    "target": "pint-aunz@1.1.4"
+  }
+}

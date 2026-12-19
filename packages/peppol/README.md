@@ -114,6 +114,7 @@ if (result.ok) {
 | Unit code (ibt-130)                   | The printed unit ("Hrs" is `HUR`), else `EA`.                                                                       |
 | Item name (ibt-153)                   | The line description.                                                                                               |
 | Quantity and price (ibt-129, ibt-146) | A line with only an amount is 1 (or -1) at that amount. A price is the net over the quantity.                       |
+| Base quantity unit (ibt-150)          | The line's unit code.                                                                                               |
 | Tax breakdown (ibg-23)                | One row per category and rate from the line nets, when the document has none.                                       |
 | Sum of lines (ibt-106)                | The line nets.                                                                                                      |
 | Tax total (ibt-110)                   | The tax breakdown.                                                                                                  |
@@ -121,6 +122,24 @@ if (result.ok) {
 | GST-exclusive amounts                 | With `totals.prices_include_tax`, each line net and price, worked out at the line's rate. See below.                |
 
 A derived price takes the fewest decimals, from 2 to 6, for which quantity × price is within 0.02 of the net. A negative price becomes a positive price on a negative quantity.
+
+#### Prices for a base quantity
+
+A price can be for more than one unit: 12.00 per 100 screws. Give the line a `base_quantity` (ibt-149), and optionally its `base_unit_code` (ibt-150), which must be the line's `unit_code`:
+
+```ts
+const line = {
+  description: "Timber screws",
+  quantity: "250",
+  unit_code: "EA",
+  unit_price: "12.00",
+  base_quantity: "100",
+  net: "30.00",
+  tax: { category: "GST", rate: "standard", percent: "10" },
+};
+```
+
+`toUbl` writes it as `cac:Price/cbc:BaseQuantity`, and `toJson` reads it back. The line net is then quantity × price ÷ base quantity (here 250 × 12.00 ÷ 100 = 30.00), and a derived price is the net × the base quantity ÷ the quantity. No base quantity means 1. A base quantity of zero or below is refused (ibr-087), as is a base quantity unit that isn't the line's unit (ibr-088). A base quantity needs a quantity.
 
 #### GST-inclusive invoices
 
@@ -195,7 +214,7 @@ Each refusal has a `rule`, a `reason`, the JSON `pointers` it's about, and a `ki
 
 | `reason`                                                             | `kind`            | When                                                                                                                                      |
 | -------------------------------------------------------------------- | ----------------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
-| `arithmetic`                                                         | `invoice_invalid` | A totals formula fails beyond the PINT tolerance: the supplier's own arithmetic.                                                          |
+| `arithmetic`                                                         | `invoice_invalid` | A totals or line net formula fails beyond the PINT tolerance: the supplier's own arithmetic.                                              |
 | `missing_term`                                                       | `structural`      | A required term is missing and can't be derived.                                                                                          |
 | `missing_tax_category`                                               | `structural`      | A line, allowance or charge has no category, and nothing on the document gives one.                                                       |
 | `gst_split_unknown`                                                  | `structural`      | The GST decision table gives no category: a GST amount that isn't 10% of the net, or "includes GST" with GST-free lines. Held for review. |
@@ -238,6 +257,7 @@ if (result.ok) {
 It is tolerant. It warns instead of failing:
 
 - `W_ARITH_TOTAL`: the totals don't add up.
+- `W_ARITH_LINE`: a line net isn't quantity × price ÷ base quantity + charges − allowances, within 0.02 (aligned-ibrp-053).
 - `W_GST_RATE`: a standard-rated line from an Australian seller isn't at 10%.
 - `W_TAX_CATEGORY`: a tax category PINT A-NZ doesn't use. It's kept as `rate: "other"` with its `code`.
 - `W_SELF_BILLING`: a self-billed document. It can be read but not written back.
@@ -353,14 +373,14 @@ Pass `maxBytes`, `maxDepth` or `maxElements` to `toJson` to change the limits. E
 - **`check`**: PINT A-NZ rule aligned-ibrp-053, the same in 1.1.3 and 1.1.4. A line's net must be within 0.02 of quantity × price ÷ base quantity + line charges − line allowances. The arithmetic is exact decimal with no rounding, and the base quantity defaults to 1. Each case gives the `quantity`, `price`, optional `base_quantity`, `allowances` and `charges`, the `net`, and whether it should `pass`.
 - **`price`**: the quantity and price `toUbl` writes for a GST-exclusive line. Each case gives the Bookkee `line` and what is `written`:
   - an amount-only line gets quantity 1, or −1 for a negative amount;
-  - a line with no price gets the gross ÷ the quantity, at the fewest decimals from 2 to 6 that meet aligned-ibrp-053;
+  - a line with no price gets the gross × the base quantity ÷ the quantity, at the fewest decimals from 2 to 6 that meet aligned-ibrp-053;
   - a negative price moves its sign to the quantity;
   - a printed price is kept.
 
 The expected results were worked out independently with exact fractions. Two sets of tests keep the file honest:
 
 - the Rust crate's tests run every `check` case, and every written `price` line, through the official Schematron on both releases;
-- this package's tests run every `price` case through `toUbl`.
+- this package's tests run every `price` case through `toUbl`, and every `check` case through its line net check and `toUbl`, which refuses a failing one (aligned-ibrp-053).
 
 ## Versions
 

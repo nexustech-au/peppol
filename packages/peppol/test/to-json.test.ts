@@ -317,3 +317,40 @@ describe("toJson maps the document", () => {
     expect(JSON.stringify(toJson(INVOICE))).toBe(JSON.stringify(toJson(INVOICE)));
   });
 });
+
+describe("toJson: base quantity and line nets", () => {
+  const withPrice = (amount: string, base?: string) =>
+    edit(
+      INVOICE,
+      '<cbc:PriceAmount currencyID="AUD">89.95</cbc:PriceAmount>',
+      `<cbc:PriceAmount currencyID="AUD">${amount}</cbc:PriceAmount>${
+        base === undefined ? "" : `<cbc:BaseQuantity unitCode="EA">${base}</cbc:BaseQuantity>`
+      }`,
+    );
+
+  test("the base quantity and its unit are read", () => {
+    const { document, report } = toJson(withPrice("8995", "100"));
+    expect(document.lines?.[0]).toMatchObject({
+      unit_price: "8995",
+      base_quantity: "100",
+      base_unit_code: "EA",
+    });
+    expect(report.warnings).toEqual([]);
+    expect(toJson(INVOICE).document.lines?.[0]).not.toHaveProperty("base_quantity");
+  });
+
+  test("a line net the formula doesn't give is a warning (aligned-ibrp-053)", () => {
+    expect(codes(withPrice("8995"))).toEqual(["W_ARITH_LINE"]);
+    expect(toJson(withPrice("9000", "100")).report.warnings[0]?.detail).toBe(
+      "[aligned-ibrp-053] /lines/0/net is 179.90; the formula gives 180.00",
+    );
+    expect(codes(withPrice("89.96"))).toEqual([]);
+    expect(codes(withPrice("89.97"))).toEqual(["W_ARITH_LINE"]);
+  });
+
+  test("a base quantity of zero is read as printed and not used in the net check", () => {
+    const { document, report } = toJson(withPrice("8995", "0"));
+    expect(document.lines?.[0]?.base_quantity).toBe("0");
+    expect(report.warnings).toEqual([]);
+  });
+});

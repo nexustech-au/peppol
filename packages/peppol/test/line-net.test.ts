@@ -1,9 +1,12 @@
 // The line-net vectors (vectors/line-net.json): toUbl writes the quantity and
-// price each `price` case expects. The `check` cases (aligned-ibrp-053) are run
-// against the official Schematron in crates/nexustech-peppol/tests/official.rs.
+// price each `price` case expects, and the `check` cases (aligned-ibrp-053)
+// pass or fail the converter's line-net check as they do the official
+// Schematron (crates/nexustech-peppol/tests/official.rs).
 import { describe, expect, test } from "bun:test";
 import base from "../../../vectors/converter/minimal-r-line-nets-sum.json";
 import pkg from "../package.json";
+import { lineNetHolds } from "../src/arithmetic";
+import { parseDecimal } from "../src/decimal";
 import { type BookkeeDocument, toUbl } from "../src/index";
 import vectorFile from "../vectors/line-net.json";
 
@@ -12,11 +15,23 @@ interface PriceCase {
   line: {
     quantity?: string;
     price?: string;
+    base_quantity?: string;
     net: string;
     allowances?: string[];
     charges?: string[];
   };
   written: { quantity: string; price: string };
+}
+
+interface CheckCase {
+  name: string;
+  quantity: string;
+  price: string;
+  base_quantity?: string;
+  allowances?: string[];
+  charges?: string[];
+  net: string;
+  pass: boolean;
 }
 
 const cents = (s: string) => Math.round(Number(s) * 100);
@@ -40,6 +55,7 @@ function documentFor(c: PriceCase["line"]): BookkeeDocument {
       tax: S,
       ...(c.quantity === undefined ? {} : { quantity: c.quantity }),
       ...(c.price === undefined ? {} : { unit_price: c.price }),
+      ...(c.base_quantity === undefined ? {} : { base_quantity: c.base_quantity }),
       ...(lineAcs.length === 0 ? {} : { allowances_charges: lineAcs }),
     },
   ];
@@ -68,5 +84,34 @@ describe("line-net vectors (vectors/line-net.json)", () => {
     const line = result.xml.match(/<cac:InvoiceLine>[\s\S]*?<\/cac:InvoiceLine>/)?.[0] ?? "";
     expect(line.match(/<cbc:InvoicedQuantity[^>]*>([^<]+)</)?.[1]).toBe(v.written.quantity);
     expect(line.match(/<cbc:PriceAmount[^>]*>([^<]+)</)?.[1]).toBe(v.written.price);
+    expect(line.match(/<cbc:BaseQuantity[^>]*>([^<]+)</)?.[1]).toBe(v.line.base_quantity);
   });
+
+  test.each(vectorFile.check.map((v) => [`check: ${v.name}`, v as CheckCase] as const))(
+    "%s",
+    (_n, v) => {
+      const d = (s: string) => parseDecimal(s) as NonNullable<ReturnType<typeof parseDecimal>>;
+      const allowances = [
+        ...(v.allowances ?? []).map((amount) => ({ kind: "allowance" as const, amount })),
+        ...(v.charges ?? []).map((amount) => ({ kind: "charge" as const, amount })),
+      ];
+      const terms = {
+        net: d(v.net),
+        quantity: d(v.quantity),
+        price: d(v.price),
+        baseQuantity: v.base_quantity === undefined ? undefined : d(v.base_quantity),
+        allowances,
+      };
+      expect(lineNetHolds(terms)).toBe(v.pass);
+      // toUbl keeps a printed price, so it refuses exactly the failing cases.
+      const result = toUbl(
+        documentFor({ ...v, price: v.price }),
+        base.options as { target: "pint-aunz@1.1.4" },
+      );
+      const lineRefusals = result.ok
+        ? []
+        : result.refusals.filter((r) => r.rule === "aligned-ibrp-053");
+      expect(lineRefusals.length === 0).toBe(v.pass);
+    },
+  );
 });

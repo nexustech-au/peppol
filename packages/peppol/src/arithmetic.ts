@@ -199,3 +199,33 @@ export function checkArithmetic(
   });
   return failures;
 }
+
+/** The terms of one line's net (aligned-ibrp-053). */
+export interface LineNetTerms {
+  net: Decimal;
+  quantity: Decimal;
+  price: Decimal;
+  /** Above zero; `undefined` means 1. */
+  baseQuantity?: Decimal | undefined;
+  allowances?: readonly AllowanceCharge[] | undefined;
+}
+
+/**
+ * Whether a line net is quantity × price ÷ base quantity + charges −
+ * allowances, within 0.02 (aligned-ibrp-053). Exact: both sides are
+ * multiplied by the base quantity, so nothing is divided or rounded.
+ */
+export function lineNetHolds(terms: LineNetTerms): boolean {
+  const base = terms.baseQuantity ?? ONE;
+  const acs = terms.allowances ?? [];
+  const adjust = subtract(sumOf([...acs], "charge"), sumOf([...acs], "allowance"));
+  const scaledNet = multiply(subtract(terms.net, adjust), base);
+  return within(scaledNet, multiply(terms.quantity, terms.price), multiply(CENTS_2, base));
+}
+
+/** quantity × price ÷ base quantity + charges − allowances, to 4 decimals. */
+export function lineNetOf(terms: Omit<LineNetTerms, "net">): Decimal {
+  const acs = terms.allowances ?? [];
+  const adjust = subtract(sumOf([...acs], "charge"), sumOf([...acs], "allowance"));
+  return add(divide(multiply(terms.quantity, terms.price), terms.baseQuantity ?? ONE, 4), adjust);
+}

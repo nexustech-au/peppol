@@ -3,7 +3,7 @@
  *
  */
 import { isValidAbn, isValidNzGstNumber, parseGstBranchNumber } from "@nexustech/au-business";
-import { checkArithmetic } from "./arithmetic";
+import { checkArithmetic, lineNetHolds, lineNetOf } from "./arithmetic";
 import { decodeBase64, sha256Hex } from "./bytes";
 import {
   SELF_BILLED_TYPE_CODES,
@@ -11,7 +11,7 @@ import {
   type TaxCategoryCode,
   unitLabel,
 } from "./codelists";
-import { compare, type Decimal, parseDecimal } from "./decimal";
+import { compare, type Decimal, format, parseDecimal, round } from "./decimal";
 
 const TEN: Decimal = { units: 10n, scale: 0 };
 
@@ -418,6 +418,9 @@ export function toJson(xml: string | Uint8Array, options: ToJsonOptions = {}): T
     const quantityEl = r.one(el, quantityStep);
     const quantity = r.value(quantityEl);
     const unitCode = quantity === undefined ? undefined : r.attr(quantityEl, "unitCode");
+    const price = r.one(el, cac("Price"));
+    const baseEl = r.one(price, cbc("BaseQuantity"));
+    const baseQuantity = r.value(baseEl);
     const item = r.one(el, cac("Item"));
     const standard = r.one(r.one(item, cac("StandardItemIdentification")), cbc("ID"));
     const standardValue = r.value(standard);
@@ -439,7 +442,9 @@ export function toJson(xml: string | Uint8Array, options: ToJsonOptions = {}): T
       quantity,
       unit: unitCode === undefined ? undefined : unitLabel(unitCode),
       unit_code: unitCode,
-      unit_price: money(r.one(el, cac("Price")), cbc("PriceAmount")),
+      unit_price: money(price, cbc("PriceAmount")),
+      base_quantity: baseQuantity,
+      base_unit_code: baseQuantity === undefined ? undefined : r.attr(baseEl, "unitCode"),
       allowances_charges: r
         .all(el, cac("AllowanceCharge"))
         .map((ac) => allowanceChargeOf(r, ac, money, false, warn)),
@@ -500,6 +505,32 @@ export function toJson(xml: string | Uint8Array, options: ToJsonOptions = {}): T
   );
   const linesTotal: Decimal | undefined =
     totals?.lines === undefined ? undefined : (parseDecimal(totals.lines) ?? undefined);
+  lines.forEach((line, i) => {
+    const net = nets[i];
+    const [quantity, price] = [line.quantity, line.unit_price].map((v) =>
+      v === undefined ? undefined : (parseDecimal(v) ?? undefined),
+    );
+    const base =
+      line.base_quantity === undefined
+        ? undefined
+        : (parseDecimal(line.base_quantity) ?? undefined);
+    if (net === undefined || quantity === undefined || price === undefined) return;
+    if (line.base_quantity !== undefined && (base === undefined || base.units <= 0n)) return;
+    const terms = {
+      net,
+      quantity,
+      price,
+      baseQuantity: base,
+      allowances: line.allowances_charges,
+    };
+    if (!lineNetHolds(terms)) {
+      report.warnings.push({
+        code: "W_ARITH_LINE",
+        detail: `[aligned-ibrp-053] /lines/${i}/net is ${line.net}; the formula gives ${format(round(lineNetOf(terms), 2))}`,
+        pointer: `/lines/${i}/net`,
+      });
+    }
+  });
   for (const failure of checkArithmetic(document, nets, linesTotal)) {
     report.warnings.push({
       code: "W_ARITH_TOTAL",

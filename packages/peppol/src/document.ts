@@ -140,6 +140,13 @@ export interface Line {
   /** UN/ECE Rec 20 (or Rec 21 with X) code. */
   unit_code?: string;
   unit_price?: DecimalString;
+  /**
+   * How many units the price is for (ibt-149), above zero: 12.00 per 100
+   * screws is `unit_price` "12.00", `base_quantity` "100". Absent means 1.
+   */
+  base_quantity?: DecimalString;
+  /** The unit of the base quantity (ibt-150): the same as `unit_code`. */
+  base_unit_code?: string;
   allowances_charges?: AllowanceCharge[];
   tax?: Tax;
   net?: DecimalString;
