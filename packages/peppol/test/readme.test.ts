@@ -59,3 +59,9 @@ test("the README examples run, and their comments are right", async () => {
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("the README shipped to npm doesn't name the network, which npm refuses", () => {
+  const shipped = readFileSync(new URL("../README.npm.md", import.meta.url), "utf8");
+  expect(shipped).not.toMatch(/peppol/i);
+  expect(shipped).toContain("# @nexustech/au-einvoice");
+});
