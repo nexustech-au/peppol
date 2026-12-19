@@ -15,7 +15,7 @@
       "name": "@nexustech/peppol",
       "version": "0.1.0",
       "dependencies": {
-        "@nexustech/au-business": "^1.1.0",
+        "@nexustech/au-business": "^1.2.0",
       },
     },
   },
@@ -42,7 +42,7 @@
 
     "@biomejs/cli-win32-x64": ["@biomejs/cli-win32-x64@2.6.11", "", { "os": "win32", "cpu": "x64" }, "sha512-437Nx3EftvyX0c6HwOPmtehmgjLR5sROsNEilp7sb+6rUmYPTjItsC6AG+Cuhp/xbgi0deMQ9+lyo1CKvxwHJQ=="],
 
-    "@nexustech/au-business": ["@nexustech/au-business@1.1.0", "", { "dependencies": { "keyv": "^6.2.0" } }, "sha512-PuuLLvAgxWaT75NzJIQrgxulXnKe6WXKDnkg3bL4QtURl98KEd930E8C/FXkXrMTz/f8afdWIuQi17arsAL9vg=="],
+    "@nexustech/au-business": ["@nexustech/au-business@1.2.0", "", { "dependencies": { "keyv": "^6.2.0" } }, "sha512-wdiVZmSxlsn1vGRIiyhZXfr5BQXwf026oB7zPMt//roEYTyQ+JbzU+2y68NX+ckfpYfLYKbsKopxGVYU87RKhg=="],
 
     "@nexustech/peppol": ["@nexustech/peppol@workspace:packages/peppol"],
 

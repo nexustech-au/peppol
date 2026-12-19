@@ -54,6 +54,6 @@
     "access": "public"
   },
   "dependencies": {
-    "@nexustech/au-business": "^1.1.0"
+    "@nexustech/au-business": "^1.2.0"
   }
 }
