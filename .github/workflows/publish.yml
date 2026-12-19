@@ -98,6 +98,10 @@ jobs:
           node-version: 24
           registry-url: https://registry.npmjs.org
       - run: npm install -g npm@latest
+      # npm refuses a README that names the e-invoicing network, so the
+      # package ships README.npm.md; the full README stays in the repo.
+      - run: cp README.npm.md README.md
+        working-directory: packages/peppol
       - run: npm stage publish
         working-directory: packages/peppol
 

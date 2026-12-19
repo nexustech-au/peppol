@@ -43,6 +43,8 @@ Publish a GitHub release whose tag names the package and its version. The `Publi
 
 The tag's version must match `packages/peppol/package.json` or `crates/nexustech-peppol/Cargo.toml`.
 
+npm refuses a README that names the e-invoicing network, so the npm package ships `packages/peppol/README.npm.md` in place of the full README.
+
 ## Licence
 
 Apache-2.0.
