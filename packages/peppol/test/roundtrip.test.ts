@@ -1,0 +1,212 @@
+/**
+ * Round trips: UBL → JSON → UBL equal by
+ * business term for every official example; JSON → UBL → JSON equal but
+ * for derived terms; and the shared converter vectors.
+ *
+ */
+import { describe, expect, test } from "bun:test";
+import { readdirSync, readFileSync, writeFileSync } from "node:fs";
+import type { BookkeeDocument } from "../src/document";
+import { toJson } from "../src/to-json";
+import { type ToUblOptions, toUbl } from "../src/to-ubl";
+import { parseXml } from "../src/xml/parse";
+import { NS, stepName, type XmlElement } from "../src/xml/tree";
+import { businessTerms, HAVE_ARTEFACTS, leafFacts, officialExamples, VECTORS } from "./helpers";
+
+const examples = officialExamples();
+
+if (!HAVE_ARTEFACTS) {
+  console.warn(
+    "Official PINT A-NZ examples not found: run `bun run artefacts` to download them. The official round trips are skipped.",
+  );
+}
+
+describe.skipIf(!HAVE_ARTEFACTS)("every official example round-trips UBL → JSON → UBL", () => {
+  test("all 38 examples are present (17 invoices and 2 credit notes per version)", () => {
+    expect(examples.length).toBe(38);
+  });
+
+  test.each(examples.map((e) => [`${e.version} ${e.kind} ${e.name}`, e] as const))(
+    "%s",
+    (_name, example) => {
+      const { document, report } = toJson(example.xml, { target: `pint-aunz@${example.version}` });
+      expect(report.target).toBe(`pint-aunz@${example.version}`);
+      const out = toUbl(document, { target: `pint-aunz@${example.version}` });
+      if (!out.ok) throw new Error(JSON.stringify(out.refusals, null, 2));
+      // Nothing is derived from an official example: every term came from the source.
+      expect(out.report.derived).toEqual([]);
+      if (businessTerms(out.xml) !== businessTerms(example.xml)) {
+        const a = new Set(leafFacts(example.xml));
+        const b = new Set(leafFacts(out.xml));
+        expect({
+          lost: [...a].filter((x) => !b.has(x)),
+          added: [...b].filter((x) => !a.has(x)),
+        }).toEqual({ lost: [], added: [] });
+      }
+      expect(report.mapped + report.preserved_unmapped).toBeGreaterThan(0);
+    },
+  );
+});
+
+interface Vector {
+  name: string;
+  description: string;
+  covers: string[];
+  options: ToUblOptions;
+  document: BookkeeDocument;
+  expect: {
+    ok: boolean;
+    derived?: string[];
+    warnings?: string[];
+    validationOnly?: boolean;
+    ignorable?: { rule: string; location?: string }[];
+    refusals?: { rule: string; reason: string; kind: string }[];
+  };
+}
+
+const VECTOR_DIR = new URL("converter/", VECTORS);
+const vectors: Vector[] = readdirSync(VECTOR_DIR)
+  .filter((f) => f.endsWith(".json"))
+  .sort()
+  .map((f) => JSON.parse(readFileSync(new URL(f, VECTOR_DIR), "utf8")) as Vector);
+
+function leaves(
+  value: unknown,
+  pointer = "",
+  out = new Map<string, unknown>(),
+): Map<string, unknown> {
+  if (value !== null && typeof value === "object") {
+    for (const [k, v] of Object.entries(value)) leaves(v, `${pointer}/${k}`, out);
+  } else if (value !== undefined) out.set(pointer, value);
+  return out;
+}
+
+function resolve(doc: unknown, pointer: string): unknown {
+  let at: unknown = doc;
+  for (const part of pointer.split("/").slice(1)) {
+    if (at === null || typeof at !== "object") return undefined;
+    at = (at as Record<string, unknown>)[part.replaceAll("~1", "/").replaceAll("~0", "~")];
+  }
+  return at;
+}
+
+function elementPaths(root: XmlElement): Set<string> {
+  const out = new Set<string>();
+  const walk = (el: XmlElement, path: string) => {
+    out.add(path);
+    const counts = new Map<string, number>();
+    for (const c of el.children) {
+      if (c.kind !== "element") continue;
+      const step = stepName(c, root.ns);
+      const n = (counts.get(step) ?? 0) + 1;
+      counts.set(step, n);
+      walk(c, `${path}/${step}[${n}]`);
+    }
+  };
+  walk(root, `/${root.local}`);
+  return out;
+}
+
+/** JSON fields UBL can't carry back: the printed unit label, and the GST-inclusive flag once prices are made exclusive. */
+const NOT_IN_UBL = [
+  /^\/ext\//,
+  /^\/evidence\//,
+  /^\/lines\/\d+\/unit$/,
+  /^\/totals\/prices_include_tax$/,
+];
+
+describe("converter vectors (vectors/converter)", () => {
+  test("there is a vector for each mapping group, each kind of refusal, and the named cases", () => {
+    const names = vectors.map((v) => v.name);
+    for (const name of [
+      "header-and-references",
+      "parties",
+      "delivery",
+      "payment",
+      "allowances-charges",
+      "lines-and-items",
+      "credit-note-two-references",
+      "negative-invoice",
+      "multi-rate",
+      "out-of-scope-only",
+      "rounding",
+      "gst-inclusive",
+      "nz-seller",
+      "special-characters",
+      "refusal-invoice-invalid",
+      "refusal-structural",
+    ]) {
+      expect(names).toContain(name);
+    }
+  });
+
+  test.each(vectors.map((v) => [v.name, v] as const))("%s", (_name, vector) => {
+    const result = toUbl(vector.document, vector.options);
+    expect(result.ok).toBe(vector.expect.ok);
+    if (!result.ok) {
+      const got: { rule: string; reason: string; kind: string }[] = result.refusals.map((r) => ({
+        rule: r.rule,
+        reason: r.reason,
+        kind: r.kind,
+      }));
+      expect(got).toEqual(vector.expect.refusals ?? []);
+      for (const r of result.refusals) expect(r.pointers.length).toBeGreaterThan(0);
+      return;
+    }
+    expect(result.report.derived.map((d) => d.ibt).sort()).toEqual(
+      [...(vector.expect.derived ?? [])].sort(),
+    );
+    expect(result.report.warnings.map((w) => w.code)).toEqual(vector.expect.warnings ?? []);
+    expect(result.validationOnly).toBe(vector.expect.validationOnly ?? false);
+    expect(result.ignorable).toEqual(vector.expect.ignorable ?? []);
+
+    // The output is the vector's published UBL (fictitious data only).
+    writeFileSync(new URL(`converter/out/${vector.name}.xml`, VECTORS), result.xml);
+
+    // Every EndpointID has a schemeID.
+    const root = parseXml(result.xml);
+    const endpoints = [...result.xml.matchAll(/<cbc:EndpointID([^>]*)>/g)];
+    for (const [, attrs] of endpoints) expect(attrs).toMatch(/schemeID="\d{4}"/);
+    // No empty elements (ibr-079).
+    expect(result.xml).not.toMatch(/<[^>]+\/>/);
+
+    // paths: each UBL path exists, and each pointer reaches the document (or a derived term).
+    const existing = elementPaths(root);
+    const derived = result.report.derived.map((d) => d.pointer as string);
+    // Terms the report says were not written may be missing after the round trip.
+    const notWritten = result.report.warnings
+      .filter((w) => w.code === "W_NOT_WRITTEN" && w.pointer !== undefined)
+      .map((w) => w.pointer as string);
+    for (const [path, pointer] of Object.entries(result.paths)) {
+      expect(existing.has(path)).toBe(true);
+      const reached =
+        resolve(vector.document, pointer) !== undefined ||
+        derived.some((p) => pointer.startsWith(p) || p.startsWith(`${pointer}/`));
+      expect({ path, pointer, reached }).toEqual({ path, pointer, reached: true });
+    }
+
+    // JSON → UBL → JSON is equal but for derived terms.
+    const back = toJson(result.xml).document;
+    const before = leaves(vector.document);
+    const after = leaves(back);
+    const allowed = (pointer: string) =>
+      NOT_IN_UBL.some((re) => re.test(pointer)) ||
+      notWritten.some((p) => pointer.startsWith(`${p}/`)) ||
+      derived.some((p) => pointer === p || pointer.startsWith(`${p}/`));
+    const differences: string[] = [];
+    for (const [k, v] of before)
+      if (after.get(k) !== v && !allowed(k)) differences.push(`${k}: ${v} → ${after.get(k)}`);
+    for (const [k, v] of after) if (!before.has(k) && !allowed(k)) differences.push(`+${k}: ${v}`);
+    expect(differences).toEqual([]);
+
+    // Converting the output again gives the same UBL (stable).
+    const again = toUbl(back, vector.options);
+    expect(again.ok && businessTerms(again.xml)).toBe(businessTerms(result.xml));
+  });
+});
+
+test("the root namespace follows the document type", () => {
+  const cn = vectors.find((v) => v.name === "credit-note-two-references") as Vector;
+  const out = toUbl(cn.document, cn.options);
+  expect(out.ok && parseXml(out.xml).ns).toBe(NS.creditNote);
+});

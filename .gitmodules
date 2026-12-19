@@ -1,0 +1,4 @@
+[submodule "vendor/barrierlab"]
+	path = vendor/barrierlab
+	url = https://github.com/dbryar/barrierlab.git
+	branch = fix/xsl-value-of-untyped

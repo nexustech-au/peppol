@@ -1,0 +1,92 @@
+{
+  "$comment": "Converter test vector for @nexustech/peppol. CC0-1.0: no rights reserved. Every party, number and address is fictitious; the ABNs are valid check-digit examples.",
+  "license": "CC0-1.0",
+  "name": "special-characters",
+  "description": "Values with <, >, &, quotes and ]]> give well-formed XML.",
+  "covers": ["ibt-022", "ibt-027", "ibt-154"],
+  "document": {
+    "$schema": "https://bookkee.dev/schema/invoice/v1",
+    "bookkee": "0.2",
+    "type": "invoice",
+    "currency": "AUD",
+    "number": "INV-1012",
+    "issue_date": "2026-11-28",
+    "due_date": "2026-12-28",
+    "supplier": {
+      "name": "Smith & Sons \"Plumbing\" <Pty> Ltd",
+      "tax_id": {
+        "scheme": "AU:ABN",
+        "value": "51824753556"
+      },
+      "address": {
+        "lines": ["12 Wharf St"],
+        "locality": "Pyrmont",
+        "region": "NSW",
+        "postcode": "2009",
+        "country": "AU"
+      }
+    },
+    "buyer": {
+      "name": "Example Cafe Pty Ltd",
+      "tax_id": {
+        "scheme": "AU:ABN",
+        "value": "99000000032"
+      },
+      "address": {
+        "lines": ["3 Bay Rd"],
+        "locality": "Pyrmont",
+        "region": "NSW",
+        "postcode": "2009",
+        "country": "AU"
+      }
+    },
+    "references": {
+      "purchase_order": "PO-7783",
+      "buyer_reference": "R&D <Lab>"
+    },
+    "notes": ["Mind the ]]> & check <tags> 'here'"],
+    "lines": [
+      {
+        "id": "1",
+        "description": "Pipe 3/4\" & fittings <copper> 'type B'",
+        "item": {
+          "name": "Pipe & fittings"
+        },
+        "quantity": "1",
+        "unit_code": "SET",
+        "unit": "set",
+        "unit_price": "75.00",
+        "tax": {
+          "category": "GST",
+          "rate": "standard",
+          "percent": "10"
+        },
+        "net": "75.00"
+      }
+    ],
+    "taxes": [
+      {
+        "category": "GST",
+        "rate": "standard",
+        "percent": "10",
+        "base": "75.00",
+        "amount": "7.50"
+      }
+    ],
+    "totals": {
+      "lines": "75.00",
+      "net": "75.00",
+      "tax": "7.50",
+      "total": "82.50",
+      "due": "82.50"
+    }
+  },
+  "expect": {
+    "ok": true,
+    "derived": ["ibt-034", "ibt-049", "ibt-030", "ibt-047"],
+    "warnings": []
+  },
+  "options": {
+    "target": "pint-aunz@1.1.4"
+  }
+}

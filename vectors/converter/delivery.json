@@ -1,0 +1,116 @@
+{
+  "$comment": "Converter test vector for @nexustech/peppol. CC0-1.0: no rights reserved. Every party, number and address is fictitious; the ABNs are valid check-digit examples.",
+  "license": "CC0-1.0",
+  "name": "delivery",
+  "description": "Delivery date, location id and address, and party name.",
+  "covers": [
+    "ibt-070",
+    "ibt-071",
+    "ibt-072",
+    "ibt-075",
+    "ibt-077",
+    "ibt-078",
+    "ibt-079",
+    "ibt-080"
+  ],
+  "document": {
+    "$schema": "https://bookkee.dev/schema/invoice/v1",
+    "bookkee": "0.2",
+    "type": "invoice",
+    "currency": "AUD",
+    "number": "INV-1003",
+    "issue_date": "2026-11-28",
+    "due_date": "2026-12-28",
+    "supplier": {
+      "name": "Harbour Office Supplies Pty Ltd",
+      "tax_id": {
+        "scheme": "AU:ABN",
+        "value": "51824753556"
+      },
+      "address": {
+        "lines": ["12 Wharf St"],
+        "locality": "Pyrmont",
+        "region": "NSW",
+        "postcode": "2009",
+        "country": "AU"
+      }
+    },
+    "buyer": {
+      "name": "Example Cafe Pty Ltd",
+      "tax_id": {
+        "scheme": "AU:ABN",
+        "value": "99000000032"
+      },
+      "address": {
+        "lines": ["3 Bay Rd"],
+        "locality": "Pyrmont",
+        "region": "NSW",
+        "postcode": "2009",
+        "country": "AU"
+      }
+    },
+    "references": {
+      "purchase_order": "PO-7781"
+    },
+    "delivery": {
+      "date": "2026-11-27",
+      "location": {
+        "id": {
+          "scheme": "GLN",
+          "value": "9300000000019"
+        },
+        "address": {
+          "lines": ["3 Bay Rd"],
+          "locality": "Pyrmont",
+          "region": "NSW",
+          "postcode": "2009",
+          "country": "AU"
+        }
+      },
+      "party_name": "Example Cafe (kitchen door)"
+    },
+    "lines": [
+      {
+        "id": "1",
+        "description": "Coffee beans 1 kg",
+        "item": {
+          "name": "Coffee beans"
+        },
+        "quantity": "5",
+        "unit_code": "KGM",
+        "unit": "kg",
+        "unit_price": "32.00",
+        "tax": {
+          "category": "GST",
+          "rate": "free",
+          "percent": "0"
+        },
+        "net": "160.00"
+      }
+    ],
+    "taxes": [
+      {
+        "category": "GST",
+        "rate": "free",
+        "percent": "0",
+        "base": "160.00",
+        "amount": "0.00"
+      }
+    ],
+    "totals": {
+      "lines": "160.00",
+      "net": "160.00",
+      "tax": "0.00",
+      "total": "160.00",
+      "due": "160.00"
+    }
+  },
+  "expect": {
+    "ok": true,
+    "derived": ["ibt-034", "ibt-049", "ibt-030", "ibt-047"],
+    "warnings": []
+  },
+  "options": {
+    "target": "pint-aunz@1.1.4"
+  }
+}

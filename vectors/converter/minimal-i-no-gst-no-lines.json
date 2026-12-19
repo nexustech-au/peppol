@@ -1,0 +1,82 @@
+{
+  "$comment": "Converter test vector for @nexustech/peppol. CC0-1.0: no rights reserved. Every party, number and address is fictitious; the ABNs are valid check-digit examples.",
+  "license": "CC0-1.0",
+  "name": "minimal-i-no-gst-no-lines",
+  "description": "The page shows no GST (evidence not_found on /totals/tax) and there are no lines: the line made from the total is out of scope (O), GST is 0.00 and the net is the total.",
+  "covers": ["ibg-25", "ibt-109", "ibt-110", "ibt-151"],
+  "document": {
+    "$schema": "https://bookkee.dev/schema/invoice/v1",
+    "bookkee": "0.2",
+    "type": "invoice",
+    "currency": "AUD",
+    "number": "89",
+    "issue_date": "2026-11-28",
+    "due_date": "2026-12-12",
+    "supplier": {
+      "name": "Backyard Drains",
+      "tax_id": {
+        "scheme": "AU:ABN",
+        "value": "99000000096"
+      },
+      "address": {
+        "lines": ["2 Sump St"],
+        "locality": "Ashfield",
+        "region": "NSW",
+        "postcode": "2131",
+        "country": "AU"
+      }
+    },
+    "buyer": {
+      "name": "Example Cafe Pty Ltd",
+      "tax_id": {
+        "scheme": "AU:ABN",
+        "value": "99000000032"
+      }
+    },
+    "notes": [
+      "Cleared blocked stormwater sump at the rear of the property and flushed the downpipe. Removed leaf litter from the gutter outlet above the back door. No damage found."
+    ],
+    "totals": {
+      "total": "380.00"
+    },
+    "evidence": {
+      "$module": "https://bookkee.dev/schema/evidence/v1",
+      "fields": {
+        "/totals/tax": {
+          "status": "not_found",
+          "origin": "layout"
+        }
+      }
+    }
+  },
+  "expect": {
+    "ok": true,
+    "derived": [
+      "ibg-23",
+      "ibg-25",
+      "ibt-010",
+      "ibt-030",
+      "ibt-034",
+      "ibt-047",
+      "ibt-049",
+      "ibt-055",
+      "ibt-106",
+      "ibt-109",
+      "ibt-110",
+      "ibt-115",
+      "ibt-116",
+      "ibt-117",
+      "ibt-126",
+      "ibt-129",
+      "ibt-130",
+      "ibt-131",
+      "ibt-146",
+      "ibt-151",
+      "ibt-153"
+    ],
+    "warnings": []
+  },
+  "options": {
+    "target": "pint-aunz@1.1.4"
+  }
+}

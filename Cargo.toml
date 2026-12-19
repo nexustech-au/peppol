@@ -1,0 +1,14 @@
+[workspace]
+members = ["crates/nexustech-peppol"]
+exclude = ["vendor"]
+resolver = "3"
+
+# Development only: run the engine from the vendor/barrierlab subrepo, which
+# carries the xsl:value-of fix (branch fix/xsl-value-of-untyped) until it is
+# released upstream. crates.io ignores [patch] when the crate is published, so
+# the published crate depends on the released engine and keeps the in-memory
+# workaround in src/schematron.rs.
+[patch.crates-io]
+schematron-engine = { path = "vendor/barrierlab/crates/schematron-engine" }
+xpath-eval = { path = "vendor/barrierlab/crates/xpath-eval" }
+xml-adapters = { path = "vendor/barrierlab/crates/xml-adapters" }

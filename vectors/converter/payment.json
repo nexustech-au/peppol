@@ -1,0 +1,120 @@
+{
+  "$comment": "Converter test vector for @nexustech/peppol. CC0-1.0: no rights reserved. Every party, number and address is fictitious; the ABNs are valid check-digit examples.",
+  "license": "CC0-1.0",
+  "name": "payment",
+  "description": "Payment terms, reference, a bank transfer with a BSB, a bank account with no code (written as 30), and BPAY written as A-NZ Guidance Note 02 shows: code 30, the biller code as the account, branch BPAY and the CRN as the payment id.",
+  "covers": ["ibt-020", "ibt-081", "ibt-082", "ibt-083", "ibt-084", "ibt-085", "ibt-086"],
+  "document": {
+    "$schema": "https://bookkee.dev/schema/invoice/v1",
+    "bookkee": "0.2",
+    "type": "invoice",
+    "currency": "AUD",
+    "number": "INV-1004",
+    "issue_date": "2026-11-28",
+    "due_date": "2026-12-28",
+    "supplier": {
+      "name": "Harbour Office Supplies Pty Ltd",
+      "tax_id": {
+        "scheme": "AU:ABN",
+        "value": "51824753556"
+      },
+      "address": {
+        "lines": ["12 Wharf St"],
+        "locality": "Pyrmont",
+        "region": "NSW",
+        "postcode": "2009",
+        "country": "AU"
+      }
+    },
+    "buyer": {
+      "name": "Example Cafe Pty Ltd",
+      "tax_id": {
+        "scheme": "AU:ABN",
+        "value": "99000000032"
+      },
+      "address": {
+        "lines": ["3 Bay Rd"],
+        "locality": "Pyrmont",
+        "region": "NSW",
+        "postcode": "2009",
+        "country": "AU"
+      }
+    },
+    "references": {
+      "purchase_order": "PO-7781"
+    },
+    "payment": {
+      "terms": "30 days from invoice date",
+      "reference": "INV-1004",
+      "means": [
+        {
+          "code": "30",
+          "account": {
+            "scheme": "AU:BSB",
+            "branch": "062-000",
+            "id": "12345678",
+            "name": "Harbour Office Supplies"
+          }
+        },
+        {
+          "account": {
+            "scheme": "AU:BSB",
+            "branch": "082-001",
+            "id": "87654321",
+            "name": "Harbour Office Supplies"
+          }
+        },
+        {
+          "code": "BPAY",
+          "bpay": {
+            "biller_code": "123456",
+            "crn": "1004000017"
+          }
+        }
+      ]
+    },
+    "lines": [
+      {
+        "id": "1",
+        "description": "Printer toner",
+        "item": {
+          "name": "Toner cartridge"
+        },
+        "quantity": "2",
+        "unit_code": "EA",
+        "unit": "each",
+        "unit_price": "89.95",
+        "tax": {
+          "category": "GST",
+          "rate": "standard",
+          "percent": "10"
+        },
+        "net": "179.90"
+      }
+    ],
+    "taxes": [
+      {
+        "category": "GST",
+        "rate": "standard",
+        "percent": "10",
+        "base": "179.90",
+        "amount": "17.99"
+      }
+    ],
+    "totals": {
+      "lines": "179.90",
+      "net": "179.90",
+      "tax": "17.99",
+      "total": "197.89",
+      "due": "197.89"
+    }
+  },
+  "expect": {
+    "ok": true,
+    "derived": ["ibt-030", "ibt-034", "ibt-047", "ibt-049", "ibt-081", "ibt-081"],
+    "warnings": []
+  },
+  "options": {
+    "target": "pint-aunz@1.1.4"
+  }
+}

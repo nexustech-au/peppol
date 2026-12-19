@@ -1,0 +1,161 @@
+{
+  "$comment": "Converter test vector for @nexustech/peppol. CC0-1.0: no rights reserved. Every party, number and address is fictitious; the ABNs are valid check-digit examples.",
+  "license": "CC0-1.0",
+  "name": "allowances-charges",
+  "description": "A document allowance and charge with reason codes, base and percent, and a line allowance.",
+  "covers": [
+    "ibt-092",
+    "ibt-093",
+    "ibt-094",
+    "ibt-095",
+    "ibt-096",
+    "ibt-097",
+    "ibt-098",
+    "ibt-099",
+    "ibt-102",
+    "ibt-103",
+    "ibt-104",
+    "ibt-105",
+    "ibt-107",
+    "ibt-108",
+    "ibt-136",
+    "ibt-139",
+    "ibt-140"
+  ],
+  "document": {
+    "$schema": "https://bookkee.dev/schema/invoice/v1",
+    "bookkee": "0.2",
+    "type": "invoice",
+    "currency": "AUD",
+    "number": "INV-1005",
+    "issue_date": "2026-11-28",
+    "due_date": "2026-12-28",
+    "supplier": {
+      "name": "Harbour Office Supplies Pty Ltd",
+      "tax_id": {
+        "scheme": "AU:ABN",
+        "value": "51824753556"
+      },
+      "address": {
+        "lines": ["12 Wharf St"],
+        "locality": "Pyrmont",
+        "region": "NSW",
+        "postcode": "2009",
+        "country": "AU"
+      }
+    },
+    "buyer": {
+      "name": "Example Cafe Pty Ltd",
+      "tax_id": {
+        "scheme": "AU:ABN",
+        "value": "99000000032"
+      },
+      "address": {
+        "lines": ["3 Bay Rd"],
+        "locality": "Pyrmont",
+        "region": "NSW",
+        "postcode": "2009",
+        "country": "AU"
+      }
+    },
+    "references": {
+      "purchase_order": "PO-7781"
+    },
+    "allowances_charges": [
+      {
+        "kind": "allowance",
+        "reason": "Loyalty discount",
+        "reason_code": "95",
+        "amount": "10.00",
+        "base": "100.00",
+        "percent": "10",
+        "tax": {
+          "category": "GST",
+          "rate": "standard",
+          "percent": "10"
+        }
+      },
+      {
+        "kind": "charge",
+        "reason": "Freight",
+        "reason_code": "FC",
+        "amount": "15.00",
+        "tax": {
+          "category": "GST",
+          "rate": "standard",
+          "percent": "10"
+        }
+      }
+    ],
+    "lines": [
+      {
+        "id": "1",
+        "description": "Office chair",
+        "item": {
+          "name": "Office chair"
+        },
+        "quantity": "2",
+        "unit_code": "EA",
+        "unit": "each",
+        "unit_price": "50.00",
+        "tax": {
+          "category": "GST",
+          "rate": "standard",
+          "percent": "10"
+        },
+        "net": "100.00"
+      },
+      {
+        "id": "2",
+        "description": "Footrest",
+        "item": {
+          "name": "Footrest"
+        },
+        "quantity": "1",
+        "unit_code": "EA",
+        "unit": "each",
+        "unit_price": "60.00",
+        "allowances_charges": [
+          {
+            "kind": "allowance",
+            "reason": "Trade discount",
+            "reason_code": "95",
+            "amount": "5.00"
+          }
+        ],
+        "tax": {
+          "category": "GST",
+          "rate": "standard",
+          "percent": "10"
+        },
+        "net": "55.00"
+      }
+    ],
+    "taxes": [
+      {
+        "category": "GST",
+        "rate": "standard",
+        "percent": "10",
+        "base": "160.00",
+        "amount": "16.00"
+      }
+    ],
+    "totals": {
+      "lines": "155.00",
+      "allowances": "10.00",
+      "charges": "15.00",
+      "net": "160.00",
+      "tax": "16.00",
+      "total": "176.00",
+      "due": "176.00"
+    }
+  },
+  "expect": {
+    "ok": true,
+    "derived": ["ibt-034", "ibt-049", "ibt-030", "ibt-047"],
+    "warnings": []
+  },
+  "options": {
+    "target": "pint-aunz@1.1.4"
+  }
+}

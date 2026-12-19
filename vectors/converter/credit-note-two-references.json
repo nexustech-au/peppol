@@ -1,0 +1,99 @@
+{
+  "$comment": "Converter test vector for @nexustech/peppol. CC0-1.0: no rights reserved. Every party, number and address is fictitious; the ABNs are valid check-digit examples.",
+  "license": "CC0-1.0",
+  "name": "credit-note-two-references",
+  "description": "A credit note (positive amounts) that refers to two invoices.",
+  "covers": ["ibt-003", "ibt-025", "ibt-026"],
+  "document": {
+    "$schema": "https://bookkee.dev/schema/invoice/v1",
+    "bookkee": "0.2",
+    "type": "credit_note",
+    "currency": "AUD",
+    "number": "CN-2001",
+    "issue_date": "2026-11-28",
+    "supplier": {
+      "name": "Harbour Office Supplies Pty Ltd",
+      "tax_id": {
+        "scheme": "AU:ABN",
+        "value": "51824753556"
+      },
+      "address": {
+        "lines": ["12 Wharf St"],
+        "locality": "Pyrmont",
+        "region": "NSW",
+        "postcode": "2009",
+        "country": "AU"
+      }
+    },
+    "buyer": {
+      "name": "Example Cafe Pty Ltd",
+      "tax_id": {
+        "scheme": "AU:ABN",
+        "value": "99000000032"
+      },
+      "address": {
+        "lines": ["3 Bay Rd"],
+        "locality": "Pyrmont",
+        "region": "NSW",
+        "postcode": "2009",
+        "country": "AU"
+      }
+    },
+    "references": {
+      "purchase_order": "PO-7781"
+    },
+    "preceding": [
+      {
+        "number": "INV-1001",
+        "issue_date": "2026-11-28"
+      },
+      {
+        "number": "INV-1002",
+        "issue_date": "2026-11-29"
+      }
+    ],
+    "lines": [
+      {
+        "id": "1",
+        "description": "Returned paper, 1 box",
+        "item": {
+          "name": "A4 copy paper"
+        },
+        "quantity": "1",
+        "unit_code": "XBX",
+        "unit": "box",
+        "unit_price": "50.00",
+        "tax": {
+          "category": "GST",
+          "rate": "standard",
+          "percent": "10"
+        },
+        "net": "50.00"
+      }
+    ],
+    "taxes": [
+      {
+        "category": "GST",
+        "rate": "standard",
+        "percent": "10",
+        "base": "50.00",
+        "amount": "5.00"
+      }
+    ],
+    "totals": {
+      "lines": "50.00",
+      "net": "50.00",
+      "tax": "5.00",
+      "total": "55.00",
+      "due": "55.00"
+    }
+  },
+  "expect": {
+    "ok": true,
+    "derived": ["ibt-034", "ibt-049", "ibt-030", "ibt-047"],
+    "warnings": []
+  },
+  "options": {
+    "target": "pint-aunz@1.1.4"
+  }
+}

@@ -1,0 +1,91 @@
+{
+  "$comment": "Converter test vector for @nexustech/peppol. CC0-1.0: no rights reserved. Every party, number and address is fictitious; the ABNs are valid check-digit examples.",
+  "license": "CC0-1.0",
+  "name": "out-of-scope-only",
+  "description": "A supplier not registered for GST: one O breakdown, no rate, no tax id; the ABN is its legal registration.",
+  "covers": ["ibt-118", "ibt-151"],
+  "document": {
+    "$schema": "https://bookkee.dev/schema/invoice/v1",
+    "bookkee": "0.2",
+    "type": "invoice",
+    "currency": "AUD",
+    "number": "INV-1009",
+    "issue_date": "2026-11-28",
+    "due_date": "2026-12-28",
+    "supplier": {
+      "name": "Small Garden Services",
+      "identifiers": [
+        {
+          "scheme": "AU:ABN",
+          "value": "51824753556",
+          "legal": true
+        }
+      ],
+      "address": {
+        "lines": ["12 Wharf St"],
+        "locality": "Pyrmont",
+        "region": "NSW",
+        "postcode": "2009",
+        "country": "AU"
+      }
+    },
+    "buyer": {
+      "name": "Example Cafe Pty Ltd",
+      "tax_id": {
+        "scheme": "AU:ABN",
+        "value": "99000000032"
+      },
+      "address": {
+        "lines": ["3 Bay Rd"],
+        "locality": "Pyrmont",
+        "region": "NSW",
+        "postcode": "2009",
+        "country": "AU"
+      }
+    },
+    "references": {
+      "purchase_order": "PO-7781"
+    },
+    "lines": [
+      {
+        "id": "1",
+        "description": "Lawn mowing",
+        "item": {
+          "name": "Lawn mowing"
+        },
+        "quantity": "4",
+        "unit_code": "HUR",
+        "unit": "hour",
+        "unit_price": "45.00",
+        "tax": {
+          "category": "GST",
+          "rate": "out_of_scope"
+        },
+        "net": "180.00"
+      }
+    ],
+    "taxes": [
+      {
+        "category": "GST",
+        "rate": "out_of_scope",
+        "base": "180.00",
+        "amount": "0.00"
+      }
+    ],
+    "totals": {
+      "lines": "180.00",
+      "net": "180.00",
+      "tax": "0.00",
+      "total": "180.00",
+      "due": "180.00"
+    }
+  },
+  "expect": {
+    "ok": true,
+    "derived": ["ibt-034", "ibt-049", "ibt-047"],
+    "warnings": []
+  },
+  "options": {
+    "target": "pint-aunz@1.1.4"
+  }
+}

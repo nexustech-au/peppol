@@ -1,0 +1,153 @@
+{
+  "$comment": "Converter test vector for @nexustech/peppol. CC0-1.0: no rights reserved. Every party, number and address is fictitious; the ABNs are valid check-digit examples.",
+  "license": "CC0-1.0",
+  "name": "amount-only-lines",
+  "description": "A captured receipt: lines with only an amount, a refund, a line with a quantity and no price, a negative price; no tax breakdown, due date, terms or amount due; two notes; a bank account with no code; no buyer name or address, and no seller country.",
+  "covers": [
+    "ibt-020",
+    "ibt-022",
+    "ibt-040",
+    "ibt-044",
+    "ibt-055",
+    "ibt-081",
+    "ibt-115",
+    "ibt-116",
+    "ibt-117",
+    "ibt-129",
+    "ibt-146"
+  ],
+  "document": {
+    "$schema": "https://bookkee.dev/schema/invoice/v1",
+    "bookkee": "0.2",
+    "type": "invoice",
+    "currency": "AUD",
+    "number": "8813",
+    "issue_date": "2026-11-28",
+    "supplier": {
+      "name": "Harbour Office Supplies Pty Ltd",
+      "tax_id": {
+        "scheme": "AU:ABN",
+        "value": "51824753556"
+      },
+      "address": {
+        "lines": ["12 Wharf St"],
+        "locality": "Pyrmont",
+        "region": "NSW",
+        "postcode": "2009"
+      }
+    },
+    "buyer": {
+      "tax_id": {
+        "scheme": "AU:ABN",
+        "value": "99000000032"
+      }
+    },
+    "references": {
+      "purchase_order": "PO-7781"
+    },
+    "lines": [
+      {
+        "description": "Call-out fee",
+        "net": "40.00",
+        "tax": {
+          "category": "GST",
+          "rate": "standard",
+          "percent": "10"
+        }
+      },
+      {
+        "description": "Refund of last visit's overcharge",
+        "net": "-15.00",
+        "tax": {
+          "category": "GST",
+          "rate": "standard",
+          "percent": "10"
+        }
+      },
+      {
+        "description": "Labour",
+        "quantity": "3",
+        "unit": "hrs",
+        "net": "100.00",
+        "tax": {
+          "category": "GST",
+          "rate": "standard",
+          "percent": "10"
+        }
+      },
+      {
+        "description": "Returned part",
+        "quantity": "1",
+        "unit_price": "-5.00",
+        "net": "-5.00",
+        "tax": {
+          "category": "GST",
+          "rate": "standard",
+          "percent": "10"
+        }
+      }
+    ],
+    "notes": ["Thank you for your business", "Please quote the invoice number"],
+    "payment": {
+      "means": [
+        {
+          "account": {
+            "scheme": "AU:BSB",
+            "branch": "062-000",
+            "id": "12345678",
+            "name": "Harbour Office Supplies"
+          }
+        }
+      ]
+    },
+    "totals": {
+      "lines": "120.00",
+      "net": "120.00",
+      "tax": "12.00",
+      "total": "132.00"
+    }
+  },
+  "expect": {
+    "ok": true,
+    "derived": [
+      "ibg-23",
+      "ibt-020",
+      "ibt-022",
+      "ibt-030",
+      "ibt-034",
+      "ibt-040",
+      "ibt-044",
+      "ibt-047",
+      "ibt-049",
+      "ibt-055",
+      "ibt-081",
+      "ibt-115",
+      "ibt-116",
+      "ibt-117",
+      "ibt-126",
+      "ibt-126",
+      "ibt-126",
+      "ibt-126",
+      "ibt-129",
+      "ibt-129",
+      "ibt-129",
+      "ibt-130",
+      "ibt-130",
+      "ibt-130",
+      "ibt-130",
+      "ibt-146",
+      "ibt-146",
+      "ibt-146",
+      "ibt-146",
+      "ibt-153",
+      "ibt-153",
+      "ibt-153",
+      "ibt-153"
+    ],
+    "warnings": []
+  },
+  "options": {
+    "target": "pint-aunz@1.1.4",
+    "ownName": "Example Cafe Pty Ltd"
+  }
+}

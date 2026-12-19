@@ -1,0 +1,224 @@
+/**
+ * Code lists and participant ids (§1.7).
+ *
+ */
+import { describe, expect, test } from "bun:test";
+import { existsSync, readFileSync } from "node:fs";
+import {
+  CODE_LISTS,
+  CREDIT_NOTE_TYPE_CODES,
+  currencyMinorUnits,
+  EAS,
+  ISO4217,
+  REC20,
+  SELF_BILLED_TYPE_CODES,
+  TAX_CATEGORY_BY_RATE,
+  TAX_RATE_BY_CATEGORY,
+  UNCL1001,
+  UNCL4461,
+  UNCL5189,
+  UNCL5305,
+  UNCL7161,
+  unitCodeFor,
+  unitLabel,
+} from "../src/codelists";
+import { ParticipantIdError } from "../src/errors";
+import {
+  isNzbnEndpoint,
+  isValidEndpoint,
+  parseParticipantId,
+  participantId,
+} from "../src/participant";
+import { bookkeeScheme, icdFor } from "../src/schemes";
+import { isTarget, PINT_AUNZ_1_1_4_MANDATORY, TARGETS, targetOn } from "../src/targets";
+import { parseXml } from "../src/xml/parse";
+import { childElements, textOf } from "../src/xml/tree";
+import { ARTEFACTS } from "./helpers";
+
+describe("code lists", () => {
+  test("every list names its source and version, and has no duplicate codes", () => {
+    expect(CODE_LISTS.length).toBe(8);
+    for (const list of CODE_LISTS) {
+      expect(list.source.length).toBeGreaterThan(10);
+      expect(list.version.length).toBeGreaterThan(0);
+      const codes = list.codes.map((c) => c.code);
+      expect(new Set(codes).size).toBe(codes.length);
+      const first = list.codes[0];
+      expect(first).toBeDefined();
+      expect(list.has(first?.code as string)).toBe(true);
+      expect(list.label(first?.code as string)).toBe(first?.label as string);
+      expect(list.has("not-a-code")).toBe(false);
+      expect(list.label("not-a-code")).toBeUndefined();
+    }
+  });
+
+  test("lists are frozen", () => {
+    expect(Object.isFrozen(UNCL5305)).toBe(true);
+    expect(Object.isFrozen(UNCL5305.codes)).toBe(true);
+  });
+
+  test("tax categories and rates map both ways", () => {
+    expect(UNCL5305.codes.map((c) => c.code)).toEqual(["E", "G", "O", "S", "Z"]);
+    for (const [rate, category] of Object.entries(TAX_CATEGORY_BY_RATE)) {
+      expect(TAX_RATE_BY_CATEGORY[category]).toBe(rate as never);
+    }
+  });
+
+  test("document types", () => {
+    expect(UNCL1001.has("380")).toBe(true);
+    expect(UNCL1001.label("381")).toBe("Credit note");
+    expect(CREDIT_NOTE_TYPE_CODES.has("381")).toBe(true);
+    expect(CREDIT_NOTE_TYPE_CODES.has("380")).toBe(false);
+    expect(SELF_BILLED_TYPE_CODES.has("389")).toBe(true);
+  });
+
+  test("currencies and minor units", () => {
+    expect(currencyMinorUnits("AUD")).toBe(2);
+    expect(currencyMinorUnits("NZD")).toBe(2);
+    expect(currencyMinorUnits("JPY")).toBe(0);
+    expect(currencyMinorUnits("KWD")).toBe(3);
+    expect(currencyMinorUnits("XAU")).toBeNull();
+    expect(currencyMinorUnits("ZZZ")).toBeUndefined();
+    expect(ISO4217.has("BGN")).toBe(false);
+  });
+
+  test("units: printed names map to Rec 20 codes", () => {
+    expect(unitCodeFor("Hrs")).toBe("HUR");
+    expect(unitCodeFor("hours")).toBe("HUR");
+    expect(unitCodeFor("ea.")).toBe("EA");
+    expect(unitCodeFor("boxes")).toBe("XBX");
+    expect(unitCodeFor("KGM")).toBe("KGM");
+    expect(unitCodeFor("widgets")).toBeUndefined();
+    expect(unitLabel("HUR")).toBe("hour");
+    expect(unitLabel("ZZZ")).toBe("ZZZ");
+    expect(REC20.has("C62")).toBe(true);
+  });
+
+  test("allowance, charge and EAS lists hold the AU and NZ codes", () => {
+    expect(UNCL5189.has("95")).toBe(true);
+    expect(UNCL7161.has("FC")).toBe(true);
+    expect(UNCL4461.has("30")).toBe(true);
+    expect(EAS.has("0151")).toBe(true);
+    expect(EAS.has("0088")).toBe(true);
+  });
+});
+
+/** The codes in a genericode file, read only to compare membership. */
+function genericodeIds(path: URL): Set<string> {
+  const root = parseXml(readFileSync(path));
+  const out = new Set<string>();
+  const simple = childElements(root).find((e) => e.local === "SimpleCodeList");
+  for (const row of childElements(simple as never)) {
+    for (const value of childElements(row)) {
+      if (
+        value.attrs.some((a) => a.local === "ColumnRef" && (a.value === "id" || a.value === "code"))
+      ) {
+        out.add(textOf(childElements(value)[0] as never).trim());
+      }
+    }
+  }
+  return out;
+}
+
+const PAIRS: [string, (typeof CODE_LISTS)[number], string[]][] = [
+  ["UNCL5189.gc", UNCL5189, []],
+  ["UNCL7161.gc", UNCL7161, []],
+  ["UNCL4461.gc", UNCL4461, []],
+  ["eas.gc", EAS, []],
+  ["UNECERec20.gc", REC20, []],
+  ["ISO4217.gc", ISO4217, []],
+  // 261 and 389 (self-billing) are held to detect self-billed documents on receipt.
+  ["UNCL1001-inv.gc", UNCL1001, ["261", "389", "81", "83", "381", "396", "532"]],
+];
+
+describe.skipIf(!existsSync(new URL("pint-aunz@1.1.4/trn-invoice/codelist/", ARTEFACTS)))(
+  "code lists agree with the official PINT A-NZ lists (membership only)",
+  () => {
+    for (const version of ["1.1.3", "1.1.4"]) {
+      test.each(PAIRS)(`${version}: %s`, (file, list, allowed) => {
+        const official = genericodeIds(
+          new URL(`pint-aunz@${version}/trn-invoice/codelist/${file}`, ARTEFACTS),
+        );
+        // The 1.1.3 lists are older than the public lists these were written from.
+        const newer = version === "1.1.3" ? ["69", "XXX"] : [];
+        const extra = list.codes
+          .map((c) => c.code)
+          .filter((c) => !official.has(c) && !allowed.includes(c) && !newer.includes(c));
+        expect(extra).toEqual([]);
+      });
+    }
+  },
+);
+
+describe("participant ids", () => {
+  test("isValidEndpoint checks ABNs and GLNs, and says unknown for other schemes", () => {
+    expect(isValidEndpoint("0151", "51824753556")).toBe(true);
+    expect(isValidEndpoint("0151", "12345678901")).toBe(false);
+    expect(isValidEndpoint("0151", "51 824 753 556")).toBe(false);
+    expect(isValidEndpoint("0088", "9429000000017")).toBe(true);
+    expect(isValidEndpoint("0088", "9429000000018")).toBe(false);
+    expect(isValidEndpoint("9925", "BE0123456789")).toBe("unknown");
+  });
+
+  test("isNzbnEndpoint", () => {
+    expect(isNzbnEndpoint("9429000000017")).toBe(true);
+    expect(isNzbnEndpoint("9300000000002")).toBe(false);
+  });
+
+  test("participantId normalises, and refuses bad schemes and values", () => {
+    expect(participantId("0151", "ABN 51 824 753 556")).toBe("0151:51824753556");
+    expect(participantId("0088", "9429-0000-00017")).toBe("0088:9429000000017");
+    expect(participantId("9925", " BE0123456789 ")).toBe("9925:BE0123456789");
+    const err = (fn: () => unknown) => {
+      try {
+        fn();
+      } catch (e) {
+        return e instanceof ParticipantIdError ? e.code : "other";
+      }
+      return "none";
+    };
+    expect(err(() => participantId("ABN", "51824753556"))).toBe("UNKNOWN_SCHEME");
+    expect(err(() => participantId("1234", "51824753556"))).toBe("UNKNOWN_SCHEME");
+    expect(err(() => participantId("0151", "12345678901"))).toBe("INVALID_VALUE");
+    expect(err(() => participantId("9925", "  "))).toBe("INVALID_VALUE");
+    expect(err(() => parseParticipantId("51824753556"))).toBe("MALFORMED");
+  });
+
+  test("parseParticipantId accepts the iso6523-actorid-upis prefix", () => {
+    expect(parseParticipantId("iso6523-actorid-upis::0151:51824753556")).toEqual({
+      scheme: "0151",
+      value: "51824753556",
+    });
+    expect(parseParticipantId("0088:9429000000017")).toEqual({
+      scheme: "0088",
+      value: "9429000000017",
+    });
+  });
+});
+
+describe("schemes and targets", () => {
+  test("icdFor and bookkeeScheme", () => {
+    expect(icdFor("AU:ABN")).toBe("0151");
+    expect(icdFor("NZ:NZBN")).toBe("0088");
+    expect(icdFor("0204")).toBe("0204");
+    expect(icdFor(undefined)).toBe("");
+    expect(icdFor("seller_assigned")).toBe("");
+    expect(icdFor("AU:ACN")).toBeNull();
+    expect(bookkeeScheme("0151", "x")).toBe("AU:ABN");
+    expect(bookkeeScheme("0088", "9429000000017")).toBe("NZ:NZBN");
+    expect(bookkeeScheme("0088", "9300000000002")).toBe("GLN");
+    expect(bookkeeScheme("0060", "x")).toBe("DUNS");
+    expect(bookkeeScheme("0160", "x")).toBe("0160");
+  });
+
+  test("the default target follows the mandatory date, and reads no clock", () => {
+    expect(TARGETS).toEqual(["pint-aunz@1.1.3", "pint-aunz@1.1.4"]);
+    expect(PINT_AUNZ_1_1_4_MANDATORY).toBe("2027-03-08");
+    expect(targetOn("2027-03-07")).toBe("pint-aunz@1.1.3");
+    expect(targetOn("2027-03-08")).toBe("pint-aunz@1.1.4");
+    expect(() => targetOn("8 March 2027")).toThrow(RangeError);
+    expect(isTarget("pint-aunz@1.1.4")).toBe(true);
+    expect(isTarget("pint-aunz@1.0")).toBe(false);
+    expect(isTarget(4)).toBe(false);
+  });
+});

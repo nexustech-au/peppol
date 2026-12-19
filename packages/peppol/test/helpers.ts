@@ -1,0 +1,82 @@
+import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { parseXml } from "../src/xml/parse";
+import type { XmlElement } from "../src/xml/tree";
+
+/** The downloaded official artefacts (never committed). */
+export const ARTEFACTS = new URL("../../../artefacts/cache/", import.meta.url);
+
+/** The repo's shared test vectors. */
+export const VECTORS = new URL("../../../vectors/", import.meta.url);
+
+export interface Example {
+  version: "1.1.3" | "1.1.4";
+  kind: "invoice" | "creditnote";
+  name: string;
+  xml: string;
+}
+
+/** Every official PINT A-NZ example in the artefact cache; empty when it isn't downloaded. */
+export function officialExamples(): Example[] {
+  const out: Example[] = [];
+  for (const version of ["1.1.3", "1.1.4"] as const) {
+    for (const kind of ["invoice", "creditnote"] as const) {
+      const dir = new URL(`pint-aunz@${version}/trn-${kind}/example/`, ARTEFACTS);
+      if (!existsSync(dir)) continue;
+      for (const name of readdirSync(dir)
+        .filter((f) => f.endsWith(".xml"))
+        .sort()) {
+        out.push({ version, kind, name, xml: readFileSync(new URL(name, dir), "utf8") });
+      }
+    }
+  }
+  return out;
+}
+
+/** True when the artefact cache is present. */
+export const HAVE_ARTEFACTS = existsSync(
+  new URL("pint-aunz@1.1.4/trn-invoice/example/", ARTEFACTS),
+);
+
+function canonical(el: XmlElement): string {
+  const attrs = el.attrs
+    .map((a) => `${a.ns}|${a.local}=${a.value.trim()}`)
+    .sort()
+    .join(",");
+  const kids = el.children
+    .filter((c): c is XmlElement => c.kind === "element")
+    .filter((c) => !(c.local === "BuyerReference" && textTrim(c) === "n/a"))
+    .map(canonical)
+    .sort();
+  const text = kids.length === 0 ? textTrim(el) : "";
+  return `{${el.ns}}${el.local}[${attrs}](${text})<${kids.join("")}>`;
+}
+
+function textTrim(el: XmlElement): string {
+  return el.children
+    .map((c) => (c.kind === "text" ? c.value : ""))
+    .join("")
+    .trim();
+}
+
+/**
+ * A form of a UBL document for comparing by business term: element order,
+ * whitespace between elements, comments and namespace prefixes ignored;
+ * text and decimals compared as printed (so at their scale); a buyer
+ * reference of exactly "n/a" counts as absent.
+ */
+export function businessTerms(xml: string): string {
+  return canonical(parseXml(xml));
+}
+
+/** The leaf facts of a document, for readable diffs: "path = value". */
+export function leafFacts(xml: string): string[] {
+  const out: string[] = [];
+  const walk = (el: XmlElement, path: string) => {
+    const kids = el.children.filter((c): c is XmlElement => c.kind === "element");
+    const attrs = el.attrs.map((a) => `@${a.local}=${a.value}`).join(" ");
+    if (kids.length === 0) out.push(`${path} = ${textTrim(el)} ${attrs}`.trim());
+    for (const k of kids) walk(k, `${path}/${k.local}`);
+  };
+  walk(parseXml(xml), "");
+  return out.sort();
+}

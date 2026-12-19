@@ -1,0 +1,201 @@
+/**
+ * The PINT totals formulas, checked with exact decimal arithmetic. toJson
+ * reports a failure as a warning (receive-tolerant); toUbl refuses
+ * (send-strict, `invoice_invalid`). Rule ids are those of the PINT and
+ * PINT A-NZ rule packs.
+ */
+import { TAX_CATEGORY_BY_RATE, type TaxRate } from "./codelists";
+import {
+  abs,
+  add,
+  compare,
+  type Decimal,
+  divide,
+  format,
+  multiply,
+  parseDecimal,
+  round,
+  subtract,
+  sum,
+  within,
+  ZERO,
+} from "./decimal";
+import type { AllowanceCharge, BookkeeDocument, Tax } from "./document";
+
+/** A formula that does not hold. */
+export interface ArithmeticFailure {
+  rule: string;
+  pointers: string[];
+  message: string;
+}
+
+const CENTS_2: Decimal = { units: 2n, scale: 2 };
+const ONE: Decimal = { units: 1n, scale: 0 };
+const HUNDRED: Decimal = { units: 100n, scale: 0 };
+
+/** The PINT category code of a tax, or `undefined`. */
+export function categoryCode(tax: Tax | undefined): string | undefined {
+  if (tax === undefined) return undefined;
+  if (tax.rate === "other" || tax.rate === undefined) return tax.code;
+  return TAX_CATEGORY_BY_RATE[tax.rate as TaxRate];
+}
+
+function dec(value: string | undefined): Decimal | undefined {
+  return value === undefined ? undefined : (parseDecimal(value) ?? undefined);
+}
+
+function samePercent(a: string | undefined, b: string | undefined): boolean {
+  const x = dec(a);
+  const y = dec(b);
+  if (x === undefined || y === undefined) return x === y;
+  return compare(x, y) === 0;
+}
+
+/**
+ * The GST-exclusive value of a GST-inclusive amount, unrounded (10
+ * decimals): category S at p% gives amount × 100 / (100 + p); Z, E, G and O
+ * give the amount. `undefined` when it can't be worked out.
+ */
+export function exactExclusiveOf(amount: Decimal, tax: Tax | undefined): Decimal | undefined {
+  const code = categoryCode(tax);
+  if (code !== "S") return code === undefined ? undefined : amount;
+  const percent = dec(tax?.percent);
+  return percent === undefined
+    ? undefined
+    : divide(multiply(amount, HUNDRED), add(HUNDRED, percent), 10);
+}
+
+function sumOf(items: AllowanceCharge[], kind: AllowanceCharge["kind"]): Decimal {
+  return sum(
+    items
+      .filter((ac) => ac.kind === kind)
+      .map((ac) => dec(ac.amount))
+      .filter((d): d is Decimal => d !== undefined),
+  );
+}
+
+/**
+ * Check the totals formulas of a document. `lineNets` are the line nets to
+ * use (toUbl passes GST-exclusive nets it derived); `lines` is the ibt-106 to
+ * use. Only formulas whose terms are all present are checked.
+ */
+export function checkArithmetic(
+  doc: BookkeeDocument,
+  lineNets: readonly (Decimal | undefined)[],
+  linesTotal: Decimal | undefined,
+): ArithmeticFailure[] {
+  const failures: ArithmeticFailure[] = [];
+  const t = doc.totals ?? {};
+  const acs = doc.allowances_charges ?? [];
+  const nets = lineNets.filter((d): d is Decimal => d !== undefined);
+  const allNets = nets.length === lineNets.length && nets.length > 0;
+  const sumNets = sum(nets);
+  const allowances = dec(t.allowances) ?? sumOf(acs, "allowance");
+  const charges = dec(t.charges) ?? sumOf(acs, "charge");
+  const fail = (rule: string, pointers: string[], expected: Decimal, actual: string) =>
+    failures.push({
+      rule,
+      pointers,
+      message: `${pointers[0]} is ${actual}; the formula gives ${format(expected)}`,
+    });
+
+  if (linesTotal !== undefined && allNets && compare(linesTotal, sumNets) !== 0) {
+    fail("ibr-co-10", ["/totals/lines", "/lines"], sumNets, format(linesTotal));
+  }
+  const allowanceTotal = dec(t.allowances);
+  if (allowanceTotal !== undefined && compare(allowanceTotal, sumOf(acs, "allowance")) !== 0) {
+    fail(
+      "ibr-co-11",
+      ["/totals/allowances", "/allowances_charges"],
+      sumOf(acs, "allowance"),
+      t.allowances as string,
+    );
+  }
+  const chargeTotal = dec(t.charges);
+  if (chargeTotal !== undefined && compare(chargeTotal, sumOf(acs, "charge")) !== 0) {
+    fail(
+      "ibr-co-12",
+      ["/totals/charges", "/allowances_charges"],
+      sumOf(acs, "charge"),
+      t.charges as string,
+    );
+  }
+  const net = dec(t.net);
+  const base = linesTotal ?? (allNets ? sumNets : undefined);
+  if (net !== undefined && base !== undefined) {
+    const expected = add(subtract(base, allowances), charges);
+    if (!within(net, expected, CENTS_2))
+      fail("ibr-co-13", ["/totals/net", "/totals/lines"], expected, t.net as string);
+  }
+  const tax = dec(t.tax);
+  const taxes = doc.taxes ?? [];
+  const taxAmounts = taxes.map((row) => dec(row.amount));
+  if (tax !== undefined && taxes.length > 0 && taxAmounts.every((d) => d !== undefined)) {
+    const expected = sum(taxAmounts as Decimal[]);
+    if (compare(tax, expected) !== 0)
+      fail("ibr-co-14", ["/totals/tax", "/taxes"], expected, t.tax as string);
+  }
+  const total = dec(t.total);
+  if (total !== undefined && net !== undefined && tax !== undefined) {
+    const expected = add(net, tax);
+    if (!within(total, expected, CENTS_2))
+      fail(
+        "ibr-co-15",
+        ["/totals/total", "/totals/net", "/totals/tax"],
+        expected,
+        t.total as string,
+      );
+  }
+  const due = dec(t.due);
+  if (due !== undefined && total !== undefined) {
+    const expected = add(subtract(total, dec(t.paid) ?? ZERO), dec(t.rounding) ?? ZERO);
+    if (!within(due, expected, CENTS_2))
+      fail("ibr-co-16", ["/totals/due", "/totals/total"], expected, t.due as string);
+  }
+
+  taxes.forEach((row, index) => {
+    const code = categoryCode(row);
+    const rowBase = dec(row.base);
+    const pointer = `/taxes/${index}`;
+    if (code !== undefined && rowBase !== undefined && allNets) {
+      const inCategory = (tax: Tax | undefined) =>
+        categoryCode(tax) === code && (code === "O" || samePercent(tax?.percent, row.percent));
+      const lines = (doc.lines ?? [])
+        .map((line, i) => (inCategory(line.tax) ? lineNets[i] : undefined))
+        .filter((d): d is Decimal => d !== undefined);
+      const docAcs = acs.filter((ac) => inCategory(ac.tax));
+      const expected = add(
+        subtract(sum(lines), sumOf(docAcs, "allowance")),
+        sumOf(docAcs, "charge"),
+      );
+      if (!within(rowBase, expected, ONE)) {
+        fail(
+          `aligned-ibrp-${code.toLowerCase()}-08-aunz`,
+          [`${pointer}/base`, "/lines"],
+          expected,
+          row.base as string,
+        );
+      }
+    }
+    const amount = dec(row.amount);
+    if (amount !== undefined && rowBase !== undefined) {
+      const percent = dec(row.percent);
+      const expected =
+        percent === undefined || compare(round(percent, 0), ZERO) === 0
+          ? ZERO
+          : round(
+              divide(multiply(abs(rowBase), percent), HUNDRED, rowBase.scale + percent.scale + 2),
+              2,
+            );
+      if (!within(abs(amount), expected, ONE)) {
+        fail(
+          "aligned-ibrp-051-aunz",
+          [`${pointer}/amount`, `${pointer}/base`],
+          expected,
+          row.amount as string,
+        );
+      }
+    }
+  });
+  return failures;
+}

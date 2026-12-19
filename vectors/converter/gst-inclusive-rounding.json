@@ -1,0 +1,141 @@
+{
+  "$comment": "Converter test vector for @nexustech/peppol. CC0-1.0: no rights reserved. Every party, number and address is fictitious; the ABNs are valid check-digit examples.",
+  "license": "CC0-1.0",
+  "name": "gst-inclusive-rounding",
+  "description": "GST-inclusive prices whose printed GST-exclusive total is a cent above the half-up nets: the cent goes to the line with the largest remainder, the breakdown is derived, and the cent the printed total differs by goes to the rounding amount.",
+  "covers": [
+    "ibt-106",
+    "ibt-109",
+    "ibt-112",
+    "ibt-114",
+    "ibt-116",
+    "ibt-117",
+    "ibt-131",
+    "ibt-146"
+  ],
+  "document": {
+    "$schema": "https://bookkee.dev/schema/invoice/v1",
+    "bookkee": "0.2",
+    "type": "invoice",
+    "currency": "AUD",
+    "number": "INV-1016",
+    "issue_date": "2026-11-28",
+    "due_date": "2026-12-28",
+    "supplier": {
+      "name": "Harbour Office Supplies Pty Ltd",
+      "tax_id": {
+        "scheme": "AU:ABN",
+        "value": "51824753556"
+      },
+      "address": {
+        "lines": ["12 Wharf St"],
+        "locality": "Pyrmont",
+        "region": "NSW",
+        "postcode": "2009",
+        "country": "AU"
+      }
+    },
+    "buyer": {
+      "name": "Example Cafe Pty Ltd",
+      "tax_id": {
+        "scheme": "AU:ABN",
+        "value": "99000000032"
+      },
+      "address": {
+        "lines": ["3 Bay Rd"],
+        "locality": "Pyrmont",
+        "region": "NSW",
+        "postcode": "2009",
+        "country": "AU"
+      }
+    },
+    "references": {
+      "purchase_order": "PO-7781"
+    },
+    "lines": [
+      {
+        "id": "1",
+        "description": "Tea towel",
+        "item": {
+          "name": "Tea towel"
+        },
+        "quantity": "1",
+        "unit_code": "EA",
+        "unit": "each",
+        "unit_price": "10.00",
+        "tax": {
+          "category": "GST",
+          "rate": "standard",
+          "percent": "10"
+        },
+        "net": "10.00"
+      },
+      {
+        "id": "2",
+        "description": "Oven mitt",
+        "item": {
+          "name": "Oven mitt"
+        },
+        "quantity": "1",
+        "unit_code": "EA",
+        "unit": "each",
+        "unit_price": "10.00",
+        "tax": {
+          "category": "GST",
+          "rate": "standard",
+          "percent": "10"
+        },
+        "net": "10.00"
+      },
+      {
+        "id": "3",
+        "description": "Apron",
+        "item": {
+          "name": "Apron"
+        },
+        "quantity": "1",
+        "unit_code": "EA",
+        "unit": "each",
+        "unit_price": "10.00",
+        "tax": {
+          "category": "GST",
+          "rate": "standard",
+          "percent": "10"
+        },
+        "net": "10.00"
+      }
+    ],
+    "totals": {
+      "prices_include_tax": true,
+      "net": "27.28",
+      "tax": "2.73",
+      "total": "30.00",
+      "due": "30.00"
+    }
+  },
+  "expect": {
+    "ok": true,
+    "derived": [
+      "ibg-23",
+      "ibt-030",
+      "ibt-034",
+      "ibt-047",
+      "ibt-049",
+      "ibt-106",
+      "ibt-112",
+      "ibt-114",
+      "ibt-116",
+      "ibt-117",
+      "ibt-131",
+      "ibt-131",
+      "ibt-131",
+      "ibt-146",
+      "ibt-146",
+      "ibt-146"
+    ],
+    "warnings": []
+  },
+  "options": {
+    "target": "pint-aunz@1.1.4"
+  }
+}

@@ -1,0 +1,109 @@
+{
+  "$comment": "Converter test vector for @nexustech/peppol. CC0-1.0: no rights reserved. Every party, number and address is fictitious; the ABNs are valid check-digit examples.",
+  "license": "CC0-1.0",
+  "name": "validation-only-no-country",
+  "description": "Validation-only mode for a supplier with no ABN, no NZBN and no country printed or stated, on an otherwise complete invoice: the seller's address holds only what is printed, with no country, and no placeholder is written.",
+  "covers": ["ibt-030", "ibt-034", "ibt-040"],
+  "options": {
+    "target": "pint-aunz@1.1.4",
+    "validationOnly": true
+  },
+  "document": {
+    "$schema": "https://bookkee.dev/schema/invoice/v1",
+    "bookkee": "0.2",
+    "type": "invoice",
+    "currency": "AUD",
+    "number": "HB-18",
+    "issue_date": "2026-11-28",
+    "due_date": "2026-12-28",
+    "supplier": {
+      "name": "Quokka Hollow Honey",
+      "address": {
+        "lines": ["4 Hive Lane"],
+        "locality": "Mudgee",
+        "region": "NSW",
+        "postcode": "2850"
+      }
+    },
+    "buyer": {
+      "name": "Example Cafe Pty Ltd",
+      "tax_id": {
+        "scheme": "AU:ABN",
+        "value": "99000000032"
+      },
+      "address": {
+        "lines": ["3 Bay Rd"],
+        "locality": "Pyrmont",
+        "region": "NSW",
+        "postcode": "2009",
+        "country": "AU"
+      }
+    },
+    "references": {
+      "purchase_order": "PO-7781"
+    },
+    "lines": [
+      {
+        "id": "1",
+        "description": "Honey 500 g",
+        "item": {
+          "name": "Honey"
+        },
+        "quantity": "6",
+        "unit_code": "EA",
+        "unit": "each",
+        "unit_price": "12.00",
+        "tax": {
+          "category": "GST",
+          "rate": "out_of_scope"
+        },
+        "net": "72.00"
+      }
+    ],
+    "taxes": [
+      {
+        "category": "GST",
+        "rate": "out_of_scope",
+        "base": "72.00",
+        "amount": "0.00"
+      }
+    ],
+    "totals": {
+      "lines": "72.00",
+      "net": "72.00",
+      "tax": "0.00",
+      "total": "72.00",
+      "due": "72.00"
+    }
+  },
+  "expect": {
+    "ok": true,
+    "derived": ["ibt-034", "ibt-030", "ibt-049", "ibt-047"],
+    "warnings": [],
+    "validationOnly": true,
+    "ignorable": [
+      {
+        "rule": "ibr-081"
+      },
+      {
+        "rule": "ibr-co-26"
+      },
+      {
+        "rule": "aligned-ibr-001-aunz"
+      },
+      {
+        "rule": "aligned-ibr-002-aunz"
+      },
+      {
+        "rule": "ibr-008"
+      },
+      {
+        "rule": "ibr-009"
+      },
+      {
+        "rule": "ibr-cl-14",
+        "location": "/Invoice/cac:AccountingSupplierParty[1]/cac:Party[1]/cac:PostalAddress[1]/cac:Country[1]/cbc:IdentificationCode[1]"
+      }
+    ]
+  }
+}

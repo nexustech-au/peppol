@@ -1,0 +1,113 @@
+{
+  "$comment": "Converter test vector for @nexustech/peppol. CC0-1.0: no rights reserved. Every party, number and address is fictitious; the ABNs are valid check-digit examples.",
+  "license": "CC0-1.0",
+  "name": "refusal-structural",
+  "description": "Three structural faults at once: a line with no tax category, an amount with three decimals, and no ABN or NZBN for the seller.",
+  "covers": ["ibt-034", "ibt-131", "ibt-151"],
+  "document": {
+    "$schema": "https://bookkee.dev/schema/invoice/v1",
+    "bookkee": "0.2",
+    "type": "invoice",
+    "currency": "AUD",
+    "number": "INV-1014",
+    "issue_date": "2026-11-28",
+    "due_date": "2026-12-28",
+    "supplier": {
+      "name": "No Number Trading",
+      "address": {
+        "lines": ["12 Wharf St"],
+        "locality": "Pyrmont",
+        "region": "NSW",
+        "postcode": "2009",
+        "country": "AU"
+      }
+    },
+    "buyer": {
+      "name": "Example Cafe Pty Ltd",
+      "tax_id": {
+        "scheme": "AU:ABN",
+        "value": "99000000032"
+      },
+      "address": {
+        "lines": ["3 Bay Rd"],
+        "locality": "Pyrmont",
+        "region": "NSW",
+        "postcode": "2009",
+        "country": "AU"
+      }
+    },
+    "references": {
+      "purchase_order": "PO-7781"
+    },
+    "lines": [
+      {
+        "id": "1",
+        "description": "Widget",
+        "item": {
+          "name": "Widget"
+        },
+        "quantity": "1",
+        "unit_code": "EA",
+        "unit": "each",
+        "unit_price": "10.00",
+        "net": "10.00"
+      },
+      {
+        "id": "2",
+        "description": "Gadget",
+        "item": {
+          "name": "Gadget"
+        },
+        "quantity": "1",
+        "unit_code": "EA",
+        "unit": "each",
+        "unit_price": "10.005",
+        "tax": {
+          "category": "GST",
+          "rate": "standard",
+          "percent": "10"
+        },
+        "net": "10.005"
+      }
+    ],
+    "taxes": [
+      {
+        "category": "GST",
+        "rate": "standard",
+        "percent": "10",
+        "base": "20.00",
+        "amount": "2.00"
+      }
+    ],
+    "totals": {
+      "lines": "20.00",
+      "net": "20.00",
+      "tax": "2.00",
+      "total": "22.00",
+      "due": "22.00"
+    }
+  },
+  "expect": {
+    "ok": false,
+    "refusals": [
+      {
+        "rule": "aligned-ibrp-005",
+        "reason": "too_many_decimals",
+        "kind": "structural"
+      },
+      {
+        "rule": "aligned-ibrp-050-aunz",
+        "reason": "missing_tax_category",
+        "kind": "structural"
+      },
+      {
+        "rule": "ibt-034",
+        "reason": "seller_address_missing",
+        "kind": "structural"
+      }
+    ]
+  },
+  "options": {
+    "target": "pint-aunz@1.1.4"
+  }
+}

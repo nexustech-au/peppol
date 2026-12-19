@@ -1,0 +1,90 @@
+{
+  "$comment": "Converter test vector for @nexustech/peppol. CC0-1.0: no rights reserved. Every party, number and address is fictitious; the ABNs are valid check-digit examples.",
+  "license": "CC0-1.0",
+  "name": "minimal-a-total-only",
+  "description": "A plumber's invoice: a long description of the work, one price and an ABN. No lines, no GST amount; the total is stated to include GST (layout evidence: label_only on /totals/tax), so GST is 1/11 of it and one line holds the GST-exclusive total.",
+  "covers": ["ibg-25", "ibt-109", "ibt-110", "ibt-129", "ibt-131", "ibt-146", "ibt-151", "ibt-153"],
+  "document": {
+    "$schema": "https://bookkee.dev/schema/invoice/v1",
+    "bookkee": "0.2",
+    "type": "invoice",
+    "currency": "AUD",
+    "number": "2291",
+    "issue_date": "2026-11-28",
+    "due_date": "2026-12-12",
+    "supplier": {
+      "name": "Gully Lane Plumbing Pty Ltd",
+      "tax_id": {
+        "scheme": "AU:ABN",
+        "value": "99000000113"
+      },
+      "address": {
+        "lines": ["7 Tradie Way"],
+        "locality": "Marrickville",
+        "region": "NSW",
+        "postcode": "2204",
+        "country": "AU"
+      }
+    },
+    "buyer": {
+      "name": "Example Cafe Pty Ltd",
+      "tax_id": {
+        "scheme": "AU:ABN",
+        "value": "99000000032"
+      }
+    },
+    "notes": [
+      "Attended site at 14 Gully Lane after the call-out on Tuesday morning regarding water pooling under the kitchen sink and a persistent smell in the laundry. Found the trap under the sink cracked and the laundry floor waste partly blocked with lint and grit. Replaced the trap with a new 40 mm PVC trap, cleared the floor waste with the electric eel and flushed the line through to the boundary trap.",
+      "Checked the hot water unit while on site: tempering valve operating normally, relief valve dripping slightly, which is normal for this type of system. No further work recommended at this time. All work carried out to AS/NZS 3500. Thank you for your business."
+    ],
+    "totals": {
+      "total": "495.00"
+    },
+    "evidence": {
+      "$module": "https://bookkee.dev/schema/evidence/v1",
+      "fields": {
+        "/totals/tax": {
+          "status": "label_only",
+          "source_text": "Total includes GST",
+          "origin": "layout",
+          "ext": {
+            "dev.bookkee": {
+              "label": "includes_gst"
+            }
+          }
+        }
+      }
+    }
+  },
+  "expect": {
+    "ok": true,
+    "derived": [
+      "ibg-23",
+      "ibg-25",
+      "ibt-010",
+      "ibt-022",
+      "ibt-030",
+      "ibt-034",
+      "ibt-047",
+      "ibt-049",
+      "ibt-055",
+      "ibt-106",
+      "ibt-109",
+      "ibt-110",
+      "ibt-115",
+      "ibt-116",
+      "ibt-117",
+      "ibt-126",
+      "ibt-129",
+      "ibt-130",
+      "ibt-131",
+      "ibt-146",
+      "ibt-151",
+      "ibt-153"
+    ],
+    "warnings": ["gst_derived_inclusive"]
+  },
+  "options": {
+    "target": "pint-aunz@1.1.4"
+  }
+}

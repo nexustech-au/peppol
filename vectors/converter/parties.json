@@ -1,0 +1,157 @@
+{
+  "$comment": "Converter test vector for @nexustech/peppol. CC0-1.0: no rights reserved. Every party, number and address is fictitious; the ABNs are valid check-digit examples.",
+  "license": "CC0-1.0",
+  "name": "parties",
+  "description": "Seller and buyer: endpoints, identifiers, GST branch, legal registration, three address lines, contacts, customer account.",
+  "covers": [
+    "ibt-027",
+    "ibt-029",
+    "ibt-030",
+    "ibt-031",
+    "ibt-034",
+    "ibt-035",
+    "ibt-036",
+    "ibt-037",
+    "ibt-038",
+    "ibt-039",
+    "ibt-040",
+    "ibt-041",
+    "ibt-042",
+    "ibt-043",
+    "ibt-044",
+    "ibt-046",
+    "ibt-047",
+    "ibt-048",
+    "ibt-049",
+    "ibt-050",
+    "ibt-052",
+    "ibt-053",
+    "ibt-054",
+    "ibt-055",
+    "ibt-058",
+    "ibt-162"
+  ],
+  "document": {
+    "$schema": "https://bookkee.dev/schema/invoice/v1",
+    "bookkee": "0.2",
+    "type": "invoice",
+    "currency": "AUD",
+    "number": "INV-1002",
+    "issue_date": "2026-11-28",
+    "due_date": "2026-12-28",
+    "supplier": {
+      "name": "Harbour Office Supplies Pty Ltd",
+      "tax_id": {
+        "scheme": "AU:ABN",
+        "value": "51824753556"
+      },
+      "address": {
+        "lines": ["Level 2", "12 Wharf St", "Rear entrance"],
+        "locality": "Pyrmont",
+        "region": "NSW",
+        "postcode": "2009",
+        "country": "AU"
+      },
+      "identifiers": [
+        {
+          "scheme": "GLN",
+          "value": "9300000000002"
+        },
+        {
+          "scheme": "AU:ABN",
+          "value": "51824753556",
+          "legal": true
+        },
+        {
+          "scheme": "AU:GST_BRANCH",
+          "value": "001"
+        }
+      ],
+      "endpoint": {
+        "scheme": "0151",
+        "value": "51824753556"
+      },
+      "contact": {
+        "name": "Accounts team",
+        "phone": "02 5550 0100",
+        "email": "accounts@example.test"
+      }
+    },
+    "buyer": {
+      "name": "Example Cafe Pty Ltd",
+      "tax_id": {
+        "scheme": "AU:ABN",
+        "value": "99000000032"
+      },
+      "address": {
+        "lines": ["3 Bay Rd"],
+        "locality": "Pyrmont",
+        "region": "NSW",
+        "postcode": "2009",
+        "country": "AU"
+      },
+      "identifiers": [
+        {
+          "scheme": "seller_assigned",
+          "value": "CUST-0042"
+        },
+        {
+          "scheme": "AU:ABN",
+          "value": "99000000032",
+          "legal": true
+        }
+      ],
+      "endpoint": {
+        "scheme": "0151",
+        "value": "99000000032"
+      },
+      "contact": {
+        "email": "orders@example.test"
+      }
+    },
+    "references": {
+      "purchase_order": "PO-7782",
+      "customer_account": "CUST-0042"
+    },
+    "lines": [
+      {
+        "id": "1",
+        "description": "Desk lamp",
+        "quantity": "1",
+        "unit_code": "EA",
+        "unit": "each",
+        "unit_price": "45.00",
+        "tax": {
+          "category": "GST",
+          "rate": "standard",
+          "percent": "10"
+        },
+        "net": "45.00"
+      }
+    ],
+    "taxes": [
+      {
+        "category": "GST",
+        "rate": "standard",
+        "percent": "10",
+        "base": "45.00",
+        "amount": "4.50"
+      }
+    ],
+    "totals": {
+      "lines": "45.00",
+      "net": "45.00",
+      "tax": "4.50",
+      "total": "49.50",
+      "due": "49.50"
+    }
+  },
+  "expect": {
+    "ok": true,
+    "derived": ["ibt-153"],
+    "warnings": []
+  },
+  "options": {
+    "target": "pint-aunz@1.1.4"
+  }
+}
