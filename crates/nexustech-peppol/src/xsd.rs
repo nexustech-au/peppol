@@ -7,7 +7,7 @@
 use std::collections::HashMap;
 
 use xsd_schema::validation::{
-    drive_quick_xml_bytes, CollectingValidationSink, SchemaValidator, ValidationFlags,
+    CollectingValidationSink, SchemaValidator, ValidationFlags, drive_quick_xml_bytes,
 };
 use xsd_schema::{SchemaError, SchemaLoader, SchemaResult, SchemaSet, SchemaSetBuilder};
 
@@ -26,7 +26,9 @@ impl SchemaLoader for MemoryLoader {
             .strip_prefix(SCHEME)
             .and_then(|path| self.0.get(path))
             .cloned()
-            .ok_or_else(|| SchemaError::resolution(format!("{location} is not a pinned UBL 2.1 schema")))
+            .ok_or_else(|| {
+                SchemaError::resolution(format!("{location} is not a pinned UBL 2.1 schema"))
+            })
     }
 
     fn can_load(&self, location: &str) -> bool {
@@ -42,11 +44,16 @@ pub(crate) struct Xsd {
 
 impl Xsd {
     pub(crate) fn load(dir: &ArtefactDir) -> Result<Xsd, String> {
-        let set = dir.manifest().sets.get(UBL_SET).ok_or_else(|| format!("{UBL_SET} is not in the manifest"))?;
+        let set = dir
+            .manifest()
+            .sets
+            .get(UBL_SET)
+            .ok_or_else(|| format!("{UBL_SET} is not in the manifest"))?;
         let mut files = HashMap::new();
         for path in set.files.keys() {
             let bytes = dir.read_verified(UBL_SET, path)?;
-            let text = String::from_utf8(bytes).map_err(|_| format!("{UBL_SET}/{path} is not UTF-8"))?;
+            let text =
+                String::from_utf8(bytes).map_err(|_| format!("{UBL_SET}/{path} is not UTF-8"))?;
             files.insert(path.clone(), text);
         }
         let compile = |kind: DocumentKind| -> Result<SchemaSet, String> {
@@ -61,7 +68,10 @@ impl Xsd {
             }
             Ok(compiled.into_schema_set())
         };
-        Ok(Xsd { invoice: compile(DocumentKind::Invoice)?, credit_note: compile(DocumentKind::CreditNote)? })
+        Ok(Xsd {
+            invoice: compile(DocumentKind::Invoice)?,
+            credit_note: compile(DocumentKind::CreditNote)?,
+        })
     }
 
     /// Validate a document already parsed and checked (no DOCTYPE, size and
@@ -74,8 +84,10 @@ impl Xsd {
         let flags = ValidationFlags::default() & !ValidationFlags::BUILD_PSVI_TYPED_VALUES;
         let validator = SchemaValidator::new(set, flags);
         let (mut errors, mut warnings) = (Vec::new(), Vec::new());
-        let mut runtime =
-            validator.start_run(CollectingValidationSink { errors: &mut errors, warnings: &mut warnings });
+        let mut runtime = validator.start_run(CollectingValidationSink {
+            errors: &mut errors,
+            warnings: &mut warnings,
+        });
         let driven = drive_quick_xml_bytes(xml, &mut runtime, set);
         drop(runtime);
         let mut out: Vec<XsdError> = errors

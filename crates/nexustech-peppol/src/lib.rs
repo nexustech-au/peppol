@@ -20,18 +20,17 @@
 //! # Ok::<(), Box<dyn std::error::Error>>(())
 //! ```
 
-
 mod artefacts;
 mod result;
 mod schematron;
 mod xsd;
 
 pub use artefacts::{
-    Archive, ArtefactDir, ArtefactSet, DocumentKind, Manifest, SetStatus, Target, MANIFEST, UBL_SET,
+    Archive, ArtefactDir, ArtefactSet, DocumentKind, MANIFEST, Manifest, SetStatus, Target, UBL_SET,
 };
 pub use result::{
-    ArtefactDigests, FailedAssertion, Status, Step, StepName, StepStatus, Unsupported, ValidationResult,
-    XsdError,
+    ArtefactDigests, FailedAssertion, Status, Step, StepName, StepStatus, Unsupported,
+    ValidationResult, XsdError,
 };
 
 use artefacts::{aunz_file, pint_file};
@@ -55,7 +54,11 @@ pub struct Limits {
 
 impl Default for Limits {
     fn default() -> Self {
-        Limits { max_bytes: 20 * 1024 * 1024, max_depth: 64, max_nodes: 2_000_000 }
+        Limits {
+            max_bytes: 20 * 1024 * 1024,
+            max_depth: 64,
+            max_nodes: 2_000_000,
+        }
     }
 }
 
@@ -84,7 +87,11 @@ impl Validator {
     /// artefacts are missing or do not verify, every result is `not_run`
     /// and says why ([`Validator::ready`] tells you up front).
     pub fn new(dir: &ArtefactDir, target: Target) -> Validator {
-        Validator { target, limits: Limits::default(), loaded: load(dir, target) }
+        Validator {
+            target,
+            limits: Limits::default(),
+            loaded: load(dir, target),
+        }
     }
 
     /// Use other document limits.
@@ -150,18 +157,33 @@ impl Validator {
                 return result;
             }
         };
-        result.steps.push(Step::new(StepName::Parse, StepStatus::Pass));
+        result
+            .steps
+            .push(Step::new(StepName::Parse, StepStatus::Pass));
         let rules = match kind {
             DocumentKind::Invoice => &loaded.invoice,
             DocumentKind::CreditNote => &loaded.credit_note,
         };
         result.artefacts = Some(rules.digests.clone());
-        result.notes = rules.pint.notes.iter().chain(&rules.aunz.notes).cloned().collect();
+        result.notes = rules
+            .pint
+            .notes
+            .iter()
+            .chain(&rules.aunz.notes)
+            .cloned()
+            .collect();
 
         // 2. Structure. The Schematron steps do not run on a document the XSD refuses.
         let errors = loaded.xsd.validate(kind, xml);
         let structure_ok = errors.is_empty();
-        let mut step = Step::new(StepName::Xsd, if structure_ok { StepStatus::Pass } else { StepStatus::Fail });
+        let mut step = Step::new(
+            StepName::Xsd,
+            if structure_ok {
+                StepStatus::Pass
+            } else {
+                StepStatus::Fail
+            },
+        );
         step.errors = errors;
         result.steps.push(step);
 
@@ -169,10 +191,16 @@ impl Validator {
         if structure_ok {
             let document = XmlDoc::from_roxmltree(&tree);
             result.steps.push(rules.pint.run(StepName::Pint, &document));
-            result.steps.push(rules.aunz.run(StepName::PintAunz, &document));
+            result
+                .steps
+                .push(rules.aunz.run(StepName::PintAunz, &document));
         } else {
-            result.steps.push(Step::new(StepName::Pint, StepStatus::Skipped));
-            result.steps.push(Step::new(StepName::PintAunz, StepStatus::Skipped));
+            result
+                .steps
+                .push(Step::new(StepName::Pint, StepStatus::Skipped));
+            result
+                .steps
+                .push(Step::new(StepName::PintAunz, StepStatus::Skipped));
         }
 
         // A genuine failure outranks an unfinished step: the document is
@@ -235,30 +263,49 @@ fn load(dir: &ArtefactDir, target: Target) -> Result<Loaded, String> {
 }
 
 fn parse_error(code: &str, message: String) -> XsdError {
-    XsdError { code: code.to_owned(), message, path: None, line: None, column: None }
+    XsdError {
+        code: code.to_owned(),
+        message,
+        path: None,
+        line: None,
+        column: None,
+    }
 }
 
 /// Read the document safely: size limit, no DOCTYPE (so no entities beyond
 /// the predefined five), node and depth limits, and a UBL Invoice or
 /// CreditNote root.
-fn parse<'a>(xml: &'a [u8], limits: &Limits) -> Result<(DocumentKind, roxmltree::Document<'a>), XsdError> {
+fn parse<'a>(
+    xml: &'a [u8],
+    limits: &Limits,
+) -> Result<(DocumentKind, roxmltree::Document<'a>), XsdError> {
     if xml.len() > limits.max_bytes {
         return Err(parse_error(
             "too_large",
-            format!("the document is {} bytes; the limit is {}", xml.len(), limits.max_bytes),
+            format!(
+                "the document is {} bytes; the limit is {}",
+                xml.len(),
+                limits.max_bytes
+            ),
         ));
     }
     let text = std::str::from_utf8(xml)
         .map_err(|e| parse_error("not_well_formed", format!("the document is not UTF-8: {e}")))?;
     let text = text.strip_prefix('\u{feff}').unwrap_or(text);
-    let options = roxmltree::ParsingOptions { allow_dtd: false, nodes_limit: limits.max_nodes, ..Default::default() };
+    let options = roxmltree::ParsingOptions {
+        allow_dtd: false,
+        nodes_limit: limits.max_nodes,
+        ..Default::default()
+    };
     let tree = roxmltree::Document::parse_with_options(text, options).map_err(|e| match e {
-        roxmltree::Error::DtdDetected => {
-            parse_error("doctype", "the document has a DOCTYPE, which e-invoices never need; it was not read".to_owned())
-        }
-        roxmltree::Error::NodesLimitReached => {
-            parse_error("too_large", format!("the document has more than {} nodes", limits.max_nodes))
-        }
+        roxmltree::Error::DtdDetected => parse_error(
+            "doctype",
+            "the document has a DOCTYPE, which e-invoices never need; it was not read".to_owned(),
+        ),
+        roxmltree::Error::NodesLimitReached => parse_error(
+            "too_large",
+            format!("the document has more than {} nodes", limits.max_nodes),
+        ),
         other => {
             let at = other.pos();
             XsdError {
@@ -270,7 +317,10 @@ fn parse<'a>(xml: &'a [u8], limits: &Limits) -> Result<(DocumentKind, roxmltree:
             }
         }
     })?;
-    if let Some(deep) = tree.descendants().find(|n| n.is_element() && n.ancestors().count() > limits.max_depth + 1) {
+    if let Some(deep) = tree
+        .descendants()
+        .find(|n| n.is_element() && n.ancestors().count() > limits.max_depth + 1)
+    {
         let at = tree.text_pos_at(deep.range().start);
         return Err(XsdError {
             code: "too_deep".to_owned(),
@@ -313,31 +363,66 @@ mod tests {
         let invoice = format!(r#"<Invoice xmlns="{UBL_INVOICE}"/>"#);
         assert_eq!(code(&invoice), "ok");
         assert_eq!(code(&format!("\u{feff}{invoice}")), "ok");
-        assert_eq!(code(&format!(r#"<CreditNote xmlns="{UBL_CREDIT_NOTE}"/>"#)), "ok");
         assert_eq!(
-            code(&format!(r#"<!DOCTYPE x [<!ENTITY a "aaaa">]><Invoice xmlns="{UBL_INVOICE}">&a;</Invoice>"#)),
+            code(&format!(r#"<CreditNote xmlns="{UBL_CREDIT_NOTE}"/>"#)),
+            "ok"
+        );
+        assert_eq!(
+            code(&format!(
+                r#"<!DOCTYPE x [<!ENTITY a "aaaa">]><Invoice xmlns="{UBL_INVOICE}">&a;</Invoice>"#
+            )),
             "doctype"
         );
         assert_eq!(
-            code(&format!(r#"<!DOCTYPE x SYSTEM "file:///etc/passwd"><Invoice xmlns="{UBL_INVOICE}"/>"#)),
+            code(&format!(
+                r#"<!DOCTYPE x SYSTEM "file:///etc/passwd"><Invoice xmlns="{UBL_INVOICE}"/>"#
+            )),
             "doctype"
         );
         assert_eq!(code("<Invoice/>"), "wrong_root");
-        assert_eq!(code(&format!(r#"<Order xmlns="{UBL_INVOICE}"/>"#)), "wrong_root");
+        assert_eq!(
+            code(&format!(r#"<Order xmlns="{UBL_INVOICE}"/>"#)),
+            "wrong_root"
+        );
         assert_eq!(code("<Invoice"), "not_well_formed");
-        let deep = format!(r#"<Invoice xmlns="{UBL_INVOICE}">{}{}</Invoice>"#, "<a>".repeat(80), "</a>".repeat(80));
+        let deep = format!(
+            r#"<Invoice xmlns="{UBL_INVOICE}">{}{}</Invoice>"#,
+            "<a>".repeat(80),
+            "</a>".repeat(80)
+        );
         assert_eq!(code(&deep), "too_deep");
-        let limits = Limits { max_bytes: 10, ..Limits::default() };
-        assert_eq!(parse(invoice.as_bytes(), &limits).err().unwrap().code, "too_large");
-        let limits = Limits { max_nodes: 3, ..Limits::default() };
+        let limits = Limits {
+            max_bytes: 10,
+            ..Limits::default()
+        };
+        assert_eq!(
+            parse(invoice.as_bytes(), &limits).err().unwrap().code,
+            "too_large"
+        );
+        let limits = Limits {
+            max_nodes: 3,
+            ..Limits::default()
+        };
         let many = format!(r#"<Invoice xmlns="{UBL_INVOICE}"><a/><a/><a/><a/></Invoice>"#);
-        assert_eq!(parse(many.as_bytes(), &limits).err().unwrap().code, "too_large");
-        assert_eq!(parse(&[0xff, 0xfe, 0x3c], &Limits::default()).err().unwrap().code, "not_well_formed");
+        assert_eq!(
+            parse(many.as_bytes(), &limits).err().unwrap().code,
+            "too_large"
+        );
+        assert_eq!(
+            parse(&[0xff, 0xfe, 0x3c], &Limits::default())
+                .err()
+                .unwrap()
+                .code,
+            "not_well_formed"
+        );
     }
 
     #[test]
     fn without_artefacts_nothing_is_claimed() {
-        let validator = Validator::new(&ArtefactDir::new("/nonexistent/peppol"), Target::PintAunz114);
+        let validator = Validator::new(
+            &ArtefactDir::new("/nonexistent/peppol"),
+            Target::PintAunz114,
+        );
         assert!(validator.ready().is_err());
         let result = validator.validate(format!(r#"<Invoice xmlns="{UBL_INVOICE}"/>"#).as_bytes());
         assert_eq!(result.status, Status::NotRun);

@@ -12,8 +12,12 @@ use nexustech_peppol::{ArtefactDir, Status, Target, Validator};
 
 fn main() -> ExitCode {
     let mut args = std::env::args().skip(1);
-    let (mut dir, mut target, mut status, mut files) =
-        ("artefacts/cache".to_owned(), Target::PintAunz114, false, Vec::new());
+    let (mut dir, mut target, mut status, mut files) = (
+        "artefacts/cache".to_owned(),
+        Target::PintAunz114,
+        false,
+        Vec::new(),
+    );
     while let Some(arg) = args.next() {
         match arg.as_str() {
             "--artefacts" => dir = args.next().unwrap_or_default(),
@@ -29,7 +33,10 @@ fn main() -> ExitCode {
     }
     let dir = ArtefactDir::new(dir);
     if status {
-        println!("{}", serde_json::to_string_pretty(&dir.status_all()).expect("serialisable"));
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&dir.status_all()).expect("serialisable")
+        );
         return ExitCode::SUCCESS;
     }
     if files.is_empty() {
@@ -54,7 +61,10 @@ fn main() -> ExitCode {
         });
         out.push(serde_json::json!({ "file": file, "result": result }));
     }
-    println!("{}", serde_json::to_string_pretty(&out).expect("serialisable"));
+    println!(
+        "{}",
+        serde_json::to_string_pretty(&out).expect("serialisable")
+    );
     ExitCode::from(worst)
 }
 
@@ -62,7 +72,9 @@ fn usage(error: &str) -> ExitCode {
     if !error.is_empty() {
         eprintln!("peppol-validate: {error}");
     }
-    eprintln!("usage: peppol-validate [--artefacts DIR] [--target pint-aunz@1.1.3|pint-aunz@1.1.4] FILE...");
+    eprintln!(
+        "usage: peppol-validate [--artefacts DIR] [--target pint-aunz@1.1.3|pint-aunz@1.1.4] FILE..."
+    );
     eprintln!("       peppol-validate [--artefacts DIR] --status");
     ExitCode::from(2)
 }
