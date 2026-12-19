@@ -30,6 +30,19 @@ cargo test && cargo clippy --all-targets
 
 `vendor/barrierlab` is a git submodule of [casoon/barrierlab](https://github.com/casoon/barrierlab), taken from a fork with the fix offered in [casoon/barrierlab#365](https://github.com/casoon/barrierlab/pull/365). It is used through `[patch.crates-io]` until that fix is released; then the submodule goes back to upstream. Published crates ignore that patch: see the crate's `value-of-workaround` feature.
 
+Run tests from the repository root: coverage there leaves out the test helpers.
+
+## Release
+
+Publish a GitHub release whose tag names the package and its version. The `Publish` workflow runs every check, then publishes only that package through trusted publishing:
+
+| Tag                           | Publishes                                                         |
+| ----------------------------- | ----------------------------------------------------------------- |
+| `peppol-v<version>`           | `@nexustech/peppol` to npm, staged until a maintainer approves it |
+| `nexustech-peppol-v<version>` | `nexustech-peppol` to crates.io                                   |
+
+The tag's version must match `packages/peppol/package.json` or `crates/nexustech-peppol/Cargo.toml`.
+
 ## Licence
 
 Apache-2.0.

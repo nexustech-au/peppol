@@ -1,2 +1,4 @@
 [test]
 root = "packages"
+# Coverage is for the package's source: test helpers aren't measured.
+coveragePathIgnorePatterns = ["**/test/**"]
