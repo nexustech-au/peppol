@@ -1238,3 +1238,145 @@ describe("minimal invoices (prose, one price, an ABN)", () => {
     expect(values(withAllowance, "ibt-131")).toEqual(["500.00"]);
   });
 });
+
+describe("base quantity (ibt-149, ibt-150)", () => {
+  type L = NonNullable<BookkeeDocument["lines"]>[number];
+  const line0 = (d: BookkeeDocument) => d.lines?.[0] as L;
+  const price = (xml: string) => xml.match(/<cac:Price>[\s\S]*?<\/cac:Price>/)?.[0] ?? "";
+
+  test("a price per 100 is written with its base quantity, in the line's unit", () => {
+    const out = ok(
+      doc("payment", (d) => {
+        line0(d).unit_price = "8995";
+        line0(d).base_quantity = "100";
+      }),
+    );
+    expect(price(out.xml)).toContain('<cbc:BaseQuantity unitCode="EA">100</cbc:BaseQuantity>');
+    expect(out.report.derived.filter((x) => x.ibt === "ibt-150")).toEqual([
+      expect.objectContaining({ value: "EA", pointer: "/lines/0/base_unit_code" }),
+    ]);
+    const given = ok(
+      doc("payment", (d) => {
+        line0(d).unit_price = "8995";
+        line0(d).base_quantity = "100";
+        line0(d).base_unit_code = "EA";
+      }),
+    );
+    expect(given.report.derived.some((x) => x.ibt === "ibt-150")).toBe(false);
+    const back = toJson(given.xml).document.lines?.[0];
+    expect([back?.unit_price, back?.base_quantity, back?.base_unit_code]).toEqual([
+      "8995",
+      "100",
+      "EA",
+    ]);
+  });
+
+  test("no base quantity writes none", () => {
+    expect(price(ok(doc("payment")).xml)).not.toContain("BaseQuantity");
+  });
+
+  test("a base quantity of zero or below is refused (ibr-087)", () => {
+    for (const base of ["0", "-1", "0.000"]) {
+      const bad = refused(
+        doc("payment", (d) => {
+          line0(d).base_quantity = base;
+        }),
+      );
+      expect(rules(bad)).toEqual(["ibr-087:invalid_value"]);
+      expect(bad.refusals[0]?.pointers).toEqual(["/lines/0/base_quantity"]);
+    }
+  });
+
+  test("a base quantity unit other than the quantity unit is refused (ibr-088)", () => {
+    const bad = refused(
+      doc("payment", (d) => {
+        line0(d).base_quantity = "1";
+        line0(d).base_unit_code = "HUR";
+      }),
+    );
+    expect(rules(bad)).toEqual(["ibr-088:invalid_value"]);
+    // The unit code compared is the one written: mapped from the unit, else EA.
+    const mapped = refused(
+      doc("payment", (d) => {
+        delete line0(d).unit_code;
+        line0(d).unit = "hrs";
+        line0(d).base_quantity = "1";
+        line0(d).base_unit_code = "EA";
+      }),
+    );
+    expect(rules(mapped)).toEqual(["ibr-088:invalid_value"]);
+    expect(mapped.refusals[0]?.message).toContain("its quantity unit is HUR");
+  });
+
+  test("a base quantity needs a quantity", () => {
+    const bad = refused(
+      doc("payment", (d) => {
+        delete line0(d).quantity;
+        delete line0(d).unit_price;
+        line0(d).base_quantity = "100";
+      }),
+    );
+    expect(rules(bad)).toEqual(["ibt-129:missing_term"]);
+  });
+
+  test("a base quantity that isn't a decimal is refused", () => {
+    const bad = refused(
+      doc("payment", (d) => {
+        line0(d).base_quantity = "ten";
+      }),
+    );
+    expect(rules(bad)).toEqual(["decimal:not_a_decimal"]);
+    expect(bad.refusals[0]?.pointers).toEqual(["/lines/0/base_quantity"]);
+  });
+
+  test("the line net is quantity × price ÷ base quantity (aligned-ibrp-053)", () => {
+    // 2 × 89.95 is 179.90; a price per 100 left out of the base quantity is 100 times too much.
+    const per100 = refused(
+      doc("payment", (d) => {
+        line0(d).unit_price = "8995";
+      }),
+    );
+    expect(rules(per100)).toEqual(["aligned-ibrp-053:arithmetic"]);
+    expect(per100.refusals[0]?.message).toBe(
+      "Line 1's net is 179.90; quantity × price + charges − allowances gives 17990.00",
+    );
+    const off = refused(
+      doc("payment", (d) => {
+        line0(d).unit_price = "9000";
+        line0(d).base_quantity = "100";
+      }),
+    );
+    expect(off.refusals[0]?.message).toBe(
+      "Line 1's net is 179.90; quantity × price ÷ base quantity + charges − allowances gives 180.00",
+    );
+    expect(rules(off)).toEqual(["aligned-ibrp-053:arithmetic"]);
+  });
+
+  test("a GST-inclusive price is worked out per base quantity", () => {
+    const out = ok(
+      doc("gst-inclusive", (d) => {
+        (d.lines?.[1] as L).base_quantity = "2";
+      }),
+    );
+    expect(
+      out.report.derived.find((x) => x.ibt === "ibt-146" && x.pointer === "/lines/1/unit_price"),
+    ).toEqual(
+      expect.objectContaining({
+        value: "9.09",
+        reason: "GST-inclusive price: the GST-exclusive net ÷ the quantity × the base quantity",
+      }),
+    );
+  });
+
+  test("a credit note line carries the base quantity too", () => {
+    const out = ok(
+      doc("credit-note-two-references", (d) => {
+        line0(d).unit_price = "600.00"; // 50.00 a box is 600.00 a dozen
+        line0(d).base_quantity = "12";
+      }),
+    );
+    expect(out.xml).toMatch(
+      /<cac:CreditNoteLine>[\s\S]*<cbc:BaseQuantity unitCode="XBX">12<\/cbc:BaseQuantity>/,
+    );
+  });
+});

@@ -8,6 +8,8 @@ import {
   categoryCode,
   checkArithmetic,
   exactExclusiveOf,
+  lineNetHolds,
+  lineNetOf,
 } from "./arithmetic";
 import {
   CREDIT_NOTE_TYPE_CODES,
@@ -320,20 +322,26 @@ function allocateCents(exact: readonly Decimal[], target: Decimal): Decimal[] | 
 }
 
 /**
- * The net price (ibt-146): `gross` ÷ `quantity`, rounded half-up to the fewest
- * decimals, from 2 to 6, for which quantity × price is within 0.02 of `gross`
- * (aligned-ibrp-053). 6 decimals when none is.
+ * The net price (ibt-146): `gross` × `base` ÷ `quantity`, rounded half-up to
+ * the fewest decimals, from 2 to 6, for which quantity × price ÷ base is
+ * within 0.02 of `gross` (aligned-ibrp-053). 6 decimals when none is.
  */
-function priceFor(gross: Decimal, quantity: Decimal): Decimal {
-  let price = divide(gross, quantity, 6);
+function priceFor(gross: Decimal, quantity: Decimal, base: Decimal = ONE): Decimal {
+  const scaledGross = multiply(gross, base);
+  let price = divide(scaledGross, quantity, 6);
   for (let scale = 2; scale <= 6; scale++) {
-    const candidate = divide(gross, quantity, scale);
-    if (within(multiply(quantity, candidate), gross, TWO_CENTS)) {
+    const candidate = divide(scaledGross, quantity, scale);
+    if (within(multiply(quantity, candidate), scaledGross, multiply(TWO_CENTS, base))) {
       price = candidate;
       break;
     }
   }
   return price;
+}
+
+/** The line's unit code (ibt-130): as given, else mapped from the unit, else EA. */
+function unitCodeOf(line: Line): string {
+  return line.unit_code ?? (line.unit === undefined ? undefined : unitCodeFor(line.unit)) ?? "EA";
 }
 
 /** The country an ABN (AU) or NZBN (NZ) identifier gives. */
@@ -1026,6 +1034,7 @@ export function toUbl(
     checkMoney(line.net, `/lines/${i}/net`);
     checkDecimal(line.quantity, `/lines/${i}/quantity`);
     checkDecimal(line.unit_price, `/lines/${i}/unit_price`);
+    checkDecimal(line.base_quantity, `/lines/${i}/base_quantity`);
     checkDecimal(line.tax?.percent, `/lines/${i}/tax/percent`);
     (line.allowances_charges ?? []).forEach((ac, j) => {
       checkAc(ac, `/lines/${i}/allowances_charges/${j}`);
@@ -1098,8 +1107,31 @@ export function toUbl(
       missing("ibt-152", `${p}/tax/percent`, `Line ${i + 1}'s tax rate`);
     }
     if (line.net === undefined) missing("ibt-131", `${p}/net`, `Line ${i + 1}'s net amount`);
-    if (line.quantity === undefined && line.unit_price !== undefined) {
+    if (
+      line.quantity === undefined &&
+      (line.unit_price !== undefined || line.base_quantity !== undefined)
+    ) {
       missing("ibt-129", `${p}/quantity`, `Line ${i + 1}'s quantity`);
+    }
+    const baseQty = decimalsOk ? dec(line.base_quantity) : undefined;
+    if (baseQty !== undefined && baseQty.units <= 0n) {
+      refuse(
+        "ibr-087",
+        "invalid_value",
+        [`${p}/base_quantity`],
+        `Line ${i + 1}'s base quantity is ${line.base_quantity}; it must be above zero`,
+      );
+    }
+    if (line.base_unit_code !== undefined) {
+      const unitCode = unitCodeOf(line);
+      if (line.base_unit_code !== unitCode) {
+        refuse(
+          "ibr-088",
+          "invalid_value",
+          [`${p}/base_unit_code`, `${p}/unit_code`],
+          `Line ${i + 1}'s base quantity unit is ${line.base_unit_code}; its quantity unit is ${unitCode}`,
+        );
+      }
     }
     if (line.item?.name === undefined && line.description === undefined) {
       missing("ibt-153", `${p}/item/name`, `Line ${i + 1}'s item name`);
@@ -1234,16 +1266,18 @@ export function toUbl(
             );
           } else if (price === undefined) price = "0.00";
         } else {
-          const derived = priceFor(gross, qtyD);
+          const derived = priceFor(gross, qtyD, dec(line.base_quantity) ?? ONE);
           const printed = dec(price);
           if (printed === undefined || compare(printed, derived) !== 0) {
             price = format(derived);
             derive({
               ibt: "ibt-146",
               value: price,
-              reason: includesTax
-                ? "GST-inclusive price: the GST-exclusive net ÷ the quantity"
-                : "No price: the net ÷ the quantity",
+              reason:
+                (includesTax
+                  ? "GST-inclusive price: the GST-exclusive net ÷ the quantity"
+                  : "No price: the net ÷ the quantity") +
+                (line.base_quantity === undefined ? "" : " × the base quantity"),
               pointer: `${p}/unit_price`,
             });
           }
@@ -1269,6 +1303,34 @@ export function toUbl(
     }
     lineQty.push(qty);
     linePrice.push(price);
+    const [qtyD, priceD, baseD] = [dec(qty), dec(price), dec(line.base_quantity)];
+    // An amount-only line's quantity and price are worked out to meet it.
+    if (
+      net !== undefined &&
+      decimalsOk &&
+      line.quantity !== undefined &&
+      qtyD !== undefined &&
+      priceD !== undefined &&
+      (baseD === undefined || baseD.units > 0n)
+    ) {
+      const terms = {
+        net,
+        quantity: qtyD,
+        price: priceD,
+        baseQuantity: baseD,
+        allowances: line.allowances_charges,
+      };
+      if (!lineNetHolds(terms)) {
+        refuse(
+          "aligned-ibrp-053",
+          "arithmetic",
+          [`${p}/net`, `${p}/quantity`, `${p}/unit_price`],
+          `Line ${i + 1}'s net is ${format(net)}; quantity × price${
+            baseD === undefined ? "" : " ÷ base quantity"
+          } + charges − allowances gives ${format(round(lineNetOf(terms), 2))}`,
+        );
+      }
+    }
   });
 
   // --- Tax breakdown ----------------------------------------------------
@@ -2139,10 +2201,9 @@ export function toUbl(
         pointer: `${p}/id`,
       });
     }
-    let unitCode = line.unit_code;
-    if (unitCode === undefined) {
+    const unitCode = unitCodeOf(line);
+    if (line.unit_code === undefined) {
       const mapped = line.unit === undefined ? undefined : unitCodeFor(line.unit);
-      unitCode = mapped ?? "EA";
       derive({
         ibt: "ibt-130",
         value: unitCode,
@@ -2156,6 +2217,16 @@ export function toUbl(
         `Unit code ${unitCode} is not one this package knows; written as given`,
         `${p}/unit_code`,
       );
+    }
+    let baseUnitCode = line.base_unit_code;
+    if (line.base_quantity !== undefined && baseUnitCode === undefined) {
+      baseUnitCode = unitCode;
+      derive({
+        ibt: "ibt-150",
+        value: unitCode,
+        reason: "The base quantity is in the line's unit",
+        pointer: `${p}/base_unit_code`,
+      });
     }
     let name = line.item?.name;
     if (name === undefined && line.description !== undefined) {
@@ -2208,7 +2279,12 @@ export function toUbl(
           ]),
           taxCategory("cac:ClassifiedTaxCategory", line.tax, `${p}/tax`),
         ]),
-        b.group("cac:Price", [money("cbc:PriceAmount", linePrice[i], `${p}/unit_price`)]),
+        b.group("cac:Price", [
+          money("cbc:PriceAmount", linePrice[i], `${p}/unit_price`),
+          b.leaf("cbc:BaseQuantity", line.base_quantity, `${p}/base_quantity`, {
+            unitCode: line.base_quantity === undefined ? undefined : baseUnitCode,
+          }),
+        ]),
       ],
       p,
     );
