@@ -1,0 +1,18 @@
+.env
+.env.*
+!.env.example
+.dev.vars
+*.pem
+*.key
+
+# Downloaded OpenPeppol and OASIS artefacts: licensed for use, not for redistribution.
+# Only their SHA-256 digests (artefacts/manifest.json) are committed.
+artefacts/cache/
+
+node_modules/
+dist/
+target/
+coverage/
+.DS_Store
+*.tgz
+e2e-out/
