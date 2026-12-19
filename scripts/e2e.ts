@@ -8,7 +8,7 @@
 // built from `cargo package` outside the workspace (no [patch]).
 import { mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { isIgnorableFailure, toJson, toUbl } from "@nexustech/peppol";
+import { isIgnorableFailure, toJson, toUbl } from "@nexustech/au-einvoice";
 
 const repo = new URL("..", import.meta.url).pathname;
 const bin = process.argv[2] ?? join(repo, "target/release/peppol-validate");

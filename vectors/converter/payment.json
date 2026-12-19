@@ -1,5 +1,5 @@
 {
-  "$comment": "Converter test vector for @nexustech/peppol. CC0-1.0: no rights reserved. Every party, number and address is fictitious; the ABNs are valid check-digit examples.",
+  "$comment": "Converter test vector for @nexustech/au-einvoice. CC0-1.0: no rights reserved. Every party, number and address is fictitious; the ABNs are valid check-digit examples.",
   "license": "CC0-1.0",
   "name": "payment",
   "description": "Payment terms, reference, a bank transfer with a BSB, a bank account with no code (written as 30), and BPAY written as A-NZ Guidance Note 02 shows: code 30, the biller code as the account, branch BPAY and the CRN as the payment id.",

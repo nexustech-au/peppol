@@ -1,5 +1,5 @@
 {
-  "$comment": "Converter test vector for @nexustech/peppol. CC0-1.0: no rights reserved. Every party, number and address is fictitious; the ABNs are valid check-digit examples.",
+  "$comment": "Converter test vector for @nexustech/au-einvoice. CC0-1.0: no rights reserved. Every party, number and address is fictitious; the ABNs are valid check-digit examples.",
   "license": "CC0-1.0",
   "name": "minimal-i-no-gst-no-lines",
   "description": "The page shows no GST (evidence not_found on /totals/tax) and there are no lines: the line made from the total is out of scope (O), GST is 0.00 and the net is the total.",

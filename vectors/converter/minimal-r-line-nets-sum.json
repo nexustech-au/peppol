@@ -1,5 +1,5 @@
 {
-  "$comment": "Converter test vector for @nexustech/peppol. CC0-1.0: no rights reserved. Every party, number and address is fictitious; the ABNs are valid check-digit examples.",
+  "$comment": "Converter test vector for @nexustech/au-einvoice. CC0-1.0: no rights reserved. Every party, number and address is fictitious; the ABNs are valid check-digit examples.",
   "license": "CC0-1.0",
   "name": "minimal-r-line-nets-sum",
   "description": "Itemised GST-exclusive lines with no category, a printed total and no GST figure or GST evidence: the GST-exclusive total is the sum of the line nets, GST = total − net, and the standard-rate rule gives S at 10%.",

@@ -1,5 +1,5 @@
 {
-  "$comment": "Converter test vector for @nexustech/peppol. CC0-1.0: no rights reserved. Every party, number and address is fictitious; the ABNs are valid check-digit examples.",
+  "$comment": "Converter test vector for @nexustech/au-einvoice. CC0-1.0: no rights reserved. Every party, number and address is fictitious; the ABNs are valid check-digit examples.",
   "license": "CC0-1.0",
   "name": "validation-only-no-country",
   "description": "Validation-only mode for a supplier with no ABN, no NZBN and no country printed or stated, on an otherwise complete invoice: the seller's address holds only what is printed, with no country, and no placeholder is written.",

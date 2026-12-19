@@ -1,5 +1,5 @@
 {
-  "$comment": "Converter test vector for @nexustech/peppol. CC0-1.0: no rights reserved. Every party, number and address is fictitious; the ABNs are valid check-digit examples.",
+  "$comment": "Converter test vector for @nexustech/au-einvoice. CC0-1.0: no rights reserved. Every party, number and address is fictitious; the ABNs are valid check-digit examples.",
   "license": "CC0-1.0",
   "name": "minimal-y-due-short-no-label",
   "description": "The other side of the paid-receipt rule: an amount due below the total but not 0.00, with no payment label, is the supplier's own arithmetic and fails ibr-co-16 (invoice_invalid).",
