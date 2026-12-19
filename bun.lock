@@ -13,7 +13,7 @@
     },
     "packages/peppol": {
       "name": "@nexustech/au-einvoice",
-      "version": "0.1.0",
+      "version": "0.2.0",
       "dependencies": {
         "@nexustech/au-business": "^1.2.0",
       },
