@@ -1,0 +1,95 @@
+{
+  "$comment": "Converter test vector for @nexustech/peppol. CC0-1.0: no rights reserved. Every party, number and address is fictitious; the ABNs are valid check-digit examples.",
+  "license": "CC0-1.0",
+  "name": "refusal-invoice-invalid",
+  "description": "The supplier's own arithmetic is wrong: total ≠ net + tax by 0.05. Refused as invoice_invalid.",
+  "covers": ["ibt-112"],
+  "document": {
+    "$schema": "https://bookkee.dev/schema/invoice/v1",
+    "bookkee": "0.2",
+    "type": "invoice",
+    "currency": "AUD",
+    "number": "INV-1013",
+    "issue_date": "2026-11-28",
+    "due_date": "2026-12-28",
+    "supplier": {
+      "name": "Harbour Office Supplies Pty Ltd",
+      "tax_id": {
+        "scheme": "AU:ABN",
+        "value": "51824753556"
+      },
+      "address": {
+        "lines": ["12 Wharf St"],
+        "locality": "Pyrmont",
+        "region": "NSW",
+        "postcode": "2009",
+        "country": "AU"
+      }
+    },
+    "buyer": {
+      "name": "Example Cafe Pty Ltd",
+      "tax_id": {
+        "scheme": "AU:ABN",
+        "value": "99000000032"
+      },
+      "address": {
+        "lines": ["3 Bay Rd"],
+        "locality": "Pyrmont",
+        "region": "NSW",
+        "postcode": "2009",
+        "country": "AU"
+      }
+    },
+    "references": {
+      "purchase_order": "PO-7781"
+    },
+    "lines": [
+      {
+        "id": "1",
+        "description": "A4 copy paper",
+        "item": {
+          "name": "A4 copy paper"
+        },
+        "quantity": "4",
+        "unit_code": "XBX",
+        "unit": "box",
+        "unit_price": "38.18",
+        "tax": {
+          "category": "GST",
+          "rate": "standard",
+          "percent": "10"
+        },
+        "net": "152.72"
+      }
+    ],
+    "taxes": [
+      {
+        "category": "GST",
+        "rate": "standard",
+        "percent": "10",
+        "base": "152.72",
+        "amount": "15.27"
+      }
+    ],
+    "totals": {
+      "lines": "152.72",
+      "net": "152.72",
+      "tax": "15.27",
+      "total": "168.04",
+      "due": "168.04"
+    }
+  },
+  "expect": {
+    "ok": false,
+    "refusals": [
+      {
+        "rule": "ibr-co-15",
+        "reason": "arithmetic",
+        "kind": "invoice_invalid"
+      }
+    ]
+  },
+  "options": {
+    "target": "pint-aunz@1.1.4"
+  }
+}

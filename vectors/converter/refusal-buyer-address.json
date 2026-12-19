@@ -1,0 +1,91 @@
+{
+  "$comment": "Converter test vector for @nexustech/peppol. CC0-1.0: no rights reserved. Every party, number and address is fictitious; the ABNs are valid check-digit examples.",
+  "license": "CC0-1.0",
+  "name": "refusal-buyer-address",
+  "description": "No buyer ABN on the document and no own ABN from the caller: buyer_address_missing.",
+  "covers": ["ibt-049"],
+  "document": {
+    "$schema": "https://bookkee.dev/schema/invoice/v1",
+    "bookkee": "0.2",
+    "type": "invoice",
+    "currency": "AUD",
+    "number": "INV-1015",
+    "issue_date": "2026-11-28",
+    "due_date": "2026-12-28",
+    "supplier": {
+      "name": "Harbour Office Supplies Pty Ltd",
+      "tax_id": {
+        "scheme": "AU:ABN",
+        "value": "51824753556"
+      },
+      "address": {
+        "lines": ["12 Wharf St"],
+        "locality": "Pyrmont",
+        "region": "NSW",
+        "postcode": "2009",
+        "country": "AU"
+      }
+    },
+    "buyer": {
+      "name": "Unknown Buyer",
+      "address": {
+        "lines": ["3 Bay Rd"],
+        "locality": "Pyrmont",
+        "region": "NSW",
+        "postcode": "2009",
+        "country": "AU"
+      }
+    },
+    "references": {
+      "purchase_order": "PO-7781"
+    },
+    "lines": [
+      {
+        "id": "1",
+        "description": "Desk",
+        "item": {
+          "name": "Desk"
+        },
+        "quantity": "1",
+        "unit_code": "EA",
+        "unit": "each",
+        "unit_price": "300.00",
+        "tax": {
+          "category": "GST",
+          "rate": "standard",
+          "percent": "10"
+        },
+        "net": "300.00"
+      }
+    ],
+    "taxes": [
+      {
+        "category": "GST",
+        "rate": "standard",
+        "percent": "10",
+        "base": "300.00",
+        "amount": "30.00"
+      }
+    ],
+    "totals": {
+      "lines": "300.00",
+      "net": "300.00",
+      "tax": "30.00",
+      "total": "330.00",
+      "due": "330.00"
+    }
+  },
+  "expect": {
+    "ok": false,
+    "refusals": [
+      {
+        "rule": "ibt-049",
+        "reason": "buyer_address_missing",
+        "kind": "structural"
+      }
+    ]
+  },
+  "options": {
+    "target": "pint-aunz@1.1.4"
+  }
+}

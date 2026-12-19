@@ -1,0 +1,92 @@
+{
+  "$comment": "Converter test vector for @nexustech/peppol. CC0-1.0: no rights reserved. Every party, number and address is fictitious; the ABNs are valid check-digit examples.",
+  "license": "CC0-1.0",
+  "name": "rounding",
+  "description": "Cash rounding (ibt-114) with a tax amount rounded from three decimals.",
+  "covers": ["ibt-113", "ibt-114", "ibt-115"],
+  "document": {
+    "$schema": "https://bookkee.dev/schema/invoice/v1",
+    "bookkee": "0.2",
+    "type": "invoice",
+    "currency": "AUD",
+    "number": "INV-1010",
+    "issue_date": "2026-11-28",
+    "due_date": "2026-12-28",
+    "supplier": {
+      "name": "Harbour Office Supplies Pty Ltd",
+      "tax_id": {
+        "scheme": "AU:ABN",
+        "value": "51824753556"
+      },
+      "address": {
+        "lines": ["12 Wharf St"],
+        "locality": "Pyrmont",
+        "region": "NSW",
+        "postcode": "2009",
+        "country": "AU"
+      }
+    },
+    "buyer": {
+      "name": "Example Cafe Pty Ltd",
+      "tax_id": {
+        "scheme": "AU:ABN",
+        "value": "99000000032"
+      },
+      "address": {
+        "lines": ["3 Bay Rd"],
+        "locality": "Pyrmont",
+        "region": "NSW",
+        "postcode": "2009",
+        "country": "AU"
+      }
+    },
+    "references": {
+      "purchase_order": "PO-7781"
+    },
+    "lines": [
+      {
+        "id": "1",
+        "description": "Milk 2 L",
+        "item": {
+          "name": "Milk"
+        },
+        "quantity": "3",
+        "unit_code": "EA",
+        "unit": "each",
+        "unit_price": "3.04",
+        "tax": {
+          "category": "GST",
+          "rate": "standard",
+          "percent": "10"
+        },
+        "net": "9.12"
+      }
+    ],
+    "taxes": [
+      {
+        "category": "GST",
+        "rate": "standard",
+        "percent": "10",
+        "base": "9.12",
+        "amount": "0.91"
+      }
+    ],
+    "totals": {
+      "lines": "9.12",
+      "net": "9.12",
+      "tax": "0.91",
+      "total": "10.03",
+      "paid": "0.00",
+      "rounding": "-0.03",
+      "due": "10.00"
+    }
+  },
+  "expect": {
+    "ok": true,
+    "derived": ["ibt-034", "ibt-049", "ibt-030", "ibt-047"],
+    "warnings": []
+  },
+  "options": {
+    "target": "pint-aunz@1.1.4"
+  }
+}

@@ -1,0 +1,1240 @@
+/**
+ * toUbl: Bookkee JSON → UBL, send-strict.
+ *
+ */
+import { describe, expect, test } from "bun:test";
+import { readFileSync } from "node:fs";
+import { checkArithmetic, exactExclusiveOf } from "../src/arithmetic";
+import { type Decimal, format } from "../src/decimal";
+import type { BookkeeDocument } from "../src/document";
+import { toJson } from "../src/to-json";
+import {
+  hasIncludesGstStatement,
+  isIgnorableFailure,
+  MINIMAL_ITEM_NAME,
+  type Refusal,
+  summaryOf,
+  type ToUblOptions,
+  type ToUblResult,
+  toUbl,
+} from "../src/to-ubl";
+import { VECTORS } from "./helpers";
+
+interface Vector {
+  document: BookkeeDocument;
+  options: ToUblOptions;
+}
+
+function vector(name: string): Vector {
+  return JSON.parse(readFileSync(new URL(`converter/${name}.json`, VECTORS), "utf8"));
+}
+
+const TARGET: ToUblOptions = { target: "pint-aunz@1.1.4" };
+
+/** A valid document from a vector, changed by `change`. */
+function doc(name: string, change: (d: BookkeeDocument) => void = () => {}): BookkeeDocument {
+  const d = structuredClone(vector(name).document);
+  change(d);
+  return d;
+}
+
+function ok(document: BookkeeDocument, options: ToUblOptions = TARGET): ToUblResult {
+  const result = toUbl(document, options);
+  if (!result.ok) throw new Error(JSON.stringify(result.refusals, null, 2));
+  return result;
+}
+
+function refused(document: BookkeeDocument, options: ToUblOptions = TARGET): Refusal {
+  const result = toUbl(document, options);
+  if (result.ok) throw new Error("expected a refusal");
+  return result;
+}
+
+const rules = (r: Refusal) => r.refusals.map((x) => `${x.rule}:${x.reason}`);
+
+describe("options", () => {
+  test("the target defaults to the version mandatory on the conversion date", () => {
+    const d = doc("payment");
+    expect(ok(d, { conversionDate: "2027-03-07" }).report.target).toBe("pint-aunz@1.1.3");
+    expect(ok(d, { conversionDate: "2027-03-08" }).report.target).toBe("pint-aunz@1.1.4");
+    expect(ok(d, { target: "pint-aunz@1.1.3", conversionDate: "2027-12-18" }).report.target).toBe(
+      "pint-aunz@1.1.3",
+    );
+  });
+
+  test("toUbl reads no clock: with neither target nor date it throws", () => {
+    expect(() => toUbl(doc("payment"))).toThrow(TypeError);
+    expect(() => toUbl(doc("payment"), { target: "pint-aunz@2" as never })).toThrow(RangeError);
+    expect(() => toUbl(doc("payment"), { ...TARGET, ownAbn: "12345678901" })).toThrow(RangeError);
+  });
+
+  test("is pure: the same input gives the same output, and the input is not changed", () => {
+    const d = doc("gst-inclusive");
+    const before = JSON.stringify(d);
+    expect(JSON.stringify(toUbl(d, TARGET))).toBe(JSON.stringify(toUbl(d, TARGET)));
+    expect(JSON.stringify(d)).toBe(before);
+  });
+});
+
+describe("refusals: every reason at once, no partial output", () => {
+  test("documents that are not PINT billing", () => {
+    expect(rules(refused(doc("payment", (d) => (d.type = "purchase_order"))))).toEqual([
+      "ibt-003:unsupported",
+    ]);
+    expect(rules(refused(doc("payment", (d) => (d.type = "delivery_docket"))))).toEqual([
+      "ibt-003:unsupported",
+    ]);
+    expect(
+      rules(refused(doc("payment", (d) => (d.ext = { "org.peppol": { selfBilling: true } })))),
+    ).toEqual(["ibt-024:unsupported"]);
+    expect(rules(refused(doc("payment", (d) => (d.type = "other"))))).toEqual([
+      "ibt-003:missing_term",
+    ]);
+  });
+
+  test("an 'other' document keeps its type code; a credit-note code makes a CreditNote", () => {
+    const d = doc("payment", (x) => {
+      x.type = "other";
+      x.ext = { "org.peppol": { typeCode: "396" } };
+    });
+    const out = ok(d);
+    expect(out.xml).toContain("<CreditNote ");
+    expect(out.xml).toContain("<cbc:CreditNoteTypeCode>396</cbc:CreditNoteTypeCode>");
+    expect(ok(doc("payment", (x) => (x.type = "debit_note"))).xml).toContain(
+      "<cbc:InvoiceTypeCode>383<",
+    );
+  });
+
+  test("missing header terms", () => {
+    const r = refused(
+      doc("payment", (d) => {
+        delete d.number;
+        delete d.issue_date;
+        delete d.currency;
+        delete d.supplier?.name;
+        delete d.supplier?.address?.country;
+        delete d.buyer?.name;
+        delete d.buyer?.address?.country;
+      }),
+    );
+    expect(rules(r)).toEqual([
+      "ibt-002:missing_term",
+      "ibt-005:missing_term",
+      "ibt-027:missing_term",
+      "ibt-044:buyer_name_missing",
+    ]);
+    for (const x of r.refusals) expect(x.kind).toBe("structural");
+  });
+
+  test("missing line terms", () => {
+    const r = refused(
+      doc("allowances-charges", (d) => {
+        const line = d.lines?.[1] as NonNullable<BookkeeDocument["lines"]>[number];
+        delete line.quantity;
+        delete line.net;
+        delete line.unit_price;
+        delete line.description;
+        delete line.item;
+        delete line.tax?.percent;
+        delete line.allowances_charges?.[0]?.amount;
+      }),
+    );
+    expect(rules(r)).toEqual([
+      "ibt-152:missing_term",
+      "ibt-131:missing_term",
+      "ibt-153:missing_term",
+      "ibt-136:missing_term",
+    ]);
+  });
+
+  test("missing document allowance and charge terms, and totals", () => {
+    const r = refused(
+      doc("allowances-charges", (d) => {
+        delete d.allowances_charges?.[0]?.tax;
+        delete d.allowances_charges?.[1]?.tax;
+        delete d.allowances_charges?.[1]?.amount;
+        d.totals = {};
+        delete d.taxes;
+      }),
+    );
+    expect(rules(r)).toEqual([
+      "aligned-ibrp-032-aunz:missing_tax_category",
+      "aligned-ibrp-037-aunz:missing_tax_category",
+      "ibt-099:missing_term",
+      "ibt-107:missing_term",
+      "ibt-108:missing_term",
+      "ibg-23:missing_term",
+      "ibt-109:missing_term",
+      "ibt-112:missing_term",
+    ]);
+  });
+
+  test("no lines, and tax breakdowns without terms", () => {
+    const r = refused(
+      doc("payment", (d) => {
+        d.lines = [];
+        d.taxes = [{ category: "GST" }];
+      }),
+    );
+    // The line is made from the totals; the breakdown rows still need their terms.
+    expect(rules(r)).toEqual([
+      "aligned-ibrp-047-aunz:missing_tax_category",
+      "ibt-116:missing_term",
+      "ibt-117:missing_term",
+    ]);
+  });
+
+  test("values that aren't decimals, and characters XML can't hold", () => {
+    const r = refused(
+      doc("allowances-charges", (d) => {
+        (d.totals as Record<string, string>).due = "1,000.00";
+        (d.taxes?.[0] as unknown as Record<string, string>).percent = "ten";
+        (d.lines?.[0] as Record<string, string>).quantity = "2 boxes";
+        (d.allowances_charges?.[0] as unknown as Record<string, string>).percent = "10%";
+        d.notes = ["bell \u0007"];
+      }),
+    );
+    expect(rules(r)).toEqual([
+      "xml-char:invalid_value",
+      "decimal:not_a_decimal",
+      "decimal:not_a_decimal",
+      "decimal:not_a_decimal",
+      "decimal:not_a_decimal",
+    ]);
+    expect(r.refusals[0]?.pointers).toEqual(["/notes/0"]);
+  });
+
+  test("amounts are never rounded: a currency with no decimals", () => {
+    const r = refused(doc("payment", (d) => (d.currency = "JPY")));
+    expect(r.refusals.every((x) => x.reason === "too_many_decimals")).toBe(true);
+  });
+
+  test("arithmetic refusals are the invoice's fault", () => {
+    const r = refused(
+      doc("allowances-charges", (d) => {
+        (d.totals as Record<string, string>).lines = "150.00";
+        (d.totals as Record<string, string>).allowances = "11.00";
+        (d.totals as Record<string, string>).charges = "16.00";
+        (d.totals as Record<string, string>).tax = "17.00";
+        (d.totals as Record<string, string>).due = "100.00";
+        (d.taxes?.[0] as unknown as Record<string, string>).amount = "13.00";
+      }),
+    );
+    expect(rules(r)).toEqual([
+      "ibr-co-10:arithmetic",
+      "ibr-co-11:arithmetic",
+      "ibr-co-12:arithmetic",
+      "ibr-co-13:arithmetic",
+      "ibr-co-14:arithmetic",
+      "ibr-co-15:arithmetic",
+      "ibr-co-16:arithmetic",
+      "aligned-ibrp-051-aunz:arithmetic",
+    ]);
+    for (const x of r.refusals) expect(x.kind).toBe("invoice_invalid");
+  });
+
+  test("a category breakdown that doesn't match its lines", () => {
+    const r = refused(
+      doc("multi-rate", (d) => {
+        (d.taxes?.[1] as unknown as Record<string, string>).base = "27.00";
+        (d.totals as Record<string, string>).net = "167.00";
+        (d.totals as Record<string, string>).total = "177.00";
+        (d.totals as Record<string, string>).due = "177.00";
+      }),
+    );
+    expect(rules(r)).toEqual(["ibr-co-13:arithmetic", "aligned-ibrp-z-08-aunz:arithmetic"]);
+  });
+
+  test("an electronic address with no EAS scheme", () => {
+    const r = refused(
+      doc("parties", (d) => {
+        d.supplier = { ...d.supplier, endpoint: { scheme: "AU:ACN", value: "004085616" } };
+        d.buyer = { ...d.buyer, endpoint: { value: "99000000032" } };
+      }),
+    );
+    expect(rules(r)).toEqual(["ibr-062:invalid_value", "ibr-063:invalid_value"]);
+  });
+});
+
+describe("derivations", () => {
+  test("the buyer's address is the caller's own ABN when the document has none", () => {
+    const d = doc("refusal-buyer-address");
+    const out = ok(d, { ...TARGET, ownAbn: "99 000 000 032" });
+    expect(out.xml).toContain('<cbc:EndpointID schemeID="0151">99000000032</cbc:EndpointID>');
+    expect(out.xml).toContain('<cbc:CompanyID schemeID="0151">99000000032</cbc:CompanyID>');
+    expect(out.report.derived.find((x) => x.ibt === "ibt-049")?.reason).toContain("own ABN");
+  });
+
+  test("a buyer with an NZBN and no ABN gets it as legal registration, and NZ as its country", () => {
+    const d = doc("payment", (x) => {
+      x.buyer = {
+        name: "Kauri Cafe Limited",
+        identifiers: [{ scheme: "NZ:NZBN", value: "9429000000017" }],
+      };
+    });
+    const out = ok(d, { ...TARGET, ownAbn: "99000000032" });
+    expect(out.xml).toContain('<cbc:CompanyID schemeID="0088">9429000000017</cbc:CompanyID>');
+    expect(out.report.derived.find((x) => x.ibt === "ibt-055")?.value).toBe("NZ");
+  });
+
+  test("countries come from the ABN or NZBN, over what is printed", () => {
+    const out = ok(
+      doc("payment", (d) => {
+        d.supplier = { ...d.supplier, address: { ...d.supplier?.address, country: "NZ" } };
+        delete d.buyer?.address;
+      }),
+    );
+    expect(out.report.warnings.map((w) => w.code)).toEqual(["W_COUNTRY"]);
+    expect(
+      out.report.derived
+        .filter((x) => x.ibt === "ibt-040" || x.ibt === "ibt-055")
+        .map((x) => x.value),
+    ).toEqual(["AU", "AU"]);
+    // A buyer with no address gets a PostalAddress holding only its country.
+    expect(out.xml).toMatch(
+      /<cac:AccountingCustomerParty>[\s\S]*<cac:PostalAddress>\s*<cac:Country>/,
+    );
+    // With no ABN or NZBN, the printed country stands; with none at all, it is refused.
+    const foreign = ok(
+      doc("payment", (d) => {
+        d.supplier = {
+          ...d.supplier,
+          tax_id: undefined,
+          endpoint: { scheme: "9925", value: "BE0123456789" },
+          address: { country: "BE" },
+        };
+      }),
+    );
+    expect(foreign.xml).toContain("<cbc:IdentificationCode>BE</cbc:IdentificationCode>");
+    const none = refused(
+      doc("payment", (d) => {
+        d.buyer = { name: "Somebody", endpoint: { scheme: "9925", value: "BE0123456789" } };
+      }),
+    );
+    expect(rules(none)).toEqual(["ibt-055:missing_term"]);
+  });
+
+  test("the buyer name from the business's own name", () => {
+    const out = ok(
+      doc("payment", (d) => delete d.buyer?.name),
+      { ...TARGET, ownName: " Example Cafe Pty Ltd " },
+    );
+    expect(out.xml).toContain("<cbc:RegistrationName>Example Cafe Pty Ltd</cbc:RegistrationName>");
+    expect(out.report.derived.find((x) => x.ibt === "ibt-044")?.value).toBe("Example Cafe Pty Ltd");
+    expect(() => toUbl(doc("payment"), { ...TARGET, ownName: "  " })).toThrow(RangeError);
+  });
+
+  test("lines: amount-only, no price, negative price, zero quantity", () => {
+    const S10 = { category: "GST", rate: "standard", percent: "10" } as const;
+    const out = ok(
+      doc("payment", (d) => {
+        d.lines = [
+          { description: "Call-out fee", net: "40.00", tax: S10 },
+          { description: "Refund", net: "-15.00", tax: S10 },
+          { description: "Labour", quantity: "3", net: "100.00", tax: S10 },
+          {
+            description: "Returned part",
+            quantity: "1",
+            unit_price: "-5.00",
+            net: "-5.00",
+            tax: S10,
+          },
+          { description: "Free sample", quantity: "0", net: "0.00", tax: S10 },
+        ];
+        d.taxes = [{ ...S10, base: "120.00", amount: "12.00" }];
+        d.totals = { lines: "120.00", net: "120.00", tax: "12.00", total: "132.00", due: "132.00" };
+      }),
+    );
+    const got = (ibt: string) =>
+      out.report.derived.filter((x) => x.ibt === ibt).map((x) => `${x.pointer}=${x.value}`);
+    expect(got("ibt-129")).toEqual([
+      "/lines/0/quantity=1",
+      "/lines/1/quantity=-1",
+      "/lines/3/quantity=-1",
+    ]);
+    expect(got("ibt-146")).toEqual([
+      "/lines/0/unit_price=40.00",
+      "/lines/1/unit_price=15.00",
+      "/lines/2/unit_price=33.33",
+      "/lines/3/unit_price=5.00",
+    ]);
+    expect(out.xml).toMatch(
+      /<cbc:InvoicedQuantity unitCode="EA">0<\/cbc:InvoicedQuantity>[\s\S]*?<cbc:PriceAmount currencyID="AUD">0.00</,
+    );
+    const bad = refused(
+      doc("payment", (d) => {
+        (d.lines?.[0] as NonNullable<BookkeeDocument["lines"]>[number]).quantity = "0";
+        delete d.lines?.[0]?.unit_price;
+      }),
+    );
+    expect(rules(bad)).toEqual(["ibt-129:invalid_value"]);
+    const noQty = refused(doc("payment", (d) => delete d.lines?.[0]?.quantity));
+    expect(rules(noQty)).toEqual(["ibt-129:missing_term"]);
+  });
+
+  test("a price needs up to 6 decimals to meet aligned-ibrp-053", () => {
+    const out = ok(
+      doc("payment", (d) => {
+        const line = d.lines?.[0] as NonNullable<BookkeeDocument["lines"]>[number];
+        line.quantity = "3000";
+        delete line.unit_price;
+        line.net = "179.90";
+      }),
+    );
+    // 179.90 / 3000 = 0.059966...: 0.06 × 3000 = 180.00 is 0.10 out; 0.05997 gives 179.91.
+    expect(out.report.derived.find((x) => x.ibt === "ibt-146")?.value).toBe("0.05997");
+  });
+
+  test("the tax breakdown from the lines", () => {
+    const S10 = { category: "GST", rate: "standard", percent: "10" } as const;
+    const S15 = { category: "GST", rate: "standard", percent: "15" } as const;
+    const Z = { category: "GST", rate: "free", percent: "0" } as const;
+    const O = { category: "GST", rate: "out_of_scope" } as const;
+    const lines = (d: BookkeeDocument) => {
+      d.lines = [
+        { description: "A", quantity: "1", unit_price: "10.05", net: "10.05", tax: S10 },
+        { description: "B", quantity: "1", unit_price: "10.05", net: "10.05", tax: S15 },
+        { description: "C", quantity: "1", unit_price: "5.00", net: "5.00", tax: Z },
+      ];
+      d.allowances_charges = [{ kind: "charge", reason: "Freight", amount: "1.00", tax: S10 }];
+      delete d.taxes;
+    };
+    const out = ok(
+      doc("payment", (d) => {
+        lines(d);
+        d.totals = {
+          lines: "25.10",
+          charges: "1.00",
+          net: "26.10",
+          tax: "2.67",
+          total: "28.77",
+          due: "28.77",
+        };
+      }),
+    );
+    // S10: 11.05 × 10% = 1.105 → 1.11; S15: 10.05 × 15% = 1.5075 → 1.51; 2.62 vs 2.67 printed: +0.05 on S10, the largest.
+    const rows = out.report.derived
+      .filter((x) => x.ibt === "ibt-116" || x.ibt === "ibt-117")
+      .map((x) => x.value);
+    expect(rows).toEqual(["11.05", "1.16", "10.05", "1.51", "5.00", "0.00"]);
+    // With no printed GST, the rows are as computed and their sum is ibt-110.
+    const free = ok(
+      doc("payment", (d) => {
+        lines(d);
+        d.totals = { lines: "25.10", charges: "1.00", net: "26.10", total: "28.72", due: "28.72" };
+      }),
+    );
+    expect(free.report.derived.find((x) => x.ibt === "ibt-110")?.value).toBe("2.62");
+    // More than 1.00 apart is the invoice's own arithmetic.
+    const far = refused(
+      doc("payment", (d) => {
+        lines(d);
+        d.totals = {
+          lines: "25.10",
+          charges: "1.00",
+          net: "26.10",
+          tax: "4.62",
+          total: "30.72",
+          due: "30.72",
+        };
+      }),
+    );
+    expect(far.refusals[0]?.rule).toBe("ibr-co-14");
+    expect(far.refusals[0]?.kind).toBe("invoice_invalid");
+    // The difference goes to the largest standard-rated row, wherever it is.
+    const later = ok(
+      doc("payment", (d) => {
+        d.lines = [
+          { description: "A", quantity: "1", unit_price: "5.00", net: "5.00", tax: S10 },
+          { description: "B", quantity: "1", unit_price: "20.00", net: "20.00", tax: S15 },
+        ];
+        delete d.taxes;
+        d.totals = { lines: "25.00", net: "25.00", tax: "3.52", total: "28.52", due: "28.52" };
+      }),
+    );
+    expect(later.report.derived.filter((x) => x.ibt === "ibt-117").map((x) => x.value)).toEqual([
+      "0.50",
+      "3.02",
+    ]);
+    // O: no percent; one S rate takes the printed GST.
+    const outOfScope = ok(
+      doc("payment", (d) => {
+        d.lines = [
+          { description: "A", quantity: "1", unit_price: "100.00", net: "100.00", tax: S10 },
+          { description: "B", quantity: "1", unit_price: "7.00", net: "7.00", tax: O },
+        ];
+        delete d.taxes;
+        d.totals = { lines: "107.00", net: "107.00", tax: "10.00", total: "117.00", due: "117.00" };
+      }),
+    );
+    expect(outOfScope.xml).toMatch(/<cbc:ID>O<\/cbc:ID>\s*<cac:TaxScheme>/);
+    const missingCategory = refused(
+      doc("payment", (d) => {
+        delete d.lines?.[0]?.tax;
+        delete d.taxes;
+        d.lines?.push({
+          description: "Sample",
+          quantity: "1",
+          unit_price: "0.00",
+          net: "0.00",
+          tax: Z,
+        });
+      }),
+    );
+    // gst_split_unknown stands alone: no knock-on ibg-23 refusal.
+    expect(rules(missingCategory)).toEqual(["aligned-ibrp-050-aunz:gst_split_unknown"]);
+  });
+
+  test("payment terms n/a, joined notes, derived amount due", () => {
+    const out = ok(
+      doc("payment", (d) => {
+        delete d.due_date;
+        d.payment = { means: [{ code: "30", account: { id: "12345678" } }] };
+        d.notes = ["First", "Second"];
+        delete d.totals?.due;
+      }),
+    );
+    expect(out.xml).toContain("<cbc:Note>n/a</cbc:Note>");
+    expect(out.xml).toContain("<cbc:Note>First\n\nSecond</cbc:Note>");
+    expect(out.report.derived.map((x) => x.ibt)).toContain("ibt-115");
+    expect(out.paths["/Invoice/cbc:Note[1]"]).toBe("/notes");
+    // A credit note, or nothing due, needs no terms.
+    const cn = ok(doc("credit-note-two-references", (d) => delete d.payment));
+    expect(cn.xml).not.toContain("PaymentTerms");
+    expect(() =>
+      ok(
+        doc("payment", (d) => {
+          d.payment = { means: [{ code: "BPAY" }] };
+        }),
+      ),
+    ).toThrow(/ibt-084/);
+    expect(() =>
+      ok(
+        doc("payment", (d) => {
+          d.payment = { means: [{ code: "XX" }] };
+        }),
+      ),
+    ).toThrow(/ibr-cl-16/);
+    // An entry with no code, no account and no BPAY details is not written.
+    const bare = ok(doc("payment", (d) => (d.payment = { means: [{}] })));
+    expect(bare.report.warnings.map((w) => w.code)).toContain("W_NOT_WRITTEN");
+    expect(bare.xml).not.toContain("PaymentMeans");
+  });
+
+  test("GST-inclusive invoices: nets meet the printed total, and Bookkee's rounding goes to ibt-114", () => {
+    const S10 = { category: "GST", rate: "standard", percent: "10" } as const;
+    const three = (d: BookkeeDocument) => {
+      d.lines = [1, 2, 3].map((n) => ({
+        description: `Item ${n}`,
+        quantity: "1",
+        unit_price: "10.00",
+        net: "10.00",
+        tax: S10,
+      }));
+      delete d.taxes;
+    };
+    // 3 × 10.00 incl. = 3 × 9.0909 ex.: half-up 27.27; printed net 27.28 needs one more cent.
+    const out = ok(
+      doc("payment", (d) => {
+        three(d);
+        d.totals = {
+          prices_include_tax: true,
+          net: "27.28",
+          tax: "2.73",
+          total: "30.00",
+          due: "30.00",
+        };
+      }),
+    );
+    const v = (ibt: string) => out.report.derived.filter((x) => x.ibt === ibt).map((x) => x.value);
+    expect(v("ibt-131")).toEqual(["9.10", "9.09", "9.09"]);
+    expect(v("ibt-112")).toEqual(["30.01"]);
+    expect(v("ibt-114")).toEqual(["-0.01"]);
+    expect(out.xml).toContain('<cbc:PayableAmount currencyID="AUD">30.00</cbc:PayableAmount>');
+    // The GST-exclusive total as the printed total less GST; ibt-109 and ibt-112 derived.
+    const fromTotal = ok(
+      doc("payment", (d) => {
+        three(d);
+        d.totals = { prices_include_tax: true, tax: "2.73", total: "30.00", due: "30.00" };
+      }),
+    );
+    expect(fromTotal.report.derived.find((x) => x.ibt === "ibt-109")?.value).toBe("27.27");
+    // No total printed: ibt-112 is derived.
+    const noTotal = ok(
+      doc("payment", (d) => {
+        three(d);
+        d.totals = { prices_include_tax: true, tax: "2.73", due: "30.00" };
+      }),
+    );
+    expect(noTotal.report.derived.find((x) => x.ibt === "ibt-112")?.value).toBe("30.00");
+    // Further apart than Bookkee's own rounding is the invoice's arithmetic.
+    const far = refused(
+      doc("payment", (d) => {
+        three(d);
+        d.totals = {
+          prices_include_tax: true,
+          net: "27.28",
+          tax: "2.73",
+          total: "29.95",
+          due: "29.95",
+        };
+      }),
+    );
+    expect(rules(far)).toEqual(["ibr-co-15:arithmetic"]);
+    // Nets that can't reach the printed GST-exclusive total within a cent a line.
+    const unreachable = refused(
+      doc("payment", (d) => {
+        three(d);
+        d.totals = {
+          prices_include_tax: true,
+          net: "27.40",
+          tax: "2.60",
+          total: "30.00",
+          due: "30.00",
+        };
+      }),
+    );
+    expect(rules(unreachable)[0]).toBe("ibr-co-13:arithmetic");
+  });
+
+  test("the tax total is the sum of the breakdown when absent", () => {
+    const out = ok(doc("multi-rate", (d) => delete d.totals?.tax));
+    expect(out.report.derived.find((x) => x.ibt === "ibt-110")?.value).toBe("10.00");
+  });
+
+  test("an exact GST-inclusive price keeps its scale", () => {
+    const out = ok(doc("gst-inclusive"));
+    expect(out.report.derived.filter((x) => x.ibt === "ibt-146").map((x) => x.value)).toEqual([
+      "100.00",
+      "4.55",
+    ]);
+    expect(out.xml).toContain(
+      '<cbc:LineExtensionAmount currencyID="AUD">114.09</cbc:LineExtensionAmount>',
+    );
+  });
+
+  test("GST-exclusive arithmetic", () => {
+    const tax = { category: "GST", rate: "standard", percent: "10" } as const;
+    expect(format(exactExclusiveOf({ units: 1100n, scale: 2 }, tax) as Decimal)).toBe(
+      "10.0000000000",
+    );
+    expect(
+      exactExclusiveOf({ units: 1n, scale: 0 }, { category: "GST", rate: "standard" }),
+    ).toBeUndefined();
+    expect(exactExclusiveOf({ units: 1n, scale: 0 }, undefined)).toBeUndefined();
+    expect(
+      exactExclusiveOf({ units: 5n, scale: 0 }, { category: "GST", rate: "free", percent: "0" }),
+    ).toEqual({ units: 5n, scale: 0 });
+    expect(checkArithmetic({}, [], undefined)).toEqual([]);
+  });
+
+  test("the unit code from a printed unit, else EA, and a code this package doesn't know is kept", () => {
+    const out = ok(
+      doc("payment", (d) => {
+        const line = d.lines?.[0] as NonNullable<BookkeeDocument["lines"]>[number];
+        line.unit_code = "Q99";
+      }),
+    );
+    expect(out.xml).toContain('unitCode="Q99"');
+    expect(out.report.warnings.map((w) => w.code)).toEqual(["W_UNIT_CODE"]);
+  });
+});
+
+describe("what toUbl writes", () => {
+  test("a credit note writes its project as a type-50 document reference and its due date in payment means", () => {
+    const d = doc("credit-note-two-references", (x) => {
+      x.references = { ...x.references, project: "PRJ-9" };
+      x.due_date = "2027-01-12";
+      x.payment = { means: [{ code: "30", account: { id: "12345678" } }] };
+    });
+    const out = ok(d);
+    expect(out.xml).toContain("<cbc:DocumentTypeCode>50</cbc:DocumentTypeCode>");
+    expect(out.xml).toContain("<cbc:PaymentDueDate>2027-01-12</cbc:PaymentDueDate>");
+    expect(out.xml).not.toContain("<cbc:DueDate>");
+    expect(out.xml).not.toContain("ProjectReference");
+    expect(toJson(out.xml).document.references?.project).toBe("PRJ-9");
+  });
+
+  test("a credit note paid by BPAY carries its due date; a preceding reference needs a number", () => {
+    const out = ok(
+      doc("credit-note-two-references", (d) => {
+        d.due_date = "2027-01-12";
+        d.payment = {
+          means: [
+            { bpay: { biller_code: "123456", crn: "2001000019" } },
+            { account: { id: "12345678" } },
+          ],
+        };
+        d.preceding = [{ issue_date: "2026-11-28" }, { number: "INV-1001" }];
+      }),
+    );
+    // BPAY, as A-NZ Guidance Note 02: code 30, the CRN, the biller code at branch BPAY.
+    expect(out.xml).toMatch(
+      /<cbc:PaymentMeansCode>30<\/cbc:PaymentMeansCode>\s*<cbc:PaymentDueDate>2027-01-12<\/cbc:PaymentDueDate>\s*<cbc:PaymentID>2001000019<\/cbc:PaymentID>\s*<cac:PayeeFinancialAccount>\s*<cbc:ID>123456<\/cbc:ID>\s*<cac:FinancialInstitutionBranch>\s*<cbc:ID>BPAY</,
+    );
+    expect(out.xml.match(/<cac:BillingReference>/g)?.length).toBe(1);
+  });
+
+  test("a credit note without preceding invoices is written, with a warning", () => {
+    const out = ok(doc("credit-note-two-references", (d) => delete d.preceding));
+    expect(out.report.warnings.map((w) => w.code)).toEqual(["W_NO_PRECEDING"]);
+  });
+
+  test("terms with no UBL place are reported, not invented", () => {
+    const out = ok(
+      doc("credit-note-two-references", (d) => {
+        d.references = { sales_order: "SO-1", others: [{ type: "job", value: "J-1" }] } as never;
+        d.attachments = [{ role: "source", media_type: "application/pdf", sha256: "0".repeat(64) }];
+        d.payment = { reference: "CN-2001" };
+        d.due_date = "2027-01-12";
+        d.supplier = {
+          ...d.supplier,
+          identifiers: [
+            { scheme: "AU:ACN", value: "004085616" },
+            { scheme: "AU:ACN", value: "004085616", legal: true },
+            { scheme: "AU:ABN", value: "51824753556", legal: true },
+          ],
+          address: { lines: ["1", "2", "3", "4"], country: "AU" },
+        };
+        d.delivery = { location: { id: { scheme: "AU:ACN", value: "x" } } };
+      }),
+    );
+    expect(out.report.warnings.map((w) => w.detail)).toEqual([
+      "Legal identifier scheme AU:ACN has no ISO 6523 code",
+      "A sales order reference needs a purchase order reference in UBL",
+      "Other references have no PINT term",
+      "Attachments are references by hash; their bytes are not in the document",
+      "A payment reference needs a payment means in UBL",
+      "A credit note's due date is written in its payment means; there are none",
+      "Identifier scheme AU:ACN has no ISO 6523 code",
+      "Only the first legal identifier is written (ibr-100)",
+      "More than three address lines: the rest are joined into the address line",
+      "Location scheme AU:ACN has no ISO 6523 code",
+    ]);
+    expect(out.xml).toContain("<cbc:Line>3, 4</cbc:Line>");
+  });
+
+  test("a customer account is written as a buyer identifier once", () => {
+    const out = ok(doc("parties"));
+    expect(out.xml.match(/CUST-0042/g)?.length).toBe(1);
+    const extra = ok(
+      doc(
+        "header-and-references",
+        (d) => (d.references = { ...d.references, customer_account: "C-9" }),
+      ),
+    );
+    expect(extra.xml).toContain("<cbc:ID>C-9</cbc:ID>");
+  });
+
+  test("validation-only mode only applies to a supplier with no ABN or NZBN", () => {
+    const out = ok(doc("payment"), { ...TARGET, validationOnly: true });
+    expect(out.validationOnly).toBe(true);
+    expect(out.ignorable).toEqual([]);
+    expect(out.xml).toContain('<cbc:EndpointID schemeID="0151">51824753556</cbc:EndpointID>');
+  });
+
+  test("validation-only mode leaves out ibt-034 and ibt-030, and writes no placeholder country", () => {
+    const honey = doc("validation-only-no-country");
+    const out = ok(honey, { ...TARGET, validationOnly: true });
+    const supplier = out.xml.slice(
+      out.xml.indexOf("<cac:AccountingSupplierParty>"),
+      out.xml.indexOf("</cac:AccountingSupplierParty>"),
+    );
+    expect(supplier).toContain("<cbc:StreetName>4 Hive Lane</cbc:StreetName>");
+    expect(supplier).not.toContain("EndpointID");
+    expect(supplier).not.toContain("cac:Country");
+    expect(supplier).not.toContain("<cbc:CompanyID");
+    expect(out.ignorable.map((i) => i.rule)).toEqual([
+      "ibr-081",
+      "ibr-co-26",
+      "aligned-ibr-001-aunz",
+      "aligned-ibr-002-aunz",
+      "ibr-008",
+      "ibr-009",
+      "ibr-cl-14",
+    ]);
+
+    // Nothing printed for the seller's address: no PostalAddress at all.
+    const bare = ok(
+      doc("validation-only-no-country", (d) => {
+        d.supplier = {
+          name: "Quokka Hollow Honey",
+          identifiers: [{ scheme: "AU:ACN", value: "004085616", legal: true }],
+        };
+      }),
+      { ...TARGET, validationOnly: true },
+    );
+    const bareSupplier = bare.xml.slice(
+      bare.xml.indexOf("<cac:AccountingSupplierParty>"),
+      bare.xml.indexOf("</cac:AccountingSupplierParty>"),
+    );
+    expect(bareSupplier).not.toContain("PostalAddress");
+    expect(bareSupplier).not.toContain("<cbc:CompanyID");
+
+    // A credit note's ibr-cl-14 location starts at its own root.
+    const cn = ok(
+      doc("validation-only-no-country", (d) => {
+        d.type = "credit_note";
+        delete d.due_date;
+      }),
+      { ...TARGET, validationOnly: true },
+    );
+    expect(
+      cn.ignorable.at(-1)?.location?.startsWith("/CreditNote/cac:AccountingSupplierParty[1]/"),
+    ).toBe(true);
+  });
+
+  test("without validation-only mode a missing seller country is refused", () => {
+    const r = refused(doc("validation-only-no-country"));
+    expect(rules(r)).toEqual(["ibt-034:seller_address_missing", "ibt-040:missing_term"]);
+  });
+
+  test("isIgnorableFailure matches the rule, and the location prefix when there is one", () => {
+    const ignorable = [
+      { rule: "ibr-081" },
+      {
+        rule: "ibr-cl-14",
+        location:
+          "/Invoice/cac:AccountingSupplierParty[1]/cac:Party[1]/cac:PostalAddress[1]/cac:Country[1]/cbc:IdentificationCode[1]",
+      },
+    ];
+    expect(
+      isIgnorableFailure(
+        { rule: "ibr-081", location: "/Invoice/cac:AccountingSupplierParty[1]/cac:Party[1]" },
+        ignorable,
+      ),
+    ).toBe(true);
+    expect(
+      isIgnorableFailure(
+        {
+          rule: "ibr-cl-14",
+          location:
+            "/Invoice/cac:AccountingSupplierParty[1]/cac:Party[1]/cac:PostalAddress[1]/cac:Country[1]/cbc:IdentificationCode[1]",
+        },
+        ignorable,
+      ),
+    ).toBe(true);
+    expect(
+      isIgnorableFailure(
+        {
+          rule: "ibr-cl-14",
+          location:
+            "/Invoice/cac:AccountingCustomerParty[1]/cac:Party[1]/cac:PostalAddress[1]/cac:Country[1]/cbc:IdentificationCode[1]",
+        },
+        ignorable,
+      ),
+    ).toBe(false);
+    expect(isIgnorableFailure({ rule: "ibr-062", location: "/Invoice" }, ignorable)).toBe(false);
+    expect(isIgnorableFailure({ rule: "ibr-081", location: "/Invoice" }, [])).toBe(false);
+  });
+
+  test("unmapped fragments that no longer fit are reported, not forced in", () => {
+    const d = doc("payment", (x) => {
+      x.ext = {
+        "org.peppol": {
+          unmapped: [
+            {
+              path: "/Invoice/cac:Delivery[1]/cbc:ActualDeliveryDate[1]",
+              xml: '<cbc:ActualDeliveryDate xmlns:cbc="urn:oasis:names:specification:ubl:schema:xsd:CommonBasicComponents-2">2026-11-27</cbc:ActualDeliveryDate>',
+            },
+            { path: "/Invoice/cbc:Nope[1]/@a", xml: 'a="1"' },
+            { path: "/Invoice/cbc:ID[1]/@a", xml: "not an attribute" },
+            { path: "/Invoice/cbc:ID[1]/@a", xml: 'a="&bad;"' },
+            { path: "/Invoice/cbc:Note[1]", xml: "<unclosed>" },
+            { path: "/Invoice/cbc:ID[1]/@Q{urn:x}b", xml: 'Q{urn:x}b="2"' },
+            { path: "/Invoice/cbc:ID[1]/@xml:lang", xml: 'xml:lang="en"' },
+            { path: "/Invoice/cbc:ID[1]/@c", xml: 'c="&lt;3"' },
+          ],
+        },
+      };
+    });
+    const out = ok(d);
+    expect(out.report.warnings.map((w) => [w.code, w.pointer])).toEqual([
+      ["W_UNMAPPED_NOT_PLACED", "/ext/org.peppol/unmapped/0"],
+      ["W_UNMAPPED_NOT_PLACED", "/ext/org.peppol/unmapped/1"],
+      ["W_UNMAPPED_NOT_PLACED", "/ext/org.peppol/unmapped/2"],
+      ["W_UNMAPPED_NOT_PLACED", "/ext/org.peppol/unmapped/3"],
+      ["W_UNMAPPED_NOT_PLACED", "/ext/org.peppol/unmapped/4"],
+    ]);
+    expect(out.xml).toContain('<cbc:ID ns1:b="2" xml:lang="en" c="&lt;3">INV-1004</cbc:ID>');
+    expect(out.report.preserved_unmapped).toBe(8);
+  });
+
+  test("unknown elements go after the known ones, in their order", () => {
+    const d = doc("payment", (x) => {
+      x.ext = {
+        "org.peppol": {
+          unmapped: [
+            { path: "/Invoice/Q{urn:x}Z[1]", xml: '<Z xmlns="urn:x"/>' },
+            {
+              path: "/Invoice/cac:AccountingSupplierParty[1]/cac:Party[1]/Q{urn:x}A[1]",
+              xml: '<A xmlns="urn:x">1</A>',
+            },
+          ],
+        },
+      };
+    });
+    const out = ok(d);
+    expect(out.xml.trimEnd().endsWith("<ns1:Z/>\n</Invoice>")).toBe(true);
+    expect(out.xml).toMatch(/<\/cac:PartyLegalEntity>\s*<ns1:A>1<\/ns1:A>\s*<\/cac:Party>/);
+  });
+});
+
+describe("minimal invoices (prose, one price, an ABN)", () => {
+  const minimal = (change: (d: BookkeeDocument) => void = () => {}) =>
+    doc("payment", (d) => {
+      delete d.lines;
+      delete d.taxes;
+      delete d.notes;
+      d.totals = { total: "495.00" };
+      change(d);
+    });
+  const values = (r: ToUblResult, ibt: string) =>
+    r.report.derived.filter((x) => x.ibt === ibt).map((x) => x.value);
+  // The "includes GST" statement, as layout evidence.
+  const stated = (d: BookkeeDocument): BookkeeDocument => ({
+    ...d,
+    evidence: {
+      $module: "https://bookkee.dev/schema/evidence/v1",
+      fields: {
+        "/totals/tax": {
+          status: "label_only",
+          source_text: "Total includes GST",
+          origin: "layout",
+          ext: { "dev.bookkee": { label: "includes_gst" } },
+        },
+      },
+    },
+  });
+
+  test("GST from a total stated to include it matches au-tax fromInclusive", () => {
+    // au-tax: GST is total ÷ 11, half a cent rounded away from zero; exclusive = total − GST.
+    expect(
+      values(ok(stated(minimal((d) => (d.totals = { total: "19.99" }))), TARGET), "ibt-110"),
+    ).toEqual(["1.82"]);
+    for (let cents = 1; cents <= 3000; cents += 7) {
+      const total = (cents / 100).toFixed(2);
+      const gst = Math.floor((cents * 10 + 55) / 110); // round(cents / 11), halves up
+      const out = toUbl(stated(minimal((d) => (d.totals = { total }))), TARGET);
+      expect(out.ok && values(out, "ibt-110")).toEqual([(gst / 100).toFixed(2)]);
+    }
+  });
+
+  test("an unmarked line's GST is tested at the printed rate, else the supplier's country rate (AU 10, NZ 15)", () => {
+    const kauri = (d: BookkeeDocument) => {
+      d.supplier = {
+        name: "Kauri Plumbing Limited",
+        endpoint: { scheme: "0088", value: "9429000000017" },
+        identifiers: [{ scheme: "NZ:NZBN", value: "9429000000017" }],
+        address: { country: "NZ" },
+      };
+      d.totals = { net: "100.00", tax: "15.00", total: "115.00" };
+    };
+    // NZ GST at a printed 15%.
+    const nz = ok(
+      minimal((d) => {
+        kauri(d);
+        d.taxes = [
+          { category: "GST", rate: "standard", percent: "15", base: "100.00", amount: "15.00" },
+        ];
+      }),
+    );
+    expect(nz.xml).toMatch(/<cac:ClassifiedTaxCategory>\s*<cbc:ID>S<\/cbc:ID>\s*<cbc:Percent>15</);
+    // No rate printed: an NZ supplier's GST is tested at NZ's 15%.
+    const assumed = ok(minimal(kauri));
+    expect(assumed.xml).toMatch(
+      /<cac:ClassifiedTaxCategory>\s*<cbc:ID>S<\/cbc:ID>\s*<cbc:Percent>15</,
+    );
+    // ...and GST that isn't 15% of the net is held for review.
+    expect(
+      rules(
+        refused(
+          minimal((d) => {
+            kauri(d);
+            d.totals = { net: "100.00", tax: "10.00", total: "110.00" };
+          }),
+        ),
+      ),
+    ).toEqual(["ibg-25:gst_split_unknown"]);
+    // A supplier from neither country (validation-only, so no ABN or NZBN) has no
+    // country rate: with no rate printed its GST can't be tested.
+    const elsewhere = refused(
+      minimal((d) => {
+        d.supplier = { name: "Singapore Pipes Pte Ltd", address: { country: "SG" } };
+        d.totals = { net: "100.00", tax: "9.00", total: "109.00" };
+      }),
+      { ...TARGET, validationOnly: true },
+    );
+    expect(rules(elsewhere)).toContain("ibg-25:gst_split_unknown");
+    // Two rates printed: no single rate.
+    const two = refused(
+      minimal((d) => {
+        d.lines = [
+          {
+            description: "A",
+            net: "50.00",
+            tax: { category: "GST", rate: "standard", percent: "10" },
+          },
+          {
+            description: "B",
+            net: "50.00",
+            tax: { category: "GST", rate: "standard", percent: "15" },
+          },
+          { description: "C", net: "0.00" },
+        ];
+        d.totals = { net: "100.00", tax: "12.50", total: "112.50" };
+      }),
+    );
+    expect(rules(two)).toContain("aligned-ibrp-050-aunz:gst_split_unknown");
+  });
+
+  test('an NZ supplier\'s "includes GST" with no GST printed is O: 3/23 is never derived', () => {
+    const out = ok(
+      stated(
+        minimal((d) => {
+          d.supplier = {
+            name: "Kauri Plumbing Limited",
+            endpoint: { scheme: "0088", value: "9429000000017" },
+            identifiers: [{ scheme: "NZ:NZBN", value: "9429000000017" }],
+            address: { country: "NZ" },
+          };
+          d.totals = { total: "115.00" };
+        }),
+      ),
+    );
+    expect(values(out, "ibt-151")).toEqual(["O"]);
+    expect(values(out, "ibt-110")).toEqual(["0.00"]);
+    expect(values(out, "ibt-109")).toEqual(["115.00"]);
+  });
+
+  test("a non-Australian supplier's total stated to include GST is out of scope", () => {
+    const out = ok(
+      stated(
+        minimal((d) => {
+          d.supplier = {
+            name: "Kauri Plumbing Limited",
+            endpoint: { scheme: "0088", value: "9429000000017" },
+            identifiers: [{ scheme: "NZ:NZBN", value: "9429000000017" }],
+          };
+        }),
+      ),
+      TARGET,
+    );
+    expect(values(out, "ibt-151")).toEqual(["O"]);
+    expect(values(out, "ibt-110")).toEqual(["0.00"]);
+    expect(out.report.warnings.map((w) => w.code)).not.toContain("gst_derived_inclusive");
+    // A printed country other than AU, with no ABN, is not Australian either.
+    const be = toUbl(
+      stated(
+        minimal((d) => {
+          d.lines = [
+            { description: "Work", net: "495.00", tax: { category: "GST", rate: "out_of_scope" } },
+          ];
+          d.supplier = {
+            name: "Brussels Pipes",
+            endpoint: { scheme: "9925", value: "BE0123456789" },
+            address: { country: "BE" },
+          };
+        }),
+      ),
+      TARGET,
+    );
+    expect(be.ok && values(be, "ibt-110")).toEqual(["0.00"]);
+  });
+
+  test("a supplier with no ABN is not Australian here: O, in validation-only mode", () => {
+    const noAbn = stated(
+      minimal((d) => {
+        d.supplier = { name: "Backyard Drains", address: { country: "AU" } };
+      }),
+    );
+    expect(rules(refused(noAbn))[0]).toBe("ibt-034:seller_address_missing");
+    const out = ok(noAbn, { ...TARGET, validationOnly: true });
+    expect(values(out, "ibt-151")).toEqual(["O"]);
+    expect(values(out, "ibt-110")).toEqual(["0.00"]);
+  });
+
+  test("no lines still reach the includes-GST and no-GST rules", () => {
+    // With no lines, "every line has a GST amount" would hold vacuously; these rules apply instead.
+    const three = ok(stated(minimal()));
+    expect(values(three, "ibt-151")).toEqual(["S"]);
+    // A line printed S at 10% fits the includes-GST rule; the GST is still 1/11 of the total.
+    const printedS = ok(
+      stated(
+        minimal((d) => {
+          d.lines = [
+            {
+              description: "Labour",
+              net: "495.00",
+              tax: { category: "GST", rate: "standard", percent: "10" },
+            },
+          ];
+        }),
+      ),
+    );
+    expect(values(printedS, "ibt-110")).toEqual(["45.00"]);
+    expect(values(three, "ibt-110")).toEqual(["45.00"]);
+    const four = ok({
+      ...minimal(),
+      evidence: { fields: { "/totals/tax": { status: "not_found", origin: "layout" } } },
+    });
+    expect(values(four, "ibt-151")).toEqual(["O"]);
+    expect(values(four, "ibt-109")).toEqual(["495.00"]);
+    // A printed GST total with not_found evidence is not "no GST on the page".
+    const printed = ok({
+      ...minimal((d) => (d.totals = { net: "450.00", tax: "45.00", total: "495.00" })),
+      evidence: { fields: { "/totals/tax": { status: "not_found" } } },
+    });
+    expect(values(printed, "ibt-151")).toEqual(["S"]);
+  });
+
+  test("a GST label with no amount is gst_amount_unread, and stands alone", () => {
+    const r = refused({
+      ...minimal(),
+      evidence: { fields: { "/totals/tax": { status: "label_only", source_text: "GST" } } },
+    });
+    expect(r.refusals.map((x) => `${x.rule}:${x.reason}:${x.kind}`)).toEqual([
+      "ibt-110:gst_amount_unread:structural",
+    ]);
+  });
+
+  test("payments and carried balances", () => {
+    const paidLabel = (label: string) => ({
+      fields: { "/totals/paid": { status: "label_only", ext: { "dev.bookkee": { label } } } },
+    });
+    const three = (due: string) =>
+      minimal((d) => (d.totals = { net: "450.00", tax: "45.00", total: "495.00", due }));
+    // A payment label, but the amount would be above the total: carried.
+    const over = ok({ ...three("-10.00"), evidence: paidLabel("payment") });
+    expect(values(over, "ibt-115")).toEqual(["495.00"]);
+    expect(over.report.warnings.map((w) => w.code)).toEqual(["balance_carried"]);
+    // No label and an amount due above the total: carried, with the printed amount as a note.
+    const arrears = ok(three("600.00"));
+    expect(arrears.xml).toContain("Amount due as printed: 600.00");
+    // No label and an amount due below the total: the supplier's own arithmetic.
+    const short = refused(three("400.00"));
+    expect(short.refusals.map((x) => x.kind)).toContain("invoice_invalid");
+    // A label that is not label_only is no label.
+    const found = refused({
+      ...three("400.00"),
+      evidence: { fields: { "/totals/paid": { status: "found" } } },
+    });
+    expect(found.refusals.map((x) => x.kind)).toContain("invoice_invalid");
+    // No label and an amount due of exactly 0.00: a paid receipt.
+    const receipt = ok(three("0.00"));
+    expect(values(receipt, "ibt-113")).toEqual(["495.00"]);
+    expect(receipt.report.warnings.map((w) => w.code)).toEqual(["paid_receipt_inferred"]);
+    expect(receipt.xml).toContain('<cbc:PrepaidAmount currencyID="AUD">495.00</cbc:PrepaidAmount>');
+    expect(receipt.xml).toContain('<cbc:PayableAmount currencyID="AUD">0.00</cbc:PayableAmount>');
+    // A carried-balance label with 0.00 due is still carried, not a receipt.
+    const carried = ok({ ...three("0.00"), evidence: paidLabel("balance_carried") });
+    expect(values(carried, "ibt-113")).toEqual([]);
+    expect(carried.report.warnings.map((w) => w.code)).toEqual(["balance_carried"]);
+    // An amount due equal to the total, no label: no paid amount is written.
+    const unpaid = ok(three("495.00"));
+    expect(values(unpaid, "ibt-113")).toEqual([]);
+    expect(unpaid.xml).not.toContain("PrepaidAmount");
+  });
+
+  test("only label_only evidence labelled includes_gst is the statement", () => {
+    const evidence = (status: string, label: string) => ({
+      fields: { "/totals/tax": { status, ext: { "dev.bookkee": { label } } } },
+    });
+    const base = minimal();
+    expect(hasIncludesGstStatement(stated(base))).toBe(true);
+    expect(hasIncludesGstStatement(base)).toBe(false);
+    expect(hasIncludesGstStatement({ ...base, evidence: evidence("found", "includes_gst") })).toBe(
+      false,
+    );
+    expect(hasIncludesGstStatement({ ...base, evidence: evidence("label_only", "payment") })).toBe(
+      false,
+    );
+    expect(hasIncludesGstStatement({ ...base, evidence: {} })).toBe(false);
+  });
+
+  test("mixed lines with the statement are held (gst_split_unknown); none and no statement is refused", () => {
+    const mixed = refused(
+      stated(
+        minimal((d) => {
+          d.lines = [
+            { description: "Labour", net: "440.00" },
+            {
+              description: "Bread",
+              net: "55.00",
+              tax: { category: "GST", rate: "free", percent: "0" },
+            },
+          ];
+        }),
+      ),
+      TARGET,
+    );
+    // A Z line with the statement is mixed: the other line is never defaulted to S.
+    expect(rules(mixed)).toEqual([
+      "ibt-110:gst_split_unknown",
+      "aligned-ibrp-050-aunz:gst_split_unknown",
+    ]);
+    expect(rules(refused(minimal()))).toEqual(["ibt-110:totals_incomplete"]);
+  });
+
+  test("the third total from the other two; a GST that is not 10% gives no category", () => {
+    const tax = ok(minimal((d) => (d.totals = { net: "450.00", total: "495.00" })));
+    expect(values(tax, "ibt-110")).toEqual(["45.00"]);
+    const total = ok(minimal((d) => (d.totals = { net: "450.00", tax: "45.00" })));
+    expect(values(total, "ibt-112")).toEqual(["495.00"]);
+    const odd = refused(
+      minimal((d) => (d.totals = { net: "450.00", tax: "40.00", total: "490.00" })),
+    );
+    // No lines and a GST that fits no rate: held for review, not a missing line.
+    expect(rules(odd)).toEqual(["ibg-25:gst_split_unknown"]);
+  });
+
+  test("the invoice number from the caller's id, the document id, else n/a", () => {
+    const three = (d: BookkeeDocument) => {
+      delete d.number;
+      d.totals = { net: "450.00", tax: "45.00", total: "495.00" };
+    };
+    expect(values(ok(minimal(three), { ...TARGET, id: "doc-1" }), "ibt-001")).toEqual(["doc-1"]);
+    expect(
+      values(
+        ok(
+          minimal((d) => {
+            three(d);
+            d.id = "doc-2";
+          }),
+        ),
+        "ibt-001",
+      ),
+    ).toEqual(["doc-2"]);
+    const none = ok(minimal(three));
+    expect(none.xml).toContain("<cbc:ID>n/a</cbc:ID>");
+    expect(() => toUbl(minimal(three), { ...TARGET, id: " " })).toThrow(RangeError);
+  });
+
+  test("the item name: the first sentence of the notes, else a plain name", () => {
+    const out = ok(minimal((d) => (d.totals = { net: "450.00", tax: "45.00", total: "495.00" })));
+    expect(values(out, "ibt-153")).toEqual([MINIMAL_ITEM_NAME]);
+    expect(summaryOf("  ")).toBeUndefined();
+    expect(summaryOf("Fixed the tap. Then left.")).toBe("Fixed the tap.");
+    expect(summaryOf("No full stop here")).toBe("No full stop here");
+    const long = `${"word ".repeat(30)}end.`;
+    const cut = summaryOf(long) as string;
+    expect(cut.length).toBeLessThan(100);
+    expect(cut.endsWith("word…")).toBe(true);
+    expect(summaryOf("x".repeat(120))).toBe(`${"x".repeat(99)}…`);
+    // A document allowance: the line holds the GST-exclusive total plus the allowance.
+    const withAllowance = ok(
+      minimal((d) => {
+        d.allowances_charges = [
+          {
+            kind: "allowance",
+            reason: "Discount",
+            amount: "50.00",
+            tax: { category: "GST", rate: "standard", percent: "10" },
+          },
+        ];
+        d.totals = { allowances: "50.00", net: "450.00", tax: "45.00", total: "495.00" };
+      }),
+    );
+    expect(values(withAllowance, "ibt-131")).toEqual(["500.00"]);
+  });
+});

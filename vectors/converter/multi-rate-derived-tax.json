@@ -1,0 +1,141 @@
+{
+  "$comment": "Converter test vector for @nexustech/peppol. CC0-1.0: no rights reserved. Every party, number and address is fictitious; the ABNs are valid check-digit examples.",
+  "license": "CC0-1.0",
+  "name": "multi-rate-derived-tax",
+  "description": "Two standard rates, a zero-rated line and a freight charge, with no tax breakdown: one row per category and rate, and the 5 cents between the computed rows and the printed GST go to the largest standard-rated row.",
+  "covers": ["ibt-110", "ibt-116", "ibt-117", "ibt-118", "ibt-119"],
+  "document": {
+    "$schema": "https://bookkee.dev/schema/invoice/v1",
+    "bookkee": "0.2",
+    "type": "invoice",
+    "currency": "AUD",
+    "number": "INV-1017",
+    "issue_date": "2026-11-28",
+    "due_date": "2026-12-28",
+    "supplier": {
+      "name": "Harbour Office Supplies Pty Ltd",
+      "tax_id": {
+        "scheme": "AU:ABN",
+        "value": "51824753556"
+      },
+      "address": {
+        "lines": ["12 Wharf St"],
+        "locality": "Pyrmont",
+        "region": "NSW",
+        "postcode": "2009",
+        "country": "AU"
+      }
+    },
+    "buyer": {
+      "name": "Example Cafe Pty Ltd",
+      "tax_id": {
+        "scheme": "AU:ABN",
+        "value": "99000000032"
+      },
+      "address": {
+        "lines": ["3 Bay Rd"],
+        "locality": "Pyrmont",
+        "region": "NSW",
+        "postcode": "2009",
+        "country": "AU"
+      }
+    },
+    "references": {
+      "purchase_order": "PO-7781"
+    },
+    "lines": [
+      {
+        "id": "1",
+        "description": "Kettle",
+        "item": {
+          "name": "Kettle"
+        },
+        "quantity": "1",
+        "unit_code": "EA",
+        "unit": "each",
+        "unit_price": "10.05",
+        "tax": {
+          "category": "GST",
+          "rate": "standard",
+          "percent": "10"
+        },
+        "net": "10.05"
+      },
+      {
+        "id": "2",
+        "description": "Imported tea",
+        "item": {
+          "name": "Tea"
+        },
+        "quantity": "1",
+        "unit_code": "EA",
+        "unit": "each",
+        "unit_price": "10.05",
+        "tax": {
+          "category": "GST",
+          "rate": "standard",
+          "percent": "15"
+        },
+        "net": "10.05"
+      },
+      {
+        "id": "3",
+        "description": "Bread",
+        "item": {
+          "name": "Bread"
+        },
+        "quantity": "1",
+        "unit_code": "EA",
+        "unit": "each",
+        "unit_price": "5.00",
+        "tax": {
+          "category": "GST",
+          "rate": "free",
+          "percent": "0"
+        },
+        "net": "5.00"
+      }
+    ],
+    "allowances_charges": [
+      {
+        "kind": "charge",
+        "reason": "Freight",
+        "reason_code": "FC",
+        "amount": "1.00",
+        "tax": {
+          "category": "GST",
+          "rate": "standard",
+          "percent": "10"
+        }
+      }
+    ],
+    "totals": {
+      "lines": "25.10",
+      "charges": "1.00",
+      "net": "26.10",
+      "tax": "2.67",
+      "total": "28.77",
+      "due": "28.77"
+    }
+  },
+  "expect": {
+    "ok": true,
+    "derived": [
+      "ibg-23",
+      "ibt-030",
+      "ibt-034",
+      "ibt-047",
+      "ibt-049",
+      "ibt-116",
+      "ibt-116",
+      "ibt-116",
+      "ibt-117",
+      "ibt-117",
+      "ibt-117"
+    ],
+    "warnings": []
+  },
+  "options": {
+    "target": "pint-aunz@1.1.4"
+  }
+}

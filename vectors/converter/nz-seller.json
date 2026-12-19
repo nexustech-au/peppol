@@ -1,0 +1,95 @@
+{
+  "$comment": "Converter test vector for @nexustech/peppol. CC0-1.0: no rights reserved. Every party, number and address is fictitious; the ABNs are valid check-digit examples.",
+  "license": "CC0-1.0",
+  "name": "nz-seller",
+  "description": "A New Zealand supplier with an NZBN and no ABN: ibt-034 is 0088:<NZBN>.",
+  "covers": ["ibt-030", "ibt-031", "ibt-034"],
+  "document": {
+    "$schema": "https://bookkee.dev/schema/invoice/v1",
+    "bookkee": "0.2",
+    "type": "invoice",
+    "currency": "AUD",
+    "number": "KS-0042",
+    "issue_date": "2026-11-28",
+    "due_date": "2026-12-28",
+    "supplier": {
+      "name": "Tuatara Byte Limited",
+      "tax_id": {
+        "scheme": "NZ:GST",
+        "value": "49-091-850"
+      },
+      "identifiers": [
+        {
+          "scheme": "NZ:NZBN",
+          "value": "9429000000017"
+        }
+      ],
+      "address": {
+        "lines": ["10 Lambton Quay"],
+        "locality": "Wellington",
+        "postcode": "6011",
+        "country": "NZ"
+      }
+    },
+    "buyer": {
+      "name": "Example Cafe Pty Ltd",
+      "tax_id": {
+        "scheme": "AU:ABN",
+        "value": "99000000032"
+      },
+      "address": {
+        "lines": ["3 Bay Rd"],
+        "locality": "Pyrmont",
+        "region": "NSW",
+        "postcode": "2009",
+        "country": "AU"
+      }
+    },
+    "references": {
+      "purchase_order": "PO-7781"
+    },
+    "lines": [
+      {
+        "id": "1",
+        "description": "Software licence, 12 months",
+        "item": {
+          "name": "Licence"
+        },
+        "quantity": "1",
+        "unit_code": "ANN",
+        "unit": "year",
+        "unit_price": "1200.00",
+        "tax": {
+          "category": "GST",
+          "rate": "export",
+          "percent": "0"
+        },
+        "net": "1200.00"
+      }
+    ],
+    "taxes": [
+      {
+        "category": "GST",
+        "rate": "export",
+        "percent": "0",
+        "base": "1200.00",
+        "amount": "0.00"
+      }
+    ],
+    "totals": {
+      "lines": "1200.00",
+      "net": "1200.00",
+      "tax": "0.00",
+      "total": "1200.00",
+      "due": "1200.00"
+    }
+  },
+  "expect": {
+    "ok": true,
+    "derived": ["ibt-034", "ibt-030", "ibt-049", "ibt-047"],
+    "warnings": []
+  },
+  "options": {
+    "target": "pint-aunz@1.1.4"
+  }
+}

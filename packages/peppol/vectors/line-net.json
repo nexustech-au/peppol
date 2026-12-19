@@ -1,0 +1,303 @@
+{
+  "$comment": "Line net test vectors for @nexustech/peppol. CC0-1.0: no rights reserved. Decimal strings, as in Bookkee JSON and UBL. `check`: PINT A-NZ aligned-ibrp-053 (the same in 1.1.3 and 1.1.4): |net − (quantity × price ÷ base quantity + line charges − line allowances)| ≤ 0.02, in exact decimal arithmetic, with no rounding; base quantity defaults to 1. `price`: the quantity and price toUbl writes for a GST-exclusive line: an amount-only line gets quantity 1 (−1 for a negative amount) and the amount as its price; a line with a quantity and no price gets the gross (net + line allowances − line charges) ÷ the quantity, at the fewest decimals from 2 to 6 that meet aligned-ibrp-053, half a cent rounded away from zero; a negative price moves its sign to the quantity; a printed price is kept. Expected results were worked out independently, with exact fractions.",
+  "license": "CC0-1.0",
+  "version": 1,
+  "check": [
+    {
+      "name": "9 × 155.00",
+      "quantity": "9",
+      "price": "155.00",
+      "net": "1395.00",
+      "pass": true
+    },
+    {
+      "name": "net 0.01 under: within the slack",
+      "quantity": "9",
+      "price": "155.00",
+      "net": "1394.99",
+      "pass": true
+    },
+    {
+      "name": "net 0.02 over: on the slack, which is allowed",
+      "quantity": "9",
+      "price": "155.00",
+      "net": "1395.02",
+      "pass": true
+    },
+    {
+      "name": "net 0.03 over: outside the slack",
+      "quantity": "9",
+      "price": "155.00",
+      "net": "1395.03",
+      "pass": false
+    },
+    {
+      "name": "net 0.03 under: outside the slack",
+      "quantity": "9",
+      "price": "155.00",
+      "net": "1394.97",
+      "pass": false
+    },
+    {
+      "name": "price per 100: 250 × 12.00 / 100",
+      "quantity": "250",
+      "price": "12.00",
+      "base_quantity": "100",
+      "net": "30.00",
+      "pass": true
+    },
+    {
+      "name": "price per 100, base quantity ignored by mistake",
+      "quantity": "250",
+      "price": "12.00",
+      "base_quantity": "100",
+      "net": "3000.00",
+      "pass": false
+    },
+    {
+      "name": "price per 3: 1 × 10.00 / 3 = 3.333…, net 3.33",
+      "quantity": "1",
+      "price": "10.00",
+      "base_quantity": "3",
+      "net": "3.33",
+      "pass": true
+    },
+    {
+      "name": "price per 3: net 3.35 is 0.0167 out, within",
+      "quantity": "1",
+      "price": "10.00",
+      "base_quantity": "3",
+      "net": "3.35",
+      "pass": true
+    },
+    {
+      "name": "price per 3: net 3.36 is 0.0267 out, outside",
+      "quantity": "1",
+      "price": "10.00",
+      "base_quantity": "3",
+      "net": "3.36",
+      "pass": false
+    },
+    {
+      "name": "line allowance: 2 × 50.00 − 10.00",
+      "quantity": "2",
+      "price": "50.00",
+      "allowances": ["10.00"],
+      "net": "90.00",
+      "pass": true
+    },
+    {
+      "name": "line allowance left out of the net",
+      "quantity": "2",
+      "price": "50.00",
+      "allowances": ["10.00"],
+      "net": "100.00",
+      "pass": false
+    },
+    {
+      "name": "line charge: 2 × 50.00 + 5.00",
+      "quantity": "2",
+      "price": "50.00",
+      "charges": ["5.00"],
+      "net": "105.00",
+      "pass": true
+    },
+    {
+      "name": "two allowances and a charge",
+      "quantity": "4",
+      "price": "25.00",
+      "allowances": ["7.50", "2.50"],
+      "charges": ["3.00"],
+      "net": "93.00",
+      "pass": true
+    },
+    {
+      "name": "negative quantity: −1 × 20.00",
+      "quantity": "-1",
+      "price": "20.00",
+      "net": "-20.00",
+      "pass": true
+    },
+    {
+      "name": "fractional quantity: 1.5 × 33.33 = 49.995, net 50.00",
+      "quantity": "1.5",
+      "price": "33.33",
+      "net": "50.00",
+      "pass": true
+    },
+    {
+      "name": "fractional quantity: net 49.97 is 0.025 out, outside",
+      "quantity": "1.5",
+      "price": "33.33",
+      "net": "49.97",
+      "pass": false
+    },
+    {
+      "name": "six-decimal price: 3 × 3.333333 = 9.999999, net 10.00",
+      "quantity": "3",
+      "price": "3.333333",
+      "net": "10.00",
+      "pass": true
+    },
+    {
+      "name": "zero quantity and zero net",
+      "quantity": "0",
+      "price": "10.00",
+      "net": "0.00",
+      "pass": true
+    },
+    {
+      "name": "large line: 1000 × 1234.56",
+      "quantity": "1000",
+      "price": "1234.56",
+      "net": "1234560.00",
+      "pass": true
+    }
+  ],
+  "price": [
+    {
+      "name": "amount only: quantity 1, the price is the net",
+      "line": {
+        "net": "495.00"
+      },
+      "written": {
+        "quantity": "1",
+        "price": "495.00"
+      }
+    },
+    {
+      "name": "amount only, negative: quantity −1, the price without its sign",
+      "line": {
+        "net": "-30.00"
+      },
+      "written": {
+        "quantity": "-1",
+        "price": "30.00"
+      }
+    },
+    {
+      "name": "no price: 10.00 over 3 is 3.33 (3 × 3.33 is 0.01 out)",
+      "line": {
+        "quantity": "3",
+        "net": "10.00"
+      },
+      "written": {
+        "quantity": "3",
+        "price": "3.33"
+      }
+    },
+    {
+      "name": "no price: 100.00 over 7 needs 3 decimals (14.29 × 7 is 0.03 out)",
+      "line": {
+        "quantity": "7",
+        "net": "100.00"
+      },
+      "written": {
+        "quantity": "7",
+        "price": "14.286"
+      }
+    },
+    {
+      "name": "no price: 100.00 over 13 needs 3 decimals",
+      "line": {
+        "quantity": "13",
+        "net": "100.00"
+      },
+      "written": {
+        "quantity": "13",
+        "price": "7.692"
+      }
+    },
+    {
+      "name": "no price: 1000.00 over 999 needs 3 decimals",
+      "line": {
+        "quantity": "999",
+        "net": "1000.00"
+      },
+      "written": {
+        "quantity": "999",
+        "price": "1.001"
+      }
+    },
+    {
+      "name": "no price: 1.00 over 6 is 0.17 (6 × 0.17 is 0.02 out, on the slack)",
+      "line": {
+        "quantity": "6",
+        "net": "1.00"
+      },
+      "written": {
+        "quantity": "6",
+        "price": "0.17"
+      }
+    },
+    {
+      "name": "no price: 50.00 over 1.5 is 33.33",
+      "line": {
+        "quantity": "1.5",
+        "net": "50.00"
+      },
+      "written": {
+        "quantity": "1.5",
+        "price": "33.33"
+      }
+    },
+    {
+      "name": "no price, with a line allowance: the price covers the gross",
+      "line": {
+        "quantity": "2",
+        "net": "90.00",
+        "allowances": ["10.00"]
+      },
+      "written": {
+        "quantity": "2",
+        "price": "50.00"
+      }
+    },
+    {
+      "name": "no price, with a line charge: the price covers the gross",
+      "line": {
+        "quantity": "2",
+        "net": "105.00",
+        "charges": ["5.00"]
+      },
+      "written": {
+        "quantity": "2",
+        "price": "50.00"
+      }
+    },
+    {
+      "name": "no price, negative net: the sign moves to the quantity",
+      "line": {
+        "quantity": "2",
+        "net": "-40.00"
+      },
+      "written": {
+        "quantity": "-2",
+        "price": "20.00"
+      }
+    },
+    {
+      "name": "no price, zero quantity and zero net: price 0.00",
+      "line": {
+        "quantity": "0",
+        "net": "0.00"
+      },
+      "written": {
+        "quantity": "0",
+        "price": "0.00"
+      }
+    },
+    {
+      "name": "printed price kept: 3 × 3.33 for 10.00",
+      "line": {
+        "quantity": "3",
+        "price": "3.33",
+        "net": "10.00"
+      },
+      "written": {
+        "quantity": "3",
+        "price": "3.33"
+      }
+    }
+  ]
+}

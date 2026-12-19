@@ -1,0 +1,59 @@
+{
+  "name": "@nexustech/peppol",
+  "version": "0.1.0",
+  "description": "PINT A-NZ (Peppol) e-invoices and credit notes: Bookkee JSON to and from UBL 2.1 XML, with code lists and Peppol participant id helpers.",
+  "keywords": [
+    "peppol",
+    "pint",
+    "pint-aunz",
+    "ubl",
+    "e-invoice",
+    "einvoicing",
+    "australia",
+    "new-zealand",
+    "abn",
+    "nzbn",
+    "bookkee"
+  ],
+  "homepage": "https://github.com/nexustech-au/peppol/tree/main/packages/peppol#readme",
+  "bugs": {
+    "url": "https://github.com/nexustech-au/peppol/issues"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/nexustech-au/peppol.git",
+    "directory": "packages/peppol"
+  },
+  "license": "Apache-2.0",
+  "author": "Nexus Technology (https://nexustech.com.au)",
+  "type": "module",
+  "main": "./dist/index.js",
+  "module": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    },
+    "./vectors/line-net.json": "./vectors/line-net.json",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "dist",
+    "vectors"
+  ],
+  "sideEffects": false,
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "build": "rm -rf dist && bun build src/index.ts --outdir dist --target browser --format esm --packages external && tsc -p tsconfig.build.json && bun ../../scripts/dts-extensions.ts dist",
+    "typecheck": "tsc --noEmit"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "dependencies": {
+    "@nexustech/au-business": "^1.1.0"
+  }
+}

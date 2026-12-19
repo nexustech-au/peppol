@@ -1,0 +1,57 @@
+{
+  "$comment": "Converter test vector for @nexustech/peppol. CC0-1.0: no rights reserved. Every party, number and address is fictitious; the ABNs are valid check-digit examples.",
+  "license": "CC0-1.0",
+  "name": "minimal-d-total-no-statement",
+  "description": "A total alone, with no GST amount, no statement that it includes GST and no evidence that the page shows no GST: refused as totals_incomplete (a layout fault, so another layout may read the missing figure).",
+  "covers": ["ibt-109", "ibg-23", "ibg-25"],
+  "document": {
+    "$schema": "https://bookkee.dev/schema/invoice/v1",
+    "bookkee": "0.2",
+    "type": "invoice",
+    "currency": "AUD",
+    "number": "2294",
+    "issue_date": "2026-11-28",
+    "due_date": "2026-12-12",
+    "supplier": {
+      "name": "Gully Lane Plumbing Pty Ltd",
+      "tax_id": {
+        "scheme": "AU:ABN",
+        "value": "99000000113"
+      },
+      "address": {
+        "lines": ["7 Tradie Way"],
+        "locality": "Marrickville",
+        "region": "NSW",
+        "postcode": "2204",
+        "country": "AU"
+      }
+    },
+    "buyer": {
+      "name": "Example Cafe Pty Ltd",
+      "tax_id": {
+        "scheme": "AU:ABN",
+        "value": "99000000032"
+      }
+    },
+    "notes": [
+      "Attended site at 14 Gully Lane after the call-out on Tuesday morning regarding water pooling under the kitchen sink and a persistent smell in the laundry. Found the trap under the sink cracked and the laundry floor waste partly blocked with lint and grit. Replaced the trap with a new 40 mm PVC trap, cleared the floor waste with the electric eel and flushed the line through to the boundary trap.",
+      "Checked the hot water unit while on site: tempering valve operating normally, relief valve dripping slightly, which is normal for this type of system. No further work recommended at this time. All work carried out to AS/NZS 3500. Thank you for your business."
+    ],
+    "totals": {
+      "total": "495.00"
+    }
+  },
+  "expect": {
+    "ok": false,
+    "refusals": [
+      {
+        "rule": "ibt-110",
+        "reason": "totals_incomplete",
+        "kind": "structural"
+      }
+    ]
+  },
+  "options": {
+    "target": "pint-aunz@1.1.4"
+  }
+}

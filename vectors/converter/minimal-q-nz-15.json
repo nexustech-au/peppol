@@ -1,0 +1,84 @@
+{
+  "$comment": "Converter test vector for @nexustech/peppol. CC0-1.0: no rights reserved. Every party, number and address is fictitious; the ABNs are valid check-digit examples.",
+  "license": "CC0-1.0",
+  "name": "minimal-q-nz-15",
+  "description": "An NZ plumber's invoice with no lines: the GST-exclusive total, GST 15% and the total are printed. The line made from the total is S at the printed 15%.",
+  "covers": ["ibg-25", "ibt-151"],
+  "document": {
+    "$schema": "https://bookkee.dev/schema/invoice/v1",
+    "bookkee": "0.2",
+    "type": "invoice",
+    "currency": "NZD",
+    "number": "K-0412",
+    "issue_date": "2026-11-28",
+    "due_date": "2026-12-12",
+    "supplier": {
+      "name": "Kauri Plumbing Limited",
+      "tax_id": {
+        "scheme": "NZ:GST",
+        "value": "49-091-850"
+      },
+      "identifiers": [
+        {
+          "scheme": "NZ:NZBN",
+          "value": "9429000000017"
+        }
+      ],
+      "address": {
+        "lines": ["10 Lambton Quay"],
+        "locality": "Wellington",
+        "postcode": "6011",
+        "country": "NZ"
+      }
+    },
+    "buyer": {
+      "name": "Example Cafe Pty Ltd",
+      "tax_id": {
+        "scheme": "AU:ABN",
+        "value": "99000000032"
+      }
+    },
+    "notes": [
+      "Replaced the hot water cylinder element and thermostat at the Wellington office kitchen. Tested and left running. Old parts removed from site."
+    ],
+    "totals": {
+      "net": "400.00",
+      "tax": "60.00",
+      "total": "460.00"
+    },
+    "taxes": [
+      {
+        "category": "GST",
+        "rate": "standard",
+        "percent": "15",
+        "base": "400.00",
+        "amount": "60.00"
+      }
+    ]
+  },
+  "expect": {
+    "ok": true,
+    "derived": [
+      "ibg-25",
+      "ibt-010",
+      "ibt-030",
+      "ibt-034",
+      "ibt-047",
+      "ibt-049",
+      "ibt-055",
+      "ibt-106",
+      "ibt-115",
+      "ibt-126",
+      "ibt-129",
+      "ibt-130",
+      "ibt-131",
+      "ibt-146",
+      "ibt-151",
+      "ibt-153"
+    ],
+    "warnings": []
+  },
+  "options": {
+    "target": "pint-aunz@1.1.4"
+  }
+}
