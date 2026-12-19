@@ -40,7 +40,7 @@ test("the README examples run, and their comments are right", async () => {
     const { code, checks } = withChecks(block);
     total += checks;
     const body = code.replace(
-      /import \{([^}]*)\} from "@nexustech\/peppol";\n/g,
+      /import \{([^}]*)\} from "@nexustech\/au-einvoice";\n/g,
       (_all, names: string) => {
         for (const name of names.split(",")) imports.add(name.trim());
         return "";

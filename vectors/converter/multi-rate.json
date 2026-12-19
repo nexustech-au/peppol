@@ -1,5 +1,5 @@
 {
-  "$comment": "Converter test vector for @nexustech/peppol. CC0-1.0: no rights reserved. Every party, number and address is fictitious; the ABNs are valid check-digit examples.",
+  "$comment": "Converter test vector for @nexustech/au-einvoice. CC0-1.0: no rights reserved. Every party, number and address is fictitious; the ABNs are valid check-digit examples.",
   "license": "CC0-1.0",
   "name": "multi-rate",
   "description": "Standard, GST-free and input-taxed lines: one tax breakdown per category and rate.",

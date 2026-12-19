@@ -1,5 +1,5 @@
 {
-  "$comment": "Converter test vector for @nexustech/peppol. CC0-1.0: no rights reserved. Every party, number and address is fictitious; the ABNs are valid check-digit examples.",
+  "$comment": "Converter test vector for @nexustech/au-einvoice. CC0-1.0: no rights reserved. Every party, number and address is fictitious; the ABNs are valid check-digit examples.",
   "license": "CC0-1.0",
   "name": "minimal-q-nz-15",
   "description": "An NZ plumber's invoice with no lines: the GST-exclusive total, GST 15% and the total are printed. The line made from the total is S at the printed 15%.",

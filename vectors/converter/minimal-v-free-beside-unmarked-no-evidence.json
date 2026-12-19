@@ -1,5 +1,5 @@
 {
-  "$comment": "Converter test vector for @nexustech/peppol. CC0-1.0: no rights reserved. Every party, number and address is fictitious; the ABNs are valid check-digit examples.",
+  "$comment": "Converter test vector for @nexustech/au-einvoice. CC0-1.0: no rights reserved. Every party, number and address is fictitious; the ABNs are valid check-digit examples.",
   "license": "CC0-1.0",
   "name": "minimal-v-free-beside-unmarked-no-evidence",
   "description": "A GST-free line beside an unmarked one, no GST shown, and no evidence on /totals/tax: still held as gst_split_unknown, not totals_incomplete.",

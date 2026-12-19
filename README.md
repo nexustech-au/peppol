@@ -4,7 +4,7 @@ Open-source tools for PINT A-NZ (Peppol) e-invoices and credit notes in Australi
 
 | Package                                                   | What it does                                                                                              |
 | --------------------------------------------------------- | --------------------------------------------------------------------------------------------------------- |
-| [`@nexustech/peppol`](packages/peppol) (npm)              | Converts Bookkee JSON to UBL 2.1 XML and back. Also has the code lists and Peppol participant ID helpers. |
+| [`@nexustech/au-einvoice`](packages/peppol) (npm)         | Converts Bookkee JSON to UBL 2.1 XML and back. Also has the code lists and Peppol participant ID helpers. |
 | [`nexustech-peppol`](crates/nexustech-peppol) (crates.io) | Validates UBL offline: the UBL 2.1 XSD, then the shared PINT and PINT A-NZ Schematron.                    |
 
 The converter does not validate. To validate, run its output through the Rust validator.
@@ -36,10 +36,10 @@ Run tests from the repository root: coverage there leaves out the test helpers.
 
 Publish a GitHub release whose tag names the package and its version. The `Publish` workflow runs every check, then publishes only that package through trusted publishing:
 
-| Tag                           | Publishes                                                         |
-| ----------------------------- | ----------------------------------------------------------------- |
-| `peppol-v<version>`           | `@nexustech/peppol` to npm, staged until a maintainer approves it |
-| `nexustech-peppol-v<version>` | `nexustech-peppol` to crates.io                                   |
+| Tag                           | Publishes                                                              |
+| ----------------------------- | ---------------------------------------------------------------------- |
+| `au-einvoice-v<version>`      | `@nexustech/au-einvoice` to npm, staged until a maintainer approves it |
+| `nexustech-peppol-v<version>` | `nexustech-peppol` to crates.io                                        |
 
 The tag's version must match `packages/peppol/package.json` or `crates/nexustech-peppol/Cargo.toml`.
 

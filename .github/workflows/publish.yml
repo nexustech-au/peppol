@@ -2,7 +2,7 @@ name: Publish
 
 # Runs when a GitHub release is published. The tag names the package and its
 # version, and only that package is published:
-#   peppol-v0.1.0            @nexustech/peppol on npm (packages/peppol)
+#   au-einvoice-v0.1.0       @nexustech/au-einvoice on npm (packages/peppol)
 #   nexustech-peppol-v0.1.0  nexustech-peppol on crates.io (crates/nexustech-peppol)
 # Both use trusted publishing (OIDC), so no registry token is stored anywhere.
 # npm stages the version until a maintainer approves it with 2FA. crates.io
@@ -35,9 +35,9 @@ jobs:
         run: |
           tag="$GITHUB_REF_NAME"
           case "$tag" in
-            peppol-v*)
+            au-einvoice-v*)
               registry=npm
-              version="${tag#peppol-v}"
+              version="${tag#au-einvoice-v}"
               actual="$(bun -e "console.log(require('./packages/peppol/package.json').version)")"
               ;;
             nexustech-peppol-v*)
@@ -46,7 +46,7 @@ jobs:
               actual="$(sed -n 's/^version = "\(.*\)"$/\1/p' crates/nexustech-peppol/Cargo.toml | head -1)"
               ;;
             *)
-              echo "Release tag $tag names no package (expected peppol-v<version> or nexustech-peppol-v<version>)"
+              echo "Release tag $tag names no package (expected au-einvoice-v<version> or nexustech-peppol-v<version>)"
               exit 1
               ;;
           esac

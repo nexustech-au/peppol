@@ -1,4 +1,4 @@
-# @nexustech/peppol
+# @nexustech/au-einvoice
 
 PINT A-NZ (Peppol) e-invoices and credit notes for Australia and New Zealand. It turns Bookkee JSON into UBL 2.1 XML, and UBL back into Bookkee JSON.
 
@@ -18,9 +18,9 @@ It does not validate. To validate, run the UBL through the Rust crate [`nexustec
 ## Install
 
 ```sh
-bun add @nexustech/peppol
+bun add @nexustech/au-einvoice
 # or
-npm install @nexustech/peppol
+npm install @nexustech/au-einvoice
 ```
 
 It's ESM only. Its one dependency is `@nexustech/au-business`.
@@ -28,7 +28,7 @@ It's ESM only. Its one dependency is `@nexustech/au-business`.
 ## Write UBL: toUbl
 
 ```ts
-import { type BookkeeDocument, toUbl } from "@nexustech/peppol";
+import { type BookkeeDocument, toUbl } from "@nexustech/au-einvoice";
 
 const invoice: BookkeeDocument = {
   type: "invoice",
@@ -174,7 +174,7 @@ plumber.ok && plumber.report.warnings.map((w) => w.code); // ["gst_derived_inclu
 When the document can't be written correctly, `toUbl` returns a refusal and no XML. It lists every problem, not just the first.
 
 ```ts
-import { toUbl } from "@nexustech/peppol";
+import { toUbl } from "@nexustech/au-einvoice";
 
 const refusal = toUbl(
   { ...invoice, totals: { ...invoice.totals, total: "198.89", due: "198.89" } },
@@ -222,7 +222,7 @@ if (result.ok) {
 ## Read UBL: toJson
 
 ```ts
-import { toJson } from "@nexustech/peppol";
+import { toJson } from "@nexustech/au-einvoice";
 
 if (result.ok) {
   const { document, report, files } = toJson(result.xml);
@@ -254,7 +254,7 @@ A supplier with no ABN or NZBN can't send on Peppol: there is no seller address 
 `ignorable` lists the failed assertions a validator may ignore. Each has a `rule`, and may have a `location` prefix. Use `isIgnorableFailure` to test a validator's failure against it. Every other failure stands.
 
 ```ts
-import { isIgnorableFailure, toUbl } from "@nexustech/peppol";
+import { isIgnorableFailure, toUbl } from "@nexustech/au-einvoice";
 
 const check = toUbl(
   { ...invoice, supplier: { name: "Quokka Hollow Honey", address: { country: "AU" } } },
@@ -286,7 +286,7 @@ Never send this UBL.
 ## Code lists
 
 ```ts
-import { currencyMinorUnits, EAS, UNCL5305, unitCodeFor } from "@nexustech/peppol";
+import { currencyMinorUnits, EAS, UNCL5305, unitCodeFor } from "@nexustech/au-einvoice";
 
 UNCL5305.label("G"); // "Free export item, tax not charged"
 UNCL5305.version; // "D.16B"
@@ -312,7 +312,7 @@ The lists are written from these public sources. None is copied from OpenPeppol'
 ## Participant ids
 
 ```ts
-import { isValidEndpoint, parseParticipantId, participantId } from "@nexustech/peppol";
+import { isValidEndpoint, parseParticipantId, participantId } from "@nexustech/au-einvoice";
 
 participantId("0151", "ABN 51 824 753 556"); // "0151:51824753556"
 parseParticipantId("iso6523-actorid-upis::0088:9429000000017"); // { scheme: "0088", value: "9429000000017" }
@@ -335,7 +335,7 @@ isValidEndpoint("9925", "BE0123456789"); // "unknown"
 | `NOT_INVOICE_OR_CREDIT_NOTE` | The root isn't a UBL 2.1 `Invoice` or `CreditNote`.                                      |
 
 ```ts
-import { PeppolXmlError, toJson } from "@nexustech/peppol";
+import { PeppolXmlError, toJson } from "@nexustech/au-einvoice";
 
 try {
   toJson('<!DOCTYPE x [<!ENTITY e SYSTEM "file:///etc/passwd">]><x>&e;</x>');
@@ -348,7 +348,7 @@ Pass `maxBytes`, `maxDepth` or `maxElements` to `toJson` to change the limits. E
 
 ## Line net test vectors
 
-`vectors/line-net.json` (CC0, imported as `@nexustech/peppol/vectors/line-net.json`) lets another implementation, in another language, check its line arithmetic against this one.
+`vectors/line-net.json` (CC0, imported as `@nexustech/au-einvoice/vectors/line-net.json`) lets another implementation, in another language, check its line arithmetic against this one.
 
 - **`check`**: PINT A-NZ rule aligned-ibrp-053, the same in 1.1.3 and 1.1.4. A line's net must be within 0.02 of quantity × price ÷ base quantity + line charges − line allowances. The arithmetic is exact decimal with no rounding, and the base quantity defaults to 1. Each case gives the `quantity`, `price`, optional `base_quantity`, `allowances` and `charges`, the `net`, and whether it should `pass`.
 - **`price`**: the quantity and price `toUbl` writes for a GST-exclusive line. Each case gives the Bookkee `line` and what is `written`:
