@@ -107,7 +107,13 @@ pub struct Step {
 
 impl Step {
     pub(crate) fn new(step: StepName, status: StepStatus) -> Self {
-        Step { step, status, errors: Vec::new(), failed: Vec::new(), unsupported: None }
+        Step {
+            step,
+            status,
+            errors: Vec::new(),
+            failed: Vec::new(),
+            unsupported: None,
+        }
     }
 }
 

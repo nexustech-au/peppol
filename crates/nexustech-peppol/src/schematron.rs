@@ -32,7 +32,11 @@ impl Rules {
                 function.name, function.unsupported
             ));
         }
-        Ok(Rules { schema, checks: checks(&text)?, notes })
+        Ok(Rules {
+            schema,
+            checks: checks(&text)?,
+            notes,
+        })
     }
 
     /// Run the rules against a parsed document.
@@ -58,7 +62,14 @@ impl Rules {
                     .collect();
                 // Only fatal assertions fail a document; warnings are listed with the pass.
                 let fatal = failed.iter().any(|f| f.flag != "warning");
-                let mut out = Step::new(step, if fatal { StepStatus::Fail } else { StepStatus::Pass });
+                let mut out = Step::new(
+                    step,
+                    if fatal {
+                        StepStatus::Fail
+                    } else {
+                        StepStatus::Pass
+                    },
+                );
                 out.failed = failed;
                 out
             }
@@ -115,7 +126,9 @@ fn prepare(text: &str, label: &str) -> (String, Vec<String>) {
     let mut notes = Vec::new();
     let mut rest = text;
     while let Some(start) = rest.find(OPEN) {
-        let Some(length) = rest[start..].find(CLOSE).map(|end| end + CLOSE.len()) else { break };
+        let Some(length) = rest[start..].find(CLOSE).map(|end| end + CLOSE.len()) else {
+            break;
+        };
         out.push_str(&rest[..start]);
         let function = &rest[start..start + length];
         let tag_end = function.find('>').unwrap_or(function.len());
@@ -169,11 +182,16 @@ pub(crate) fn xpath_of(node: XmlNode<'_>) -> String {
         match here.kind() {
             NodeKind::Root => break,
             NodeKind::Element => {
-                let Some(name) = here.expanded_name() else { break };
+                let Some(name) = here.expanded_name() else {
+                    break;
+                };
                 let qualified = match name.namespace_uri.as_deref().map(|ns| (ns, prefix(ns))) {
                     None | Some((_, Some(""))) => name.local_name.clone(),
                     Some((_, Some(p))) => format!("{p}:{}", name.local_name),
-                    Some((ns, None)) => format!("*[local-name()='{}' and namespace-uri()='{ns}']", name.local_name),
+                    Some((ns, None)) => format!(
+                        "*[local-name()='{}' and namespace-uri()='{ns}']",
+                        name.local_name
+                    ),
                 };
                 let is_root = here.parent().is_some_and(|p| p.kind() == NodeKind::Root);
                 if is_root {
@@ -241,11 +259,17 @@ mod tests {
         let rules = Rules::load(RULES, "test.sch").unwrap();
         let step = rules.run(StepName::Pint, &XmlDoc::parse(DOC).unwrap());
         assert_eq!(step.status, StepStatus::Fail);
-        let summary: Vec<_> =
-            step.failed.iter().map(|f| (f.rule.as_str(), f.flag.as_str(), f.location.as_str())).collect();
+        let summary: Vec<_> = step
+            .failed
+            .iter()
+            .map(|f| (f.rule.as_str(), f.flag.as_str(), f.location.as_str()))
+            .collect();
         assert_eq!(
             summary,
-            [("r-small", "fatal", "/Invoice/cac:Line[2]"), ("r-warn", "warning", "/Invoice/cac:Line[3]")]
+            [
+                ("r-small", "fatal", "/Invoice/cac:Line[2]"),
+                ("r-warn", "warning", "/Invoice/cac:Line[3]")
+            ]
         );
         assert_eq!(step.failed[0].test, "u:small(cbc:Amount)");
         assert_eq!(step.failed[0].message, "Amount must be small");
@@ -255,7 +279,10 @@ mod tests {
     #[test]
     fn warnings_alone_do_not_fail() {
         let rules = Rules::load(RULES, "test.sch").unwrap();
-        let doc = DOC.replace("<cbc:Amount>500</cbc:Amount>", "<cbc:Amount>50</cbc:Amount>");
+        let doc = DOC.replace(
+            "<cbc:Amount>500</cbc:Amount>",
+            "<cbc:Amount>50</cbc:Amount>",
+        );
         let step = rules.run(StepName::Pint, &XmlDoc::parse(&doc).unwrap());
         assert_eq!(step.status, StepStatus::Pass);
         assert_eq!(step.failed.len(), 1);
@@ -291,7 +318,10 @@ mod tests {
         let root = doc.root();
         let a = root.children().next().unwrap();
         let second = a.children().nth(1).unwrap();
-        assert_eq!(xpath_of(second), "/a/*[local-name()='b' and namespace-uri()='urn:x'][2]");
+        assert_eq!(
+            xpath_of(second),
+            "/a/*[local-name()='b' and namespace-uri()='urn:x'][2]"
+        );
         let text = second.children().next().unwrap();
         assert!(xpath_of(text).ends_with("/text()"));
     }

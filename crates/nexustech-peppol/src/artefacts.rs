@@ -75,7 +75,9 @@ impl std::str::FromStr for Target {
         Target::ALL
             .into_iter()
             .find(|target| target.id() == value)
-            .ok_or_else(|| format!("unknown target {value:?}; expected pint-aunz@1.1.3 or pint-aunz@1.1.4"))
+            .ok_or_else(|| {
+                format!("unknown target {value:?}; expected pint-aunz@1.1.3 or pint-aunz@1.1.4")
+            })
     }
 }
 
@@ -104,12 +106,18 @@ impl DocumentKind {
 
 /// The shared PINT rule file, inside a target's set.
 pub(crate) fn pint_file(kind: DocumentKind) -> String {
-    format!("{}/schematron/PINT-UBL-validation-preprocessed.sch", kind.folder())
+    format!(
+        "{}/schematron/PINT-UBL-validation-preprocessed.sch",
+        kind.folder()
+    )
 }
 
 /// The PINT A-NZ rule file, inside a target's set.
 pub(crate) fn aunz_file(kind: DocumentKind) -> String {
-    format!("{}/schematron/PINT-jurisdiction-aligned-rules.sch", kind.folder())
+    format!(
+        "{}/schematron/PINT-jurisdiction-aligned-rules.sch",
+        kind.folder()
+    )
 }
 
 /// The pinned digests of one downloaded archive.
@@ -154,7 +162,10 @@ impl Manifest {
         let mut manifest: Manifest =
             serde_json::from_str(text).map_err(|e| format!("manifest: {e}"))?;
         if manifest.manifest_version != 1 {
-            return Err(format!("manifest version {} is not supported", manifest.manifest_version));
+            return Err(format!(
+                "manifest version {} is not supported",
+                manifest.manifest_version
+            ));
         }
         manifest.digest = sha256_hex(text.as_bytes());
         Ok(manifest)
@@ -190,12 +201,18 @@ pub struct ArtefactDir {
 impl ArtefactDir {
     /// A directory checked against the built-in manifest.
     pub fn new(root: impl Into<PathBuf>) -> ArtefactDir {
-        ArtefactDir { root: root.into(), manifest: Manifest::builtin() }
+        ArtefactDir {
+            root: root.into(),
+            manifest: Manifest::builtin(),
+        }
     }
 
     /// A directory checked against another manifest (for tests and new releases).
     pub fn with_manifest(root: impl Into<PathBuf>, manifest: Manifest) -> ArtefactDir {
-        ArtefactDir { root: root.into(), manifest }
+        ArtefactDir {
+            root: root.into(),
+            manifest,
+        }
     }
 
     pub fn root(&self) -> &Path {
@@ -208,7 +225,9 @@ impl ArtefactDir {
 
     /// Check every file of a set. Reads and hashes them all.
     pub fn status(&self, set_id: &str) -> SetStatus {
-        let Some(set) = self.manifest.sets.get(set_id) else { return SetStatus::Unknown };
+        let Some(set) = self.manifest.sets.get(set_id) else {
+            return SetStatus::Unknown;
+        };
         let (mut missing, mut mismatch) = (Vec::new(), Vec::new());
         for (path, digest) in &set.files {
             match fs::read(self.root.join(set_id).join(path)) {
@@ -228,28 +247,49 @@ impl ArtefactDir {
 
     /// The state of every set in the manifest.
     pub fn status_all(&self) -> BTreeMap<String, SetStatus> {
-        self.manifest.sets.keys().map(|id| (id.clone(), self.status(id))).collect()
+        self.manifest
+            .sets
+            .keys()
+            .map(|id| (id.clone(), self.status(id)))
+            .collect()
     }
 
     /// Read one file of a set, refusing it unless its digest is the pinned one.
     pub fn read_verified(&self, set_id: &str, path: &str) -> Result<Vec<u8>, String> {
-        let set = self.manifest.sets.get(set_id).ok_or_else(|| format!("{set_id} is not in the manifest"))?;
-        let digest = set.files.get(path).ok_or_else(|| format!("{set_id}/{path} is not in the manifest"))?;
+        let set = self
+            .manifest
+            .sets
+            .get(set_id)
+            .ok_or_else(|| format!("{set_id} is not in the manifest"))?;
+        let digest = set
+            .files
+            .get(path)
+            .ok_or_else(|| format!("{set_id}/{path} is not in the manifest"))?;
         let bytes = fs::read(self.root.join(set_id).join(path))
             .map_err(|e| format!("{set_id}/{path} could not be read: {e}"))?;
         if sha256_hex(&bytes) != *digest {
-            return Err(format!("{set_id}/{path} does not have its pinned digest; it was not used"));
+            return Err(format!(
+                "{set_id}/{path} does not have its pinned digest; it was not used"
+            ));
         }
         Ok(bytes)
     }
 
     /// The digest the manifest pins for a file.
     pub(crate) fn pinned(&self, set_id: &str, path: &str) -> Option<&str> {
-        self.manifest.sets.get(set_id)?.files.get(path).map(String::as_str)
+        self.manifest
+            .sets
+            .get(set_id)?
+            .files
+            .get(path)
+            .map(String::as_str)
     }
 
     pub(crate) fn archive_digest(&self, set_id: &str) -> Option<&str> {
-        self.manifest.sets.get(set_id).map(|set| set.archive.sha256.as_str())
+        self.manifest
+            .sets
+            .get(set_id)
+            .map(|set| set.archive.sha256.as_str())
     }
 }
 
@@ -291,8 +331,14 @@ mod tests {
         for target in Target::ALL {
             let set = &manifest.sets[target.id()];
             for kind in [DocumentKind::Invoice, DocumentKind::CreditNote] {
-                assert!(set.files.contains_key(&pint_file(kind)), "{target} {kind:?}");
-                assert!(set.files.contains_key(&aunz_file(kind)), "{target} {kind:?}");
+                assert!(
+                    set.files.contains_key(&pint_file(kind)),
+                    "{target} {kind:?}"
+                );
+                assert!(
+                    set.files.contains_key(&aunz_file(kind)),
+                    "{target} {kind:?}"
+                );
             }
         }
         let ubl = &manifest.sets[UBL_SET];
@@ -305,16 +351,25 @@ mod tests {
     fn builtin_manifest_matches_the_repository_copy() {
         let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../artefacts/manifest.json");
         if let Ok(text) = fs::read_to_string(repo) {
-            assert_eq!(text, MANIFEST, "copy artefacts/manifest.json to crates/nexustech-peppol/manifest.json");
+            assert_eq!(
+                text, MANIFEST,
+                "copy artefacts/manifest.json to crates/nexustech-peppol/manifest.json"
+            );
         }
     }
 
     #[test]
     fn a_missing_directory_is_missing_not_ready() {
         let dir = ArtefactDir::new("/nonexistent/peppol-artefacts");
-        assert!(matches!(dir.status("pint-aunz@1.1.4"), SetStatus::Missing { .. }));
+        assert!(matches!(
+            dir.status("pint-aunz@1.1.4"),
+            SetStatus::Missing { .. }
+        ));
         assert_eq!(dir.status("pint-aunz@0.0.0"), SetStatus::Unknown);
-        assert!(dir.read_verified("pint-aunz@1.1.4", &pint_file(DocumentKind::Invoice)).is_err());
+        assert!(
+            dir.read_verified("pint-aunz@1.1.4", &pint_file(DocumentKind::Invoice))
+                .is_err()
+        );
     }
 
     #[test]
