@@ -1,9 +1,8 @@
 {
   "name": "@nexustech/au-einvoice",
   "version": "0.1.0",
-  "description": "PINT A-NZ (Peppol) e-invoices and credit notes: Bookkee JSON to and from UBL 2.1 XML, with code lists and Peppol participant id helpers.",
+  "description": "PINT A-NZ e-invoices and credit notes: Bookkee JSON to and from UBL 2.1 XML, with code lists and participant id helpers.",
   "keywords": [
-    "peppol",
     "pint",
     "pint-aunz",
     "ubl",
