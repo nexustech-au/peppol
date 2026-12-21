@@ -519,6 +519,27 @@ describe("derivations", () => {
     const bare = ok(doc("payment", (d) => (d.payment = { means: [{}] })));
     expect(bare.report.warnings.map((w) => w.code)).toContain("W_NOT_WRITTEN");
     expect(bare.xml).not.toContain("PaymentMeans");
+    // No code 30 is derived for an account with no identifier (aligned-ibrp-016, -018).
+    for (const account of [{ branch: "000000" }, { id: "", branch: "000000" }, { id: "  " }]) {
+      const noId = ok(
+        doc("payment", (d) => {
+          d.payment = { means: [{ account: account as { id: string } }] };
+        }),
+      );
+      expect(noId.xml).not.toContain("PaymentMeans");
+      expect(noId.report.derived.map((x) => x.ibt)).not.toContain("ibt-081");
+      expect(noId.report.warnings).toContainEqual(
+        expect.objectContaining({ code: "W_NOT_WRITTEN", pointer: "/payment/means/0" }),
+      );
+    }
+    // With an identifier, code 30 is derived.
+    const withId = ok(
+      doc("payment", (d) => {
+        d.payment = { means: [{ account: { id: "12345678", branch: "000000" } }] };
+      }),
+    );
+    expect(withId.xml).toContain("<cbc:PaymentMeansCode>30</cbc:PaymentMeansCode>");
+    expect(withId.report.derived.map((x) => x.ibt)).toContain("ibt-081");
   });
 
   test("GST-inclusive invoices: nets meet the printed total, and Bookkee's rounding goes to ibt-114", () => {
