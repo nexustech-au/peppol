@@ -108,7 +108,7 @@ if (result.ok) {
 | Buyer name (ibt-044)                  | The `ownName` option.                                                                                               |
 | Buyer reference (ibt-010)             | `"n/a"` when there is neither a buyer reference nor a purchase order. `toJson` reads `"n/a"` as absent.             |
 | Payment terms (ibt-020)               | `"n/a"` on an invoice with an amount due and no due date or terms.                                                  |
-| Payment means code (ibt-081)          | `30` (credit transfer) for an account with no code.                                                                 |
+| Payment means code (ibt-081)          | `30` (credit transfer) for an account with an id and no code.                                                       |
 | Note (ibt-022)                        | Several notes, joined with a blank line.                                                                            |
 | Line id (ibt-126)                     | The line's position.                                                                                                |
 | Unit code (ibt-130)                   | The printed unit ("Hrs" is `HUR`), else `EA`.                                                                       |
@@ -147,7 +147,7 @@ With `totals.prices_include_tax`, each line net is the GST-exclusive amount, rou
 
 #### Payment means
 
-A means with an account and no code is written as a credit transfer (`30`). A `BPAY` entry (`{ code: "BPAY", bpay: { biller_code, crn } }`) is written as [A-NZ Peppol Guidance Note 02](https://github.com/A-NZ-PEPPOL/Guidance-documents/blob/master/GuidanceNote02_Payment_Means_Code.md) shows: code `30`, the CRN as the payment id, the biller code as the account and `BPAY` as the branch. `toJson` reads that shape back as a `BPAY` entry. A means with no code, account or BPAY details is left out with a `W_NOT_WRITTEN` warning.
+A means with an account and no code is written as a credit transfer (`30`), as long as the account has an `id` (ibt-084); without one the means is left out with a `W_NOT_WRITTEN` warning. A `BPAY` entry (`{ code: "BPAY", bpay: { biller_code, crn } }`) is written as [A-NZ Peppol Guidance Note 02](https://github.com/A-NZ-PEPPOL/Guidance-documents/blob/master/GuidanceNote02_Payment_Means_Code.md) shows: code `30`, the CRN as the payment id, the biller code as the account and `BPAY` as the branch. `toJson` reads that shape back as a `BPAY` entry. A means with no code, account or BPAY details is left out with a `W_NOT_WRITTEN` warning.
 
 #### Payments and carried balances
 

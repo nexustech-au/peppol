@@ -1768,7 +1768,7 @@ export function toUbl(
         );
       }
       writtenMeans.push({ m, j });
-    } else if (m.account !== undefined) {
+    } else if (m.account !== undefined && (m.account.id ?? "").trim() !== "") {
       writtenMeans.push({ m, j });
       derive({
         ibt: "ibt-081",
@@ -1776,6 +1776,13 @@ export function toUbl(
         reason: "A bank account with no payment means code: credit transfer",
         pointer: `/payment/means/${j}/code`,
       });
+    } else if (m.account !== undefined) {
+      // Code 30 needs the account id, ibt-084 (aligned-ibrp-016, aligned-ibrp-018).
+      warn(
+        "W_NOT_WRITTEN",
+        "A payment means with no code and an account with no identifier is not written",
+        `/payment/means/${j}`,
+      );
     } else {
       warn(
         "W_NOT_WRITTEN",
