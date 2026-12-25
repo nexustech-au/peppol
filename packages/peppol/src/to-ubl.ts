@@ -103,7 +103,7 @@ export type RefusalKind = "invoice_invalid" | "structural";
 
 /** Why a refusal was made. */
 export type RefusalReason =
-  /** A totals formula fails beyond the PINT tolerance: the invoice's own arithmetic. */
+  /** A totals formula fails, or a line net formula beyond its 0.02: the invoice's own arithmetic. */
   | "arithmetic"
   /** An amount has more decimals than its currency allows. The converter never rounds. */
   | "too_many_decimals"
@@ -1003,7 +1003,8 @@ function unsafeStrings(value: unknown, pointer: string, out: string[]): void {
  * the terms listed in the README, and records each in `report.derived`. It
  * refuses, with every reason at once and no partial output, when an
  * amount has too many decimals, a line has no tax category, a required term
- * is missing, or the totals don't add up within the PINT tolerances.
+ * is missing, the totals don't add up exactly (ibr-co-10 to ibr-co-16), or a
+ * line net is more than 0.02 from its formula (aligned-ibrp-053).
  *
  * It does not validate: run the Rust validator on the UBL. Pure: no I/O, no
  * clock, no network. Pass `target`, or `conversionDate` to pick the version
@@ -1168,7 +1169,7 @@ export function toUbl(
     if (typeof code === "string" && bq === undefined) {
       warn(
         "W_NOT_WRITTEN",
-        `Line ${i + 1}'s base_unit_code ${code} has no base_quantity: not written`,
+        `Line ${i + 1}'s base_unit_code${code === "" ? "" : ` ${code}`} has no base_quantity: not written`,
         `/lines/${i}/base_unit_code`,
       );
     }

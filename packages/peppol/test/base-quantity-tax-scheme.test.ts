@@ -255,6 +255,15 @@ describe("toUbl reads the 0.2.x base quantity form too", () => {
       detail: "Line 1's base_unit_code EA has no base_quantity: not written",
       pointer: "/lines/0/base_unit_code",
     });
+    const empty = xmlOf(
+      line((l) => {
+        l.unit_price = "89.95";
+        l.base_unit_code = "";
+      }),
+    );
+    expect(empty.report.warnings.map((w) => w.detail)).toContain(
+      "Line 1's base_unit_code has no base_quantity: not written",
+    );
     // With a base quantity, no such warning.
     const both = xmlOf(
       line((l) => {

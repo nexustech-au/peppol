@@ -201,8 +201,7 @@ function accountScheme(branch: string | undefined, id: string): string | undefin
  * `CreditNote`, whatever the rules say. Values are copied as printed
  * (trimmed), but an amount that isn't a plain decimal is written plainly
  * (`W_AMOUNT_FORM`). Nothing is recomputed; when the document's own totals
- * don't add up, even within PINT's tolerance, the report says so
- * (`W_ARITH_TOTAL`). UBL with no Bookkee field is
+ * don't add up exactly, the report says so (`W_ARITH_TOTAL`). UBL with no Bookkee field is
  * kept under `ext."org.peppol".unmapped`, so {@link toUbl} can write it back.
  *
  * Pure: no I/O, no clock, no network. Throws {@link PeppolXmlError} when the

@@ -212,12 +212,12 @@ if (!refusal.ok) {
 
 Each refusal has a `rule`, a `reason`, the JSON `pointers` it's about, and a `kind`:
 
-- `invoice_invalid`: the invoice's own arithmetic is wrong, beyond the PINT tolerances. The supplier must fix it.
+- `invoice_invalid`: the invoice's own arithmetic is wrong: a totals formula fails (ibr-co-10 to ibr-co-16, exact), or a line net is more than 0.02 from its formula (aligned-ibrp-053). The supplier must fix it.
 - `structural`: something is missing or can't be written. A line has no tax category, an amount has more decimals than the currency allows, or there is no ABN or NZBN for an electronic address.
 
 | `reason`                                                             | `kind`            | When                                                                                                                                          |
 | -------------------------------------------------------------------- | ----------------- | --------------------------------------------------------------------------------------------------------------------------------------------- |
-| `arithmetic`                                                         | `invoice_invalid` | A totals or line net formula fails beyond the PINT tolerance: the supplier's own arithmetic.                                                  |
+| `arithmetic`                                                         | `invoice_invalid` | A totals formula fails, or a line net formula beyond its 0.02: the supplier's own arithmetic.                                                 |
 | `missing_term`                                                       | `structural`      | A required term is missing and can't be derived.                                                                                              |
 | `missing_tax_category`                                               | `structural`      | A line, allowance or charge has no category, and nothing on the document gives one.                                                           |
 | `gst_split_unknown`                                                  | `structural`      | The GST decision table gives no category: a GST amount that isn't 10% of the net, or "includes GST" with GST-free lines. Held for review.     |
