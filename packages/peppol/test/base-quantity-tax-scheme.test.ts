@@ -457,6 +457,57 @@ describe("taxes other than GST are refused (tax_not_gst)", () => {
     expect(broken.report.warnings.map((w) => w.code)).toEqual(["W_UNMAPPED_NOT_PLACED"]);
   });
 
+  test("a kept non-GST tax total is refused wherever placement writes it, and only there", () => {
+    const NS_ATTRS =
+      'xmlns:cac="urn:oasis:names:specification:ubl:schema:xsd:CommonAggregateComponents-2" ' +
+      'xmlns:cbc="urn:oasis:names:specification:ubl:schema:xsd:CommonBasicComponents-2"';
+    const total = (scheme: string) =>
+      `<cac:TaxTotal ${NS_ATTRS}><cbc:TaxAmount currencyID="AUD">0.00</cbc:TaxAmount>${WET.replace(">WET<", `>${scheme}<`)}</cac:TaxTotal>`;
+    const subtotal = (scheme: string) =>
+      WET.replace("<cac:TaxSubtotal>", `<cac:TaxSubtotal ${NS_ATTRS}>`).replace(
+        ">WET<",
+        `>${scheme}<`,
+      );
+    const base = toJson(
+      (toUbl(document("allowances-charges"), TARGET) as ToUblResult).xml,
+    ).document;
+    const withFragment = (path: string, xml: string) => {
+      const doc = structuredClone(base);
+      doc.ext = { "org.peppol": { unmapped: [{ path, xml }] } };
+      return toUbl(doc, TARGET);
+    };
+    const cases: { path: string; xml: (scheme: string) => string; written: boolean }[] = [
+      // Under a document's or a line's allowance or charge: its parent is written.
+      { path: "/Invoice/cac:AllowanceCharge[1]/cac:TaxTotal[1]", xml: total, written: true },
+      {
+        path: "/Invoice/cac:InvoiceLine[2]/cac:AllowanceCharge[1]/cac:TaxTotal[1]",
+        xml: total,
+        written: true,
+      },
+      // Inside TaxTotal[1], under a parent the output doesn't have.
+      {
+        path: "/Invoice/cac:TaxTotal[1]/cac:Foo[1]/cac:TaxSubtotal[1]",
+        xml: subtotal,
+        written: false,
+      },
+      // A whole subtotal past the last row: its parent, TaxTotal[1], is written.
+      { path: "/Invoice/cac:TaxTotal[1]/cac:TaxSubtotal[9]", xml: subtotal, written: true },
+    ];
+    for (const { path, xml, written } of cases) {
+      const gst = withFragment(path, xml("GST"));
+      if (!gst.ok) throw new Error(`${path}: ${JSON.stringify(gst.refusals)}`);
+      const notPlaced = gst.report.warnings.some((w) => w.code === "W_UNMAPPED_NOT_PLACED");
+      expect([path, notPlaced]).toEqual([path, !written]);
+      const wet = withFragment(path, xml("WET"));
+      expect([path, wet.ok ? [] : wet.refusals.map((r) => [r.rule, r.reason, r.pointers])]).toEqual(
+        [
+          path,
+          written ? [["aligned-ibrp-047-aunz", "tax_not_gst", ["/ext/org.peppol/unmapped/0"]]] : [],
+        ],
+      );
+    }
+  });
+
   test("toJson warns on a line, document charge or allowance in another tax", () => {
     const wetLine = INVOICE.replace(
       /(<cac:ClassifiedTaxCategory>[\s\S]*?<cac:TaxScheme>\s*<cbc:ID>)GST</,

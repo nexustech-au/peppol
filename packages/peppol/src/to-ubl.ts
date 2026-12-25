@@ -2131,12 +2131,12 @@ export function toUbl(
     refusals.length = 0;
     refusals.push(...kept);
   }
-  // aligned-ibrp-047-aunz: a kept tax total or subtotal that will be written carries GST only.
+  // aligned-ibrp-047-aunz: a kept tax total or subtotal that is written carries GST only.
+  // Here, the ones whose parent is always in the output; the rest once placed.
+  const keptRoot = isCreditNote ? "CreditNote" : "Invoice";
+  const keptLines = (doc.lines ?? []).length;
   refusals.push(
-    ...keptNotGst(peppol?.unmapped ?? [], isCreditNote ? "CreditNote" : "Invoice", {
-      lines: (doc.lines ?? []).length,
-      rows: taxes.length,
-    }),
+    ...keptNotGst(peppol?.unmapped ?? [], (path) => keptAlwaysWritten(path, keptRoot, keptLines)),
   );
   if (refusals.length > 0) {
     return { ok: false, code: "PEPPOL_RULES_FAILED", target, refusals, warnings: report.warnings };
@@ -2631,7 +2631,20 @@ export function toUbl(
     children: children.filter((c): c is XmlElement => c !== undefined),
   };
 
-  placeFragments(root, fragments, warn);
+  const placed = placeFragments(root, fragments, warn);
+  const placedNotGst = keptNotGst(
+    fragments,
+    (path, i) => placed.has(i) && !keptAlwaysWritten(path, rootName, (doc.lines ?? []).length),
+  );
+  if (placedNotGst.length > 0) {
+    return {
+      ok: false,
+      code: "PEPPOL_RULES_FAILED",
+      target,
+      refusals: placedNotGst,
+      warnings: report.warnings,
+    };
+  }
   sortTree(root, isCreditNote ? "CreditNoteType" : "InvoiceType");
   const paths: Record<string, string> = {};
   walkPaths(root, `/${rootName}`, rootNs, (el, path) => {
@@ -2676,42 +2689,34 @@ function walkPaths(
 }
 
 /**
- * Whether placeFragments will write a kept element at `path`: its parent
- * is in the output. The output has one TaxTotal, with a TaxSubtotal per
- * breakdown row, and no TaxTotal on a line. So these are written:
- * - a whole TaxTotal under the document's root, or under one of its lines
- * - anything inside TaxTotal[1], other than under a TaxSubtotal past the
- *   last row
- * Another TaxTotal's contents, the other root, or a line the document
- * doesn't have is not.
+ * Whether a kept element at `path` is always written: its parent is one
+ * the output always has, the document's root, its TaxTotal[1], or one of
+ * its lines. Any other kept element is written only if its parent turns
+ * out to be in the output, which placeFragments decides.
  */
-function keptTaxWritten(
-  path: string,
-  root: "Invoice" | "CreditNote",
-  counts: { lines: number; rows: number },
-): boolean {
-  if (new RegExp(`^/${root}/cac:TaxTotal\\[\\d+\\]$`).test(path)) return true;
-  const line = new RegExp(`^/${root}/cac:${root}Line\\[(\\d+)\\]/cac:TaxTotal\\[\\d+\\]$`).exec(
-    path,
-  );
-  if (line !== null) return Number(line[1]) <= counts.lines;
-  if (!path.startsWith(`/${root}/cac:TaxTotal[1]/`)) return false;
-  const row = /^\/[^/]+\/cac:TaxTotal\[1\]\/cac:TaxSubtotal\[(\d+)\]\//.exec(path);
-  return row === null || Number(row[1]) <= counts.rows;
+function keptAlwaysWritten(path: string, root: string, lines: number): boolean {
+  const parent = path.slice(0, path.lastIndexOf("/"));
+  if (parent === `/${root}` || parent === `/${root}/cac:TaxTotal[1]`) return true;
+  const line = new RegExp(`^/${root}/cac:${root}Line\\[(\\d+)\\]$`).exec(parent);
+  return line !== null && Number(line[1]) <= lines;
 }
 
 /**
- * `tax_not_gst` for each kept element that will be written under a
- * TaxTotal and holds a TaxScheme that isn't GST (blank included).
+ * `tax_not_gst` for each kept element under a TaxTotal that `written`
+ * selects and that holds a TaxScheme that isn't GST (blank included).
  */
 function keptNotGst(
   fragments: readonly UnmappedFragment[],
-  root: "Invoice" | "CreditNote",
-  counts: { lines: number; rows: number },
+  written: (path: string, index: number) => boolean,
 ): RefusalEntry[] {
   const out: RefusalEntry[] = [];
   fragments.forEach((fragment, i) => {
-    if (fragment.path.includes("/@") || !keptTaxWritten(fragment.path, root, counts)) return;
+    if (
+      fragment.path.includes("/@") ||
+      !/\/cac:TaxTotal\[\d+\]/.test(fragment.path) ||
+      !written(fragment.path, i)
+    )
+      return;
     let el: XmlElement;
     try {
       el = parseXml(fragment.xml);
@@ -2743,12 +2748,13 @@ function keptNotGst(
   return out;
 }
 
-/** Place each kept fragment under the parent its path names. */
+/** Place each kept fragment under the parent its path names; returns the indexes placed. */
 function placeFragments(
   root: XmlElement,
   fragments: readonly UnmappedFragment[],
   warn: (code: string, detail: string, pointer?: string) => void,
-): void {
+): Set<number> {
+  const placed = new Set<number>();
   const byPath = new Map<string, XmlElement>();
   walkPaths(root, `/${root.local}`, root.ns, (el, path) => byPath.set(path, el));
   fragments.forEach((fragment, i) => {
@@ -2804,6 +2810,7 @@ function placeFragments(
     }
     try {
       parent.children.push(parseXml(fragment.xml));
+      placed.add(i);
     } catch (error) {
       if (!(error instanceof PeppolXmlError)) throw error;
       warn(
@@ -2813,6 +2820,7 @@ function placeFragments(
       );
     }
   });
+  return placed;
 }
 
 /** Put children in UBL schema order; elements the order doesn't know go last, in their order. */
