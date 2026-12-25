@@ -380,6 +380,83 @@ describe("taxes other than GST are refused (tax_not_gst)", () => {
     );
   });
 
+  test("a kept non-GST subtotal at a path toUbl never writes isn't refused", () => {
+    const NS_ATTRS =
+      'xmlns:cac="urn:oasis:names:specification:ubl:schema:xsd:CommonAggregateComponents-2" ' +
+      'xmlns:cbc="urn:oasis:names:specification:ubl:schema:xsd:CommonBasicComponents-2"';
+    const subtotal = (scheme: string) =>
+      WET.replace("<cac:TaxSubtotal>", `<cac:TaxSubtotal ${NS_ATTRS}>`).replace(
+        ">WET<",
+        `>${scheme}<`,
+      );
+    const category = (scheme: string) =>
+      `<cac:TaxCategory ${NS_ATTRS}><cbc:ID>S</cbc:ID><cbc:Percent>10</cbc:Percent><cac:TaxScheme><cbc:ID>${scheme}</cbc:ID></cac:TaxScheme></cac:TaxCategory>`;
+    const total = (scheme: string) =>
+      `<cac:TaxTotal ${NS_ATTRS}><cbc:TaxAmount currencyID="AUD">0.00</cbc:TaxAmount>${subtotal(scheme).replace(` ${NS_ATTRS}`, "")}</cac:TaxTotal>`;
+    const cases: { path: string; xml: (scheme: string) => string; written: boolean }[] = [
+      // Never written: the output has one TaxTotal, its rows, and no line TaxTotal.
+      { path: "/Invoice/cac:TaxTotal[2]/cac:TaxSubtotal[1]", xml: subtotal, written: false },
+      {
+        path: "/Invoice/cac:TaxTotal[1]/cac:TaxSubtotal[9]/cac:TaxCategory[1]",
+        xml: category,
+        written: false,
+      },
+      { path: "/Invoice/cac:InvoiceLine[9]/cac:TaxTotal[1]", xml: total, written: false },
+      {
+        path: "/Invoice/cac:InvoiceLine[1]/cac:TaxTotal[1]/cac:TaxSubtotal[1]",
+        xml: subtotal,
+        written: false,
+      },
+      { path: "/CreditNote/cac:TaxTotal[1]/cac:TaxSubtotal[2]", xml: subtotal, written: false },
+      // Written: still refused.
+      { path: "/Invoice/cac:TaxTotal[1]/cac:TaxSubtotal[2]", xml: subtotal, written: true },
+      {
+        path: "/Invoice/cac:TaxTotal[1]/cac:TaxSubtotal[1]/cac:TaxCategory[2]",
+        xml: category,
+        written: true,
+      },
+      { path: "/Invoice/cac:TaxTotal[2]", xml: total, written: true },
+      { path: "/Invoice/cac:InvoiceLine[1]/cac:TaxTotal[1]", xml: total, written: true },
+    ];
+    const withFragment = (path: string, xml: string) => {
+      const doc = toJson(INVOICE).document;
+      doc.ext = { "org.peppol": { unmapped: [{ path, xml }] } };
+      return toUbl(doc, TARGET);
+    };
+    for (const { path, xml, written } of cases) {
+      // The rule agrees with placement: with GST, the fragment is placed exactly when it's written.
+      const gst = withFragment(path, xml("GST"));
+      if (!gst.ok) throw new Error(`${path}: ${JSON.stringify(gst.refusals)}`);
+      const notPlaced = gst.report.warnings.some((w) => w.code === "W_UNMAPPED_NOT_PLACED");
+      expect([path, notPlaced]).toEqual([path, !written]);
+      // With WET: refused exactly when written; otherwise it converts, with the not-placed warning.
+      const wet = withFragment(path, xml("WET"));
+      if (written) {
+        if (wet.ok) throw new Error(`${path}: expected tax_not_gst`);
+        expect([path, wet.refusals]).toEqual([
+          path,
+          [
+            expect.objectContaining({
+              rule: "aligned-ibrp-047-aunz",
+              reason: "tax_not_gst",
+              pointers: ["/ext/org.peppol/unmapped/0"],
+            }),
+          ],
+        ]);
+      } else {
+        if (!wet.ok) throw new Error(`${path}: ${JSON.stringify(wet.refusals)}`);
+        expect(wet.report.warnings.map((w) => w.code)).toEqual(["W_UNMAPPED_NOT_PLACED"]);
+      }
+    }
+    // A written path whose XML can't be read isn't refused for its scheme: placing it warns.
+    const broken = withFragment(
+      "/Invoice/cac:TaxTotal[1]/cac:TaxSubtotal[2]",
+      "<cac:TaxSubtotal>WET <",
+    );
+    if (!broken.ok) throw new Error(JSON.stringify(broken.refusals));
+    expect(broken.report.warnings.map((w) => w.code)).toEqual(["W_UNMAPPED_NOT_PLACED"]);
+  });
+
   test("toJson warns on a line, document charge or allowance in another tax", () => {
     const wetLine = INVOICE.replace(
       /(<cac:ClassifiedTaxCategory>[\s\S]*?<cac:TaxScheme>\s*<cbc:ID>)GST</,

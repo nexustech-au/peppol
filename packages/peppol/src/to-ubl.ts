@@ -1201,28 +1201,6 @@ export function toUbl(
         );
       }
     }
-    if (/\/cac:TaxTotal\[\d+\]/.test(fragment.path)) {
-      const schemes: string[] = [];
-      const walk = (node: XmlElement) => {
-        for (const c of node.children) {
-          if (c.kind !== "element") continue;
-          if (c.ns === NS.cac && c.local === "TaxScheme") {
-            for (const id of c.children)
-              if (id.kind === "element" && id.ns === NS.cbc && id.local === "ID")
-                schemes.push(textOf(id).trim());
-          } else walk(c);
-        }
-      };
-      walk(el);
-      for (const scheme of schemes.filter((s) => s.toUpperCase() !== "GST")) {
-        refuse(
-          "aligned-ibrp-047-aunz",
-          "tax_not_gst",
-          [pointer],
-          `A kept tax subtotal is ${scheme === "" ? "blank" : scheme}, not GST: PINT A-NZ invoices carry GST only`,
-        );
-      }
-    }
   });
 
   // --- Decimals ---------------------------------------------------------------
@@ -2153,6 +2131,13 @@ export function toUbl(
     refusals.length = 0;
     refusals.push(...kept);
   }
+  // aligned-ibrp-047-aunz: a kept tax total or subtotal that will be written carries GST only.
+  refusals.push(
+    ...keptNotGst(peppol?.unmapped ?? [], isCreditNote ? "CreditNote" : "Invoice", {
+      lines: (doc.lines ?? []).length,
+      rows: taxes.length,
+    }),
+  );
   if (refusals.length > 0) {
     return { ok: false, code: "PEPPOL_RULES_FAILED", target, refusals, warnings: report.warnings };
   }
@@ -2690,6 +2675,75 @@ function walkPaths(
   }
 }
 
+/**
+ * Whether placeFragments will write a kept element at `path`: its parent
+ * is in the output. The output has one TaxTotal, with a TaxSubtotal per
+ * breakdown row, and no TaxTotal on a line. So these are written:
+ * - a whole TaxTotal under the document's root, or under one of its lines
+ * - anything inside TaxTotal[1], other than under a TaxSubtotal past the
+ *   last row
+ * Another TaxTotal's contents, the other root, or a line the document
+ * doesn't have is not.
+ */
+function keptTaxWritten(
+  path: string,
+  root: "Invoice" | "CreditNote",
+  counts: { lines: number; rows: number },
+): boolean {
+  if (new RegExp(`^/${root}/cac:TaxTotal\\[\\d+\\]$`).test(path)) return true;
+  const line = new RegExp(`^/${root}/cac:${root}Line\\[(\\d+)\\]/cac:TaxTotal\\[\\d+\\]$`).exec(
+    path,
+  );
+  if (line !== null) return Number(line[1]) <= counts.lines;
+  if (!path.startsWith(`/${root}/cac:TaxTotal[1]/`)) return false;
+  const row = /^\/[^/]+\/cac:TaxTotal\[1\]\/cac:TaxSubtotal\[(\d+)\]\//.exec(path);
+  return row === null || Number(row[1]) <= counts.rows;
+}
+
+/**
+ * `tax_not_gst` for each kept element that will be written under a
+ * TaxTotal and holds a TaxScheme that isn't GST (blank included).
+ */
+function keptNotGst(
+  fragments: readonly UnmappedFragment[],
+  root: "Invoice" | "CreditNote",
+  counts: { lines: number; rows: number },
+): RefusalEntry[] {
+  const out: RefusalEntry[] = [];
+  fragments.forEach((fragment, i) => {
+    if (fragment.path.includes("/@") || !keptTaxWritten(fragment.path, root, counts)) return;
+    let el: XmlElement;
+    try {
+      el = parseXml(fragment.xml);
+    } catch {
+      return; // Placing it warns.
+    }
+    const schemes: string[] = [];
+    const walk = (node: XmlElement) => {
+      for (const c of node.children) {
+        if (c.kind !== "element") continue;
+        if (c.ns === NS.cac && c.local === "TaxScheme") {
+          for (const id of c.children)
+            if (id.kind === "element" && id.ns === NS.cbc && id.local === "ID")
+              schemes.push(textOf(id).trim());
+        } else walk(c);
+      }
+    };
+    walk(el);
+    for (const scheme of schemes.filter((s) => s.toUpperCase() !== "GST")) {
+      out.push({
+        rule: "aligned-ibrp-047-aunz",
+        reason: "tax_not_gst",
+        kind: "structural",
+        pointers: [`/ext/org.peppol/unmapped/${i}`],
+        message: `A kept tax subtotal is ${scheme === "" ? "blank" : scheme}, not GST: PINT A-NZ invoices carry GST only`,
+      });
+    }
+  });
+  return out;
+}
+
+/** Place each kept fragment under the parent its path names. */
 function placeFragments(
   root: XmlElement,
   fragments: readonly UnmappedFragment[],
