@@ -1959,13 +1959,6 @@ export function toUbl(
     taxes.length > 0 &&
     taxes.every((row) => categoryCode(row) === "O") &&
     (doc.lines ?? []).every((line) => categoryCode(line.tax) === "O");
-  if (outOfScopeOnly && doc.supplier?.tax_id !== undefined) {
-    warn(
-      "W_NOT_WRITTEN",
-      "Every line is outside the scope of GST: the seller is not GST-registered, so no GST tax scheme (ibt-031) is written",
-      "/supplier/tax_id",
-    );
-  }
   const party = (
     p: Party | undefined,
     ptr: string,
@@ -2017,8 +2010,21 @@ export function toUbl(
         ? p?.tax_id?.value
         : `${abn}${branch !== undefined && /^\d{3}$/.test(branch) ? branch : ""}`;
     // A seller that charges no GST at all (every line and breakdown row O) is not
-    // GST-registered: no GST tax scheme, whether or not an ABN is given.
-    const taxValue = ptr === "/supplier" && outOfScopeOnly ? undefined : given;
+    // GST-registered: no GST tax scheme, whether or not an ABN is given. Unless it
+    // would be the seller's only identifier (ibr-co-26 needs ibt-029, -030 or -031).
+    const omitTax =
+      ptr === "/supplier" &&
+      outOfScopeOnly &&
+      given !== undefined &&
+      (ids.length > 0 || legal !== undefined);
+    if (omitTax) {
+      warn(
+        "W_NOT_WRITTEN",
+        "Every line and tax breakdown row is outside the scope of GST: the seller's tax id is not written as a GST registration (ibt-031)",
+        "/supplier/tax_id",
+      );
+    }
+    const taxValue = omitTax ? undefined : given;
     return b.group(
       "cac:Party",
       [

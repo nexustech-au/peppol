@@ -850,6 +850,14 @@ describe("what toUbl writes", () => {
     expect(sellerTaxScheme(spaced(" 002 ").xml)).toContain(
       "<cbc:CompanyID>51100000170002</cbc:CompanyID>",
     );
+    // The buyer's ABN is written as its 11 digits too.
+    const buyer = ok(
+      doc("payment", (d) => {
+        d.buyer = { ...d.buyer, tax_id: { scheme: "AU:ABN", value: "99 000 000 032" } };
+      }),
+    );
+    expect(buyer.xml).toContain("<cbc:CompanyID>99000000032</cbc:CompanyID>");
+    expect(buyer.xml).not.toContain("99 000 000 032");
     // A branch that is not 3 digits is not appended.
     expect(sellerTaxScheme(spaced("12").xml)).toContain(
       "<cbc:CompanyID>51100000170</cbc:CompanyID>",
@@ -883,6 +891,30 @@ describe("what toUbl writes", () => {
     );
     expect(sellerTaxScheme(none.xml)).toBeUndefined();
     expect(none.report.warnings.map((w) => w.pointer)).not.toContain("/supplier/tax_id");
+    // A seller whose tax id would be its only identifier keeps it, so ibr-co-26
+    // holds (ibt-029, ibt-030 or ibt-031): an overseas seller with a foreign tax id.
+    const overseas = (identifiers: NonNullable<BookkeeDocument["supplier"]>["identifiers"]) =>
+      ok(
+        outOfScope((d) => {
+          d.supplier = {
+            name: "Example Overseas Supplier Ltd",
+            address: { country: "GB" },
+            endpoint: { scheme: "0088", value: "5060012349998" },
+            tax_id: { scheme: "TAX", value: "GB123456789" },
+            identifiers,
+          };
+        }),
+      );
+    const only = overseas([]);
+    expect(sellerTaxScheme(only.xml)).toContain("<cbc:CompanyID>GB123456789</cbc:CompanyID>");
+    expect(only.report.warnings.map((w) => w.pointer)).not.toContain("/supplier/tax_id");
+    // With a seller identifier (ibt-029) as well, it is left out.
+    const identified = overseas([{ scheme: "GLN", value: "5060012349998" }]);
+    expect(sellerTaxScheme(identified.xml)).toBeUndefined();
+    expect(identified.xml).toContain('<cbc:ID schemeID="0088">5060012349998</cbc:ID>');
+    expect(identified.report.warnings).toContainEqual(
+      expect.objectContaining({ code: "W_NOT_WRITTEN", pointer: "/supplier/tax_id" }),
+    );
     // One line in GST scope keeps the scheme.
     const mixed = ok(
       doc("payment", (d) => {
@@ -896,6 +928,29 @@ describe("what toUbl writes", () => {
       }),
     );
     expect(sellerTaxScheme(mixed.xml)).toContain("<cbc:ID>GST</cbc:ID>");
+    // O lines beside a charge at 10% (so a breakdown row that is not O) keep it too.
+    const charged = ok(
+      outOfScope((d) => {
+        d.allowances_charges = [
+          {
+            kind: "charge",
+            reason: "Freight",
+            amount: "10.00",
+            tax: { category: "GST", rate: "standard", percent: "10" },
+          },
+        ];
+        delete d.taxes;
+        d.totals = {
+          lines: "179.90",
+          charges: "10.00",
+          net: "189.90",
+          tax: "1.00",
+          total: "190.90",
+          due: "190.90",
+        };
+      }),
+    );
+    expect(sellerTaxScheme(charged.xml)).toContain("<cbc:ID>GST</cbc:ID>");
   });
 
   test("a credit note writes its project as a type-50 document reference and its due date in payment means", () => {
