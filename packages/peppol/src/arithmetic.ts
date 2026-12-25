@@ -170,7 +170,8 @@ export function checkArithmetic(
         subtract(sum(lines), sumOf(docAcs, "allowance")),
         sumOf(docAcs, "charge"),
       );
-      if (!within(rowBase, expected, ONE)) {
+      // Only aligned-ibrp-s-08 allows 1.00; z-, e-, g- and o-08 are exact.
+      if (!within(rowBase, expected, code === "S" ? ONE : ZERO)) {
         fail(
           `aligned-ibrp-${code.toLowerCase()}-08-aunz`,
           [`${pointer}/base`, "/lines"],

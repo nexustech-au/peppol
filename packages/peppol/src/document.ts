@@ -185,11 +185,12 @@ export interface PaymentMeans {
    * with no account id (ibt-084) is refused (aligned-ibrp-018 when the code
    * is given). BPAY is written as A-NZ
    * Guidance Note 02 shows: code 30, the biller code as the account, branch
-   * `BPAY` and the CRN as the payment id; both must be non-blank.
+   * `BPAY` and the CRN as the payment id. The biller code must be non-blank;
+   * a missing or blank CRN is left out (PINT does not require it).
    */
   code?: string;
   account?: PaymentAccount;
-  bpay?: { biller_code: string; crn: string };
+  bpay?: { biller_code: string; crn?: string };
 }
 
 /** Payment terms and instructions. */

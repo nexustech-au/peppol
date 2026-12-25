@@ -301,8 +301,8 @@ function sumOfKind(items: readonly AllowanceCharge[], kind: AllowanceCharge["kin
  * (or extra) one each to the lines with the largest rounding remainders, so
  * the nets sum to `target`. `undefined` when that needs more than one cent a
  * line, unless `uncapped`: then the cents go round the lines again in the same
- * order (only ever needed with one line, for the 0.02 a GST-inclusive net may
- * be off its exact value).
+ * order (for GST-inclusive nets, which are derived and need only meet the
+ * net); `undefined` then only when there are no lines.
  */
 function allocateCents(
   exact: readonly Decimal[],
@@ -1408,14 +1408,19 @@ export function toUbl(
     const out = exact.map((e) => round(e, 2));
     const rest = sum(out.filter((_, i) => !at10.includes(i)));
     const taxed = at10.map((i) => exact[i] as Decimal);
+    // Past a cent a line the cents go round the taxed lines again: the nets
+    // are derived, and PINT tests only that they meet the net. More than 0.02
+    // from the exact nets is warned.
     const spread =
       allocateCents(taxed, subtract(target, rest)) ??
-      // Past a cent a line, only within 0.02 of the exact nets: the most a GST
-      // that passes the share check leaves. Further is lines that don't meet the total.
-      (inclusive !== undefined && within(subtract(target, rest), sum(taxed), TWO_CENTS)
-        ? allocateCents(taxed, subtract(target, rest), true)
-        : undefined);
+      allocateCents(taxed, subtract(target, rest), true);
     if (spread === undefined) return undefined;
+    if (!within(subtract(target, rest), sum(taxed), TWO_CENTS))
+      warn(
+        "line_nets_spread",
+        `The GST-exclusive line nets at the GST rate sum to ${format(round(sum(taxed), 4))} exactly; they are spread to ${format(subtract(target, rest))} to meet the net, more than 0.02 from it`,
+        "/totals/net",
+      );
     at10.forEach((i, k) => {
       out[i] = spread[k] as Decimal;
     });
@@ -1435,6 +1440,7 @@ export function toUbl(
       if (target !== undefined) {
         const lineTarget = add(subtract(target, docCharges), docAllowances);
         const allocated = allocateTaxed(exact, lineTarget);
+        // Only with no taxed line: the given nets don't meet the net.
         if (allocated === undefined) {
           netsRefused = true;
           refuse(
@@ -1628,27 +1634,21 @@ export function toUbl(
     });
   }
 
-  // GST-inclusive: a given GST must be within 0.02 of its share, G × r / (1 + r),
-  // and is warned when it differs from the share rounded to the cent. The GST
-  // total is tested against the sum of the rates' shares; with more than one
-  // rate, each printed row against its own. The library's own derived rows are
-  // not tested. The refusal names the business term (ibt-110, or ibt-117).
+  // GST-inclusive: a given GST is expected within 0.02 of its share,
+  // G × r / (1 + r), and is warned (gst_share_differs, written as given) when
+  // it differs from the share rounded to the cent. PINT tests the GST against
+  // the taxable amount × rate, within 1.00 (aligned-ibrp-051-aunz), in the
+  // totals check below. The GST total is tested against the sum of the rates'
+  // shares; with more than one rate, each printed row against its own. The
+  // library's own derived rows are not tested.
   if (rates !== undefined) {
-    const test = (
-      term: string,
-      gst: Decimal,
-      share: Decimal,
-      worked: Decimal,
-      pointer: string,
-      at: string,
-    ) => {
+    const test = (gst: Decimal, share: Decimal, worked: Decimal, pointer: string, at: string) => {
       const shown = format(round(share, 4));
       if (!within(gst, share, TWO_CENTS)) {
-        refuse(
-          term,
-          "arithmetic",
-          [pointer],
-          `The GST${at} is ${format(gst)}; the GST share of the GST-inclusive value${at} is ${shown}, more than 0.02 away`,
+        warn(
+          "gst_share_differs",
+          `The GST${at} is ${format(gst)}; the GST share of the GST-inclusive value${at} is ${shown} (${format(worked)} to the cent), more than the 0.02 expected: it is written as given`,
+          pointer,
         );
       } else if (compare(gst, worked) !== 0) {
         warn(
@@ -1670,20 +1670,12 @@ export function toUbl(
         const index = rowOf(rate);
         const amount = dec(printedRows[index]?.amount);
         if (amount === undefined) continue;
-        test(
-          one ? "ibt-110" : "ibt-117",
-          amount,
-          rate.share,
-          rate.worked,
-          `/taxes/${index}/amount`,
-          atRate(rate),
-        );
+        test(amount, rate.share, rate.worked, `/taxes/${index}/amount`, atRate(rate));
       }
     } else if (gstFrom !== undefined) {
       const gst = dec(t.tax) as Decimal;
       const only = rates[0] as InclusiveRate;
       test(
-        "ibt-110",
         gst,
         sum(rates.map((r) => r.share)),
         sum(rates.map((r) => r.worked)),
@@ -1695,14 +1687,7 @@ export function toUbl(
           const index = rowOf(rate);
           const amount = dec(printedRows[index]?.amount);
           if (amount !== undefined)
-            test(
-              "ibt-117",
-              amount,
-              rate.share,
-              rate.worked,
-              `/taxes/${index}/amount`,
-              atRate(rate),
-            );
+            test(amount, rate.share, rate.worked, `/taxes/${index}/amount`, atRate(rate));
         }
     }
   }
@@ -2110,8 +2095,6 @@ export function toUbl(
           "The BPAY biller code",
           "aligned-ibrp-016",
         );
-      if (!filled(m.bpay?.crn))
-        missing("ibt-083", `/payment/means/${j}/bpay/crn`, "The BPAY customer reference (CRN)");
       writtenMeans.push({ m, j });
       derive({
         ibt: "ibt-081",
@@ -2128,7 +2111,9 @@ export function toUbl(
           `Payment means code ${m.code} is not in UNCL 4461`,
         );
       }
-      if (CREDIT_TRANSFER.has(m.code) && !hasAccountId(m)) noAccountId(j, "aligned-ibrp-018");
+      // A blank id is written and fails aligned-ibrp-016; a missing one, 018.
+      if (CREDIT_TRANSFER.has(m.code) && !hasAccountId(m))
+        noAccountId(j, m.account?.id === undefined ? "aligned-ibrp-018" : "aligned-ibrp-016");
       writtenMeans.push({ m, j });
     } else if (hasAccountId(m)) {
       writtenMeans.push({ m, j });
@@ -2489,7 +2474,9 @@ export function toUbl(
     ...writtenMeans.map(({ m, j }, k) => {
       const ptr = `/payment/means/${j}`;
       if (isBpay(m)) {
-        const bpay = m.bpay as { biller_code: string; crn: string };
+        const bpay = m.bpay as { biller_code: string; crn?: string };
+        // PINT does not require the CRN: a missing or blank one is left out.
+        const crn = (bpay.crn ?? "").trim() === "" ? undefined : bpay.crn;
         return b.group(
           "cac:PaymentMeans",
           [
@@ -2497,7 +2484,7 @@ export function toUbl(
             isCreditNote && k === 0
               ? b.leaf("cbc:PaymentDueDate", doc.due_date, "/due_date")
               : undefined,
-            b.leaf("cbc:PaymentID", bpay.crn, `${ptr}/bpay/crn`),
+            b.leaf("cbc:PaymentID", crn, `${ptr}/bpay/crn`),
             b.group("cac:PayeeFinancialAccount", [
               b.leaf("cbc:ID", bpay.biller_code, `${ptr}/bpay/biller_code`),
               b.group("cac:FinancialInstitutionBranch", [b.leaf("cbc:ID", "BPAY", `${ptr}/code`)]),
