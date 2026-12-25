@@ -2123,6 +2123,7 @@ export function toUbl(
     refusals.length = 0;
     refusals.push(...kept);
   }
+  refuseOutOfScopeMix(doc, taxes, refuse);
   if (refusals.length > 0) {
     return { ok: false, code: "PEPPOL_RULES_FAILED", target, refusals, warnings: report.warnings };
   }
@@ -2751,4 +2752,58 @@ function sortTree(el: XmlElement, type?: string): void {
     const childType = UBL_ELEMENT_TYPE[stepName(child, "")];
     if (childType !== undefined) sortTree(child, childType);
   }
+}
+
+/**
+ * PINT A-NZ allows category O (outside the scope of GST) only on its own: a
+ * document with an O breakdown row may have no other breakdown row
+ * (aligned-ibrp-o-11-aunz), and no line (o-12), document allowance (o-13) or
+ * charge (o-14) in another category. Refuse a document that mixes them, with
+ * one finding for the breakdown and one for each line, allowance or charge
+ * that is not O. Nothing is moved to another category: that is the caller's
+ * decision. A document wholly in O, or with no O, is not affected.
+ */
+function refuseOutOfScopeMix(
+  doc: BookkeeDocument,
+  taxes: readonly TaxBreakdown[],
+  refuse: (rule: string, reason: RefusalReason, pointers: string[], message: string) => void,
+): void {
+  const lines = doc.lines ?? [];
+  const acs = doc.allowances_charges ?? [];
+  const codes = [...taxes, ...lines.map((l) => l.tax), ...acs.map((ac) => ac.tax)]
+    .map((tax) => categoryCode(tax))
+    .filter((code): code is string => code !== undefined);
+  if (!codes.includes("O") || codes.every((code) => code === "O")) return;
+
+  const why = "category O (outside the scope of GST) can't be combined with another category";
+  const printed = doc.taxes !== undefined && taxes === doc.taxes;
+  const rows = printed
+    ? taxes.flatMap((row, i) => (categoryCode(row) === "O" ? [] : [`/taxes/${i}`]))
+    : [];
+  refuse(
+    "aligned-ibrp-o-11-aunz",
+    "unsupported",
+    rows.length > 0 ? rows : ["/taxes"],
+    `The tax breakdown mixes O with other categories: ${why}`,
+  );
+  lines.forEach((line, i) => {
+    const code = categoryCode(line.tax);
+    if (code === undefined || code === "O") return;
+    refuse(
+      "aligned-ibrp-o-12-aunz",
+      "unsupported",
+      [`/lines/${i}/tax`],
+      `Line ${i + 1} is in category ${code} on a document with O: ${why}`,
+    );
+  });
+  acs.forEach((ac, i) => {
+    const code = categoryCode(ac.tax);
+    if (code === undefined || code === "O") return;
+    refuse(
+      ac.kind === "charge" ? "aligned-ibrp-o-14-aunz" : "aligned-ibrp-o-13-aunz",
+      "unsupported",
+      [`/allowances_charges/${i}/tax`],
+      `Document ${ac.kind} ${i + 1} is in category ${code} on a document with O: ${why}`,
+    );
+  });
 }

@@ -229,6 +229,8 @@ Each refusal has a `rule`, a `reason`, the JSON `pointers` it's about, and a `ki
 | `too_many_decimals`, `not_a_decimal`, `invalid_value`, `unsupported` | `structural`      | A value can't be written as it is, or the document type isn't supported.                                                                      |
 | `tax_not_gst`                                                        | `structural`      | A line, allowance, charge, tax breakdown row or kept tax subtotal is in a tax other than GST, such as WET or LCT. PINT A-NZ carries GST only. |
 
+A document that mixes category `O` (outside the scope of GST) with any other category is refused with `unsupported`, because PINT A-NZ allows `O` only on its own. The breakdown gets an `aligned-ibrp-o-11-aunz` finding. Each line, allowance or charge in another category gets its own finding: `aligned-ibrp-o-12-aunz`, `o-13` or `o-14`, with its pointer. Nothing is moved to another category: that is for the caller to decide.
+
 `toUbl` never rounds an amount, and gives a tax category only from the GST shown, as the GST decision table says.
 
 ### Path map
