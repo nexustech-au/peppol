@@ -699,7 +699,7 @@ describe("derivations", () => {
     expect(withId.report.derived.map((x) => x.ibt)).toContain("ibt-081");
   });
 
-  test("GST-inclusive invoices: nets meet the printed total, and Bookkee's rounding goes to ibt-114", () => {
+  test("GST-inclusive invoices: nets meet the printed total; off the standard rate, Bookkee's rounding goes to ibt-114", () => {
     const S10 = { category: "GST", rate: "standard", percent: "10" } as const;
     const three = (d: BookkeeDocument) => {
       d.lines = [1, 2, 3].map((n) => ({
@@ -711,21 +711,25 @@ describe("derivations", () => {
       }));
       delete d.taxes;
     };
-    // 3 × 10.00 incl. = 3 × 9.0909 ex.: half-up 27.27; printed net 27.28 needs one more cent.
+    // Two lines at 10% and one GST-free: 2 × 9.0909 + 10.00 ex. = 28.18 half-up;
+    // printed net 28.19 needs one more cent, and the cent the printed total is
+    // off goes to the rounding amount.
     const out = ok(
       doc("payment", (d) => {
         three(d);
+        const line = d.lines?.[2] as NonNullable<BookkeeDocument["lines"]>[number];
+        line.tax = { category: "GST", rate: "free", percent: "0" };
         d.totals = {
           prices_include_tax: true,
-          net: "27.28",
-          tax: "2.73",
+          net: "28.19",
+          tax: "1.82",
           total: "30.00",
           due: "30.00",
         };
       }),
     );
     const v = (ibt: string) => out.report.derived.filter((x) => x.ibt === ibt).map((x) => x.value);
-    expect(v("ibt-131")).toEqual(["9.10", "9.09", "9.09"]);
+    expect(v("ibt-131")).toEqual(["9.10", "9.09"]);
     expect(v("ibt-112")).toEqual(["30.01"]);
     expect(v("ibt-114")).toEqual(["-0.01"]);
     expect(out.xml).toContain('<cbc:PayableAmount currencyID="AUD">30.00</cbc:PayableAmount>');
@@ -773,6 +777,123 @@ describe("derivations", () => {
       }),
     );
     expect(rules(unreachable)[0]).toBe("ibr-co-13:arithmetic");
+  });
+
+  test("GST-inclusive at the standard rate: the printed total stands, GST is 1/11 of it, the net balances", () => {
+    const S10 = { category: "GST", rate: "standard", percent: "10" } as const;
+    // Three lines of 3.35 including GST: total 10.05, GST 10.05 / 11 = 0.91364 → 0.91.
+    const lines = (d: BookkeeDocument) => {
+      d.lines = [1, 2, 3].map((n) => ({
+        description: `Item ${n}`,
+        quantity: "1",
+        unit_price: "3.35",
+        net: "3.35",
+        tax: S10,
+      }));
+      delete d.taxes;
+    };
+    const inclusive = (totals: BookkeeDocument["totals"], change = (_: BookkeeDocument) => {}) =>
+      ok(
+        doc("payment", (d) => {
+          lines(d);
+          d.totals = { prices_include_tax: true, ...totals };
+          change(d);
+        }),
+      );
+    const values = (r: ToUblResult, ibt: string) =>
+      r.report.derived.filter((x) => x.ibt === ibt).map((x) => x.value);
+    const amount = (r: ToUblResult, element: string) =>
+      new RegExp(`<cbc:${element} currencyID="AUD">([^<]+)<`).exec(r.xml)?.[1];
+
+    // Printed net 9.14, GST 0.90, total 10.05: the GST is 0.91, with a warning.
+    const shortGst = inclusive({ net: "9.14", tax: "0.90", total: "10.05", due: "10.05" });
+    expect(amount(shortGst, "TaxInclusiveAmount")).toBe("10.05");
+    expect(amount(shortGst, "TaxExclusiveAmount")).toBe("9.14");
+    expect(shortGst.xml).toContain('<cbc:TaxAmount currencyID="AUD">0.91</cbc:TaxAmount>');
+    expect(shortGst.xml).not.toContain("PayableRoundingAmount");
+    expect(values(shortGst, "ibt-110")).toEqual(["0.91"]);
+    expect(values(shortGst, "ibt-112")).toEqual([]);
+    expect(values(shortGst, "ibt-114")).toEqual([]);
+    expect(shortGst.report.warnings).toContainEqual(
+      expect.objectContaining({ code: "gst_from_total", pointer: "/totals/tax" }),
+    );
+    const warning = shortGst.report.warnings.find((w) => w.code === "gst_from_total");
+    expect(warning?.detail).toContain("0.90");
+    expect(warning?.detail).toContain("0.91");
+
+    // Printed net 9.13, GST 0.91, total 10.05: the net is 9.14, no warning.
+    const shortNet = inclusive({ net: "9.13", tax: "0.91", total: "10.05", due: "10.05" });
+    expect(values(shortNet, "ibt-109")).toEqual(["9.14"]);
+    expect(values(shortNet, "ibt-110")).toEqual([]);
+    expect(amount(shortNet, "TaxInclusiveAmount")).toBe("10.05");
+    expect(shortNet.xml).toContain('<cbc:TaxableAmount currencyID="AUD">9.14</cbc:TaxableAmount>');
+    expect(shortNet.report.warnings.map((w) => w.code)).not.toContain("gst_from_total");
+    // The line nets are spread to meet it: 3.0455 each, half-up 3.05, less one cent.
+    expect(values(shortNet, "ibt-131")).toEqual(["3.04", "3.05", "3.05"]);
+
+    // A printed breakdown row is worked out the same way.
+    const row = inclusive({ net: "9.13", tax: "0.91", total: "10.05", due: "10.05" }, (d) => {
+      d.taxes = [{ ...S10, base: "9.13", amount: "0.91" }];
+    });
+    expect(values(row, "ibt-116")).toEqual(["9.14"]);
+    const rowGst = inclusive({ net: "9.14", tax: "0.90", total: "10.05", due: "10.05" }, (d) => {
+      d.taxes = [{ ...S10, base: "9.14", amount: "0.90" }];
+    });
+    expect(values(rowGst, "ibt-117")).toEqual(["0.91"]);
+    expect(values(rowGst, "ibt-116")).toEqual([]);
+    // Printed net and GST more than a cent from the total are left as they are:
+    // two cents is within the PINT tolerance and written as printed; three is refused.
+    const twoCents = inclusive({ net: "9.15", tax: "0.92", total: "10.05", due: "10.05" });
+    expect(twoCents.xml).toContain('<cbc:TaxAmount currencyID="AUD">0.92</cbc:TaxAmount>');
+    expect(values(twoCents, "ibt-110")).toEqual([]);
+    const threeCents = refused(
+      doc("payment", (d) => {
+        lines(d);
+        d.totals = {
+          prices_include_tax: true,
+          net: "9.16",
+          tax: "0.92",
+          total: "10.05",
+          due: "10.05",
+        };
+      }),
+    );
+    expect(rules(threeCents)).toEqual(["ibr-co-15:arithmetic"]);
+    expect(row.xml).toContain('<cbc:TaxableAmount currencyID="AUD">9.14</cbc:TaxableAmount>');
+
+    // Rounded to 5 places, then half away from zero to the cent: 0.06 / 11 = 0.00545 → 0.01.
+    const half = inclusive({ total: "0.06", due: "0.06" }, (d) => {
+      d.lines = [{ description: "Item", quantity: "1", unit_price: "0.06", net: "0.06", tax: S10 }];
+    });
+    expect(values(half, "ibt-110")).toEqual(["0.01"]);
+    expect(values(half, "ibt-109")).toEqual(["0.05"]);
+
+    // A document charge at 10% (GST-exclusive, as charges are) is part of the standard-rated total.
+    const charged = inclusive({ total: "10.05", charges: "3.05", due: "10.05" }, (d) => {
+      d.lines = d.lines?.slice(0, 2);
+      d.allowances_charges = [{ kind: "charge", reason: "Freight", amount: "3.05", tax: S10 }];
+    });
+    expect(values(charged, "ibt-110")).toEqual(["0.91"]);
+    // A negative total rounds away from zero too: −10.05 gives GST −0.91.
+    const negative = inclusive({ total: "-10.05", due: "-10.05" }, (d) => {
+      for (const l of d.lines ?? []) {
+        l.quantity = "-1";
+        l.net = "-3.35";
+      }
+    });
+    expect(values(negative, "ibt-110")).toEqual(["-0.91"]);
+    expect(values(negative, "ibt-109")).toEqual(["-9.14"]);
+    // A printed rounding amount (cash rounding) is kept, and only that.
+    const cash = inclusive({
+      net: "9.14",
+      tax: "0.91",
+      total: "10.05",
+      rounding: "-0.05",
+      due: "10.00",
+    });
+    expect(amount(cash, "PayableRoundingAmount")).toBe("-0.05");
+    expect(amount(cash, "PayableAmount")).toBe("10.00");
+    expect(values(cash, "ibt-114")).toEqual([]);
   });
 
   test("the tax total is the sum of the breakdown when absent", () => {

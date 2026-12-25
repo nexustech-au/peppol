@@ -523,6 +523,44 @@ function taxEvidence(document: BookkeeDocument): EvidenceEntry | undefined {
  * Whether the supplier is Australian for the GST decision table: it has a
  * valid ABN. With no ABN there is no tax invoice and no GST credit.
  */
+/**
+ * A GST-inclusive document whose whole total is standard-rated (every line,
+ * document allowance or charge and breakdown row S at 10%): the GST and net
+ * that follow from its printed total. The GST is total × 1/11, carried to 5
+ * places and rounded half away from zero to the cent; the net is the total
+ * less that GST. `undefined` when the document is not of that kind, or a
+ * printed figure is more than a cent from them (left to the arithmetic checks).
+ */
+function inclusiveStandard(
+  totals: Totals,
+  lines: readonly Line[],
+  acs: readonly AllowanceCharge[],
+  rows: readonly TaxBreakdown[],
+): { tax: Decimal; net: Decimal } | undefined {
+  const total = dec(totals.total);
+  if (totals.prices_include_tax !== true || total === undefined || lines.length === 0)
+    return undefined;
+  const standard =
+    lines.every((l) => isS10(l.tax)) && acs.every((ac) => isS10(ac.tax)) && rows.every(isS10);
+  if (!standard || rows.length > 1) return undefined;
+  const tax = round(divide(total, ELEVEN, 5), 2);
+  const net = subtract(total, tax);
+  const near = (printed: string | undefined, worked: Decimal) =>
+    printed === undefined || within(dec(printed) as Decimal, worked, CENT);
+  const row = rows[0];
+  if (!near(totals.tax, tax) || !near(totals.net, net)) return undefined;
+  if (row !== undefined && (!near(row.amount, tax) || !near(row.base, net))) return undefined;
+  const printedNet = dec(totals.net);
+  const printedTax = dec(totals.tax);
+  if (
+    printedNet !== undefined &&
+    printedTax !== undefined &&
+    !within(add(printedNet, printedTax), total, CENT)
+  )
+    return undefined;
+  return { tax, net };
+}
+
 function isAuSupplier(party: Party | undefined): boolean {
   return abnOf(party) !== undefined;
 }
@@ -1212,7 +1250,54 @@ export function toUbl(
         `Document ${ac.kind} ${i + 1}'s amount`,
       );
   });
-  const t = doc.totals ?? {};
+  const t: Totals = { ...doc.totals };
+  let printedRows: TaxBreakdown[] = doc.taxes ?? [];
+  // GST-inclusive and all at the standard rate: the printed total stands and
+  // the GST follows from it. Any balancing goes on the net, never on the GST,
+  // and no rounding amount (ibt-114) is made from it.
+  const worked = decimalsOk ? inclusiveStandard(t, lines, acs, printedRows) : undefined;
+  if (worked !== undefined) {
+    const tax = format(worked.tax);
+    const net = format(worked.net);
+    if (t.tax !== tax) {
+      if (t.tax !== undefined) {
+        warn(
+          "gst_from_total",
+          `The printed GST is ${t.tax}; 1/11 of the GST-inclusive total ${t.total} is ${tax}, which is written`,
+          "/totals/tax",
+        );
+      }
+      t.tax = tax;
+      derive({
+        ibt: "ibt-110",
+        value: tax,
+        reason: "1/11 of the GST-inclusive total, rounded half away from zero",
+        pointer: "/totals/tax",
+      });
+    }
+    if (t.net !== net) {
+      t.net = net;
+      derive({
+        ibt: "ibt-109",
+        value: net,
+        reason: "The GST-inclusive total less its GST",
+        pointer: "/totals/net",
+      });
+    }
+    const row = printedRows[0];
+    if (row !== undefined && (row.base !== net || row.amount !== tax)) {
+      printedRows = [{ ...row, base: net, amount: tax }];
+      if (row.base !== net)
+        derive({
+          ibt: "ibt-116",
+          value: net,
+          reason: "The GST-exclusive total",
+          pointer: "/taxes/0/base",
+        });
+      if (row.amount !== tax)
+        derive({ ibt: "ibt-117", value: tax, reason: "The GST total", pointer: "/taxes/0/amount" });
+    }
+  }
   if (acs.some((ac) => ac.kind === "allowance") && t.allowances === undefined)
     missing("ibt-107", "/totals/allowances", "The sum of allowances");
   if (acs.some((ac) => ac.kind === "charge") && t.charges === undefined)
@@ -1378,7 +1463,7 @@ export function toUbl(
   });
 
   // --- Tax breakdown ----------------------------------------------------
-  let taxes: TaxBreakdown[] = doc.taxes ?? [];
+  let taxes: TaxBreakdown[] = printedRows;
   let derivedTaxAmounts = 0;
   if (taxes.length === 0) {
     // Every line and document allowance or charge needs a category, and a
