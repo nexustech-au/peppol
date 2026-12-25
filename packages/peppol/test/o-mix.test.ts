@@ -50,6 +50,24 @@ function threeS10AndOneO(printBreakdown: boolean): BookkeeDocument {
   return d;
 }
 
+const NS_DECL =
+  'xmlns:cac="urn:oasis:names:specification:ubl:schema:xsd:CommonAggregateComponents-2" ' +
+  'xmlns:cbc="urn:oasis:names:specification:ubl:schema:xsd:CommonBasicComponents-2"';
+const oCategory =
+  "<cac:TaxCategory><cbc:ID>O</cbc:ID><cac:TaxScheme><cbc:ID>GST</cbc:ID></cac:TaxScheme></cac:TaxCategory>";
+const oSubtotal = (amount: string) =>
+  `<cac:TaxSubtotal ${NS_DECL}><cbc:TaxableAmount currencyID="AUD">${amount}</cbc:TaxableAmount>` +
+  `<cbc:TaxAmount currencyID="AUD">0.00</cbc:TaxAmount>${oCategory}</cac:TaxSubtotal>`;
+const oTaxTotal = (amount: string) =>
+  `<cac:TaxTotal ${NS_DECL}><cbc:TaxAmount currencyID="AUD">0.00</cbc:TaxAmount>` +
+  `${oSubtotal(amount).replace(` ${NS_DECL}`, "")}</cac:TaxTotal>`;
+
+/** The document with these kept fragments. */
+function keep(d: BookkeeDocument, ...unmapped: { path: string; xml: string }[]): BookkeeDocument {
+  d.ext = { ...d.ext, "org.peppol": { ...d.ext?.["org.peppol"], unmapped } };
+  return d;
+}
+
 const TARGETS: ToUblOptions[] = [{ target: "pint-aunz@1.1.3" }, { target: "pint-aunz@1.1.4" }];
 
 function refused(document: BookkeeDocument, options: ToUblOptions): Refusal {
@@ -278,6 +296,69 @@ describe.each(TARGETS)("O mixed with another category, $target", (options) => {
     const r = toUbl(d, options);
     expect(r.ok).toBe(true);
     expect(r.ok && r.report.warnings.map((w) => w.code)).toContain("W_UNMAPPED_NOT_PLACED");
+  });
+
+  test("a kept O fragment that is never written is not counted", () => {
+    // A subtotal of a TaxTotal the output doesn't have, the other root, a line the document doesn't have.
+    for (const path of [
+      "/Invoice/cac:TaxTotal[3]/cac:TaxSubtotal[1]",
+      "/CreditNote/cac:TaxTotal[2]",
+      "/Invoice/cac:InvoiceLine[5]/cac:TaxTotal[1]",
+    ]) {
+      const xml = path.endsWith("TaxSubtotal[1]") ? oSubtotal("0.00") : oTaxTotal("0.00");
+      const r = toUbl(keep(base(), { path, xml }), options);
+      expect(r.ok).toBe(true);
+      expect(r.ok && r.report.warnings.map((w) => w.code)).toContain("W_UNMAPPED_NOT_PLACED");
+    }
+  });
+
+  test("a kept O tax total on a line: o-01, as the breakdown has no O row", () => {
+    const d = keep(base(), {
+      path: "/Invoice/cac:InvoiceLine[1]/cac:TaxTotal[1]",
+      xml: oTaxTotal("0.00"),
+    });
+    expect(findings(refused(d, options))).toEqual([
+      ["aligned-ibrp-o-01-aunz", ["/taxes", "/ext/org.peppol/unmapped/0"]],
+    ]);
+  });
+
+  test("wholly in O, but two O rows as written: o-01", () => {
+    const oLine = (net: string) => {
+      const d = base();
+      d.lines = [line(net, O)];
+      d.totals = { lines: net, net, tax: "0.00", total: net, due: net };
+      return d;
+    };
+    const cases: [string, BookkeeDocument, string[]][] = [];
+    // Two printed O rows with the same base as the O line.
+    for (const net of ["50.00", "0.00"]) {
+      const d = oLine(net);
+      d.taxes = [
+        { ...O, base: net, amount: "0.00" },
+        { ...O, base: net, amount: "0.00" },
+      ];
+      cases.push([`two printed rows at ${net}`, d, ["/taxes/0", "/taxes/1"]]);
+    }
+    // A derived O row and a kept O subtotal in the written TaxTotal.
+    const derived = oLine("50.00");
+    delete derived.taxes;
+    keep(derived, { path: "/Invoice/cac:TaxTotal[1]/cac:TaxSubtotal[2]", xml: oSubtotal("50.00") });
+    cases.push([
+      "a derived row and a kept subtotal",
+      derived,
+      ["/taxes", "/ext/org.peppol/unmapped/0"],
+    ]);
+    // A printed O row and a kept TaxTotal holding an O subtotal.
+    const printed = oLine("50.00");
+    printed.taxes = [{ ...O, base: "50.00", amount: "0.00" }];
+    keep(printed, { path: "/Invoice/cac:TaxTotal[2]", xml: oTaxTotal("50.00") });
+    cases.push([
+      "a printed row and a kept tax total",
+      printed,
+      ["/taxes/0", "/ext/org.peppol/unmapped/0"],
+    ]);
+    for (const [, d, pointers] of cases)
+      expect(findings(refused(d, options))).toEqual([["aligned-ibrp-o-01-aunz", pointers]]);
   });
 
   test("a credit note mixing O is refused the same way", () => {
