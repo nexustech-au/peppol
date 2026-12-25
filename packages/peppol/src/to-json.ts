@@ -34,6 +34,7 @@ import {
   type Address,
   type AllowanceCharge,
   type Attachment,
+  type BaseQuantity,
   BOOKKEE_SCHEMA,
   BOOKKEE_VERSION,
   type BookkeeDocument,
@@ -537,8 +538,13 @@ export function toJson(xml: string | Uint8Array, options: ToJsonOptions = {}): T
       unit: unitCode === undefined ? undefined : unitLabel(unitCode),
       unit_code: unitCode,
       unit_price: money(price, cbc("PriceAmount")),
-      base_quantity: baseQuantity,
-      base_unit_code: baseQuantity === undefined ? undefined : r.attr(baseEl, "unitCode"),
+      base_quantity:
+        baseQuantity === undefined
+          ? undefined
+          : (tidy<BaseQuantity>({
+              value: baseQuantity,
+              unit: r.attr(baseEl, "unitCode"),
+            }) as BaseQuantity),
       allowances_charges: r
         .all(el, cac("AllowanceCharge"))
         .map((ac) => allowanceChargeOf(r, ac, money, false, warn)),
@@ -546,6 +552,28 @@ export function toJson(xml: string | Uint8Array, options: ToJsonOptions = {}): T
       net: money(el, cbc("LineExtensionAmount")),
       period: periodOf(r, r.one(el, cac("InvoicePeriod"))),
     }) as Line;
+  });
+
+  // A line's or document allowance's or charge's tax in another scheme (WET, LCT): warned.
+  const notGstTax = (tax: Tax | undefined, pointer: string, what: string, rule: string) => {
+    if (tax?.category !== undefined && tax.category.trim().toUpperCase() !== "GST")
+      warn(
+        "W_TAX_NOT_GST",
+        `${what} is in ${tax?.category}, not GST: PINT A-NZ invoices carry GST only`,
+        `${pointer}/tax/category`,
+        rule,
+      );
+  };
+  lines.forEach((line, i) => {
+    notGstTax(line.tax, `/lines/${i}`, `Line ${i + 1}'s tax`, "aligned-ibrp-050-aunz");
+  });
+  allowancesCharges.forEach((ac, j) => {
+    notGstTax(
+      ac.tax,
+      `/allowances_charges/${j}`,
+      `Document ${ac.kind} ${j + 1}'s tax`,
+      ac.kind === "charge" ? "aligned-ibrp-037-aunz" : "aligned-ibrp-032-aunz",
+    );
   });
 
   const sellerCountry = supplier?.address?.country;
@@ -561,15 +589,12 @@ export function toJson(xml: string | Uint8Array, options: ToJsonOptions = {}): T
       }
     }
     const quantityUnit = quantityUnits[index];
-    if (
-      line.base_unit_code !== undefined &&
-      quantityUnit !== null &&
-      line.base_unit_code !== quantityUnit
-    ) {
+    const baseUnit = line.base_quantity?.unit;
+    if (baseUnit !== undefined && quantityUnit !== null && baseUnit !== quantityUnit) {
       warn(
         "W_BASE_QUANTITY",
-        `[ibr-088] The base quantity's unit ${line.base_unit_code} is not the quantity's unit ${quantityUnit ?? "(none given)"}`,
-        `/lines/${index}/base_unit_code`,
+        `[ibr-088] The base quantity's unit ${baseUnit} is not the quantity's unit ${quantityUnit ?? "(none given)"}`,
+        `/lines/${index}/base_quantity/unit`,
         "ibr-088",
       );
     }
@@ -618,9 +643,9 @@ export function toJson(xml: string | Uint8Array, options: ToJsonOptions = {}): T
       v === undefined ? undefined : (parseDecimal(v) ?? undefined),
     );
     const base =
-      line.base_quantity === undefined
+      line.base_quantity?.value === undefined
         ? undefined
-        : (parseDecimal(line.base_quantity) ?? undefined);
+        : (parseDecimal(line.base_quantity.value) ?? undefined);
     if (net === undefined || quantity === undefined || price === undefined) return;
     // A kept (invalid) base quantity: the formula can't be applied.
     if (badBases.some((b) => b.index === i)) return;

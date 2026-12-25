@@ -630,14 +630,15 @@ describe("toJson maps the document", () => {
     });
 
     test("with no GST breakdown at all, the breakdown is read as before, with a warning", () => {
-      // All category K; a VAT scheme; WET only. Each converts as it did before, and toUbl
-      // writes one tax total, inventing no GST one.
+      // All category K; a VAT scheme; WET only. Each converts as it did before. toUbl writes
+      // the K one back with one tax total, inventing no GST one, and refuses VAT and WET.
       const cases = [
         {
           xml: INVOICE.replace(/<cbc:ID>S<\/cbc:ID>/g, "<cbc:ID>K</cbc:ID>"),
           row: { category: "GST", rate: "other", code: "K" },
           detail: "A GST subtotal in category K of 17.99 is not GST",
           rule: undefined,
+          refused: false,
         },
         {
           xml: INVOICE.replace(
@@ -647,6 +648,7 @@ describe("toJson maps the document", () => {
           row: { category: "VAT", rate: "standard" },
           detail: "A VAT subtotal in category S of 17.99 is not GST",
           rule: "aligned-ibrp-047-aunz",
+          refused: true,
         },
         {
           xml: INVOICE.replace(
@@ -656,6 +658,7 @@ describe("toJson maps the document", () => {
           row: { category: "WET", rate: "standard" },
           detail: "A WET subtotal in category S of 17.99 is not GST",
           rule: "aligned-ibrp-047-aunz",
+          refused: true,
         },
       ];
       for (const c of cases) {
@@ -674,6 +677,21 @@ describe("toJson maps the document", () => {
           },
         ]);
         const back = toUbl(document, { target: "pint-aunz@1.1.4" });
+        if (c.refused) {
+          // A tax other than GST is refused by name (#15 point 3).
+          if (back.ok) throw new Error("expected tax_not_gst");
+          expect(back.refusals).toContainEqual(
+            expect.objectContaining({
+              rule: "aligned-ibrp-047-aunz",
+              reason: "tax_not_gst",
+              pointers: ["/taxes/0/category"],
+            }),
+          );
+          // Only that refusal, and toJson gave only the warning: no false aligned-ibrp-s-08-aunz.
+          expect(back.refusals.map((r) => r.reason)).toEqual(["tax_not_gst"]);
+          expect(report.warnings.map((w) => w.code)).toEqual(["W_TAX_NOT_GST"]);
+          continue;
+        }
         if (!back.ok) throw new Error(JSON.stringify(back.refusals));
         expect(back.xml.match(/<cac:TaxTotal>/g)?.length).toBe(1);
         expect(back.xml.match(/<cac:TaxSubtotal>/g)?.length).toBe(1);
@@ -737,8 +755,7 @@ describe("toJson: base quantity and line nets", () => {
     const { document, report } = toJson(withPrice("8995", "100"));
     expect(document.lines?.[0]).toMatchObject({
       unit_price: "8995",
-      base_quantity: "100",
-      base_unit_code: "EA",
+      base_quantity: { value: "100", unit: "EA" },
     });
     expect(report.warnings).toEqual([]);
     expect(toJson(INVOICE).document.lines?.[0]).not.toHaveProperty("base_quantity");
@@ -783,13 +800,13 @@ describe("toJson: base quantity and line nets", () => {
       '<cbc:BaseQuantity unitCode="KGM">',
     );
     const { document, report } = toJson(xml);
-    expect(document.lines?.[0]?.base_unit_code).toBe("KGM");
+    expect(document.lines?.[0]?.base_quantity).toEqual({ value: "100", unit: "KGM" });
     expect(report.warnings).toEqual([
       {
         code: "W_BASE_QUANTITY",
         rule: "ibr-088",
         detail: "[ibr-088] The base quantity's unit KGM is not the quantity's unit EA",
-        pointer: "/lines/0/base_unit_code",
+        pointer: "/lines/0/base_quantity/unit",
       },
     ]);
     // A unit on the base quantity only, with none on the quantity, also differs.
