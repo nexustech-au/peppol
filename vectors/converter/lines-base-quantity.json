@@ -49,8 +49,7 @@
         "quantity": "250",
         "unit_code": "EA",
         "unit_price": "12.00",
-        "base_quantity": "100",
-        "base_unit_code": "EA",
+        "base_quantity": { "value": "100", "unit": "EA" },
         "tax": {
           "category": "GST",
           "rate": "standard",
@@ -66,7 +65,7 @@
         "quantity": "48",
         "unit_code": "EA",
         "unit_price": "36.00",
-        "base_quantity": "24",
+        "base_quantity": { "value": "24" },
         "tax": {
           "category": "GST",
           "rate": "standard",
@@ -81,7 +80,7 @@
         },
         "quantity": "300",
         "unit_code": "EA",
-        "base_quantity": "100",
+        "base_quantity": { "value": "100" },
         "tax": {
           "category": "GST",
           "rate": "standard",
