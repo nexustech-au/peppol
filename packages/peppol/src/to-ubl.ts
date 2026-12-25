@@ -520,23 +520,21 @@ function taxEvidence(document: BookkeeDocument): EvidenceEntry | undefined {
 }
 
 /**
- * Whether the supplier is Australian for the GST decision table: it has a
- * valid ABN. With no ABN there is no tax invoice and no GST credit.
- */
-/**
  * A GST-inclusive document whose whole total is standard-rated (every line,
- * document allowance or charge and breakdown row S at 10%): the GST and net
- * that follow from its printed total. The GST is total × 1/11, carried to 5
- * places and rounded half away from zero to the cent; the net is the total
- * less that GST. `undefined` when the document is not of that kind, or a
- * printed figure is more than a cent from them (left to the arithmetic checks).
+ * document allowance or charge and breakdown row S at 10%, at most one row):
+ * the GST and net that follow from its printed total. The GST is total × 1/11,
+ * carried to 5 places and rounded half away from zero to the cent; the net is
+ * the total less that GST. `gap` is how far the printed net plus the printed
+ * GST (or the worked GST, when none is printed) is from the total.
+ * `undefined` when the document is not of that kind.
  */
 function inclusiveStandard(
   totals: Totals,
+  printed: Totals,
   lines: readonly Line[],
   acs: readonly AllowanceCharge[],
   rows: readonly TaxBreakdown[],
-): { tax: Decimal; net: Decimal } | undefined {
+): { tax: Decimal; net: Decimal; gap: Decimal } | undefined {
   const total = dec(totals.total);
   if (totals.prices_include_tax !== true || total === undefined || lines.length === 0)
     return undefined;
@@ -545,22 +543,18 @@ function inclusiveStandard(
   if (!standard || rows.length > 1) return undefined;
   const tax = round(divide(total, ELEVEN, 5), 2);
   const net = subtract(total, tax);
-  const near = (printed: string | undefined, worked: Decimal) =>
-    printed === undefined || within(dec(printed) as Decimal, worked, CENT);
-  const row = rows[0];
-  if (!near(totals.tax, tax) || !near(totals.net, net)) return undefined;
-  if (row !== undefined && (!near(row.amount, tax) || !near(row.base, net))) return undefined;
-  const printedNet = dec(totals.net);
-  const printedTax = dec(totals.tax);
-  if (
-    printedNet !== undefined &&
-    printedTax !== undefined &&
-    !within(add(printedNet, printedTax), total, CENT)
-  )
-    return undefined;
-  return { tax, net };
+  const printedNet = dec(printed.net);
+  const gap =
+    printedNet === undefined
+      ? ZERO_CENTS
+      : subtract(add(printedNet, dec(printed.tax) ?? tax), total);
+  return { tax, net, gap };
 }
 
+/**
+ * Whether the supplier is Australian for the GST decision table: it has a
+ * valid ABN. With no ABN there is no tax invoice and no GST credit.
+ */
 function isAuSupplier(party: Party | undefined): boolean {
   return abnOf(party) !== undefined;
 }
@@ -1255,15 +1249,28 @@ export function toUbl(
   // GST-inclusive and all at the standard rate: the printed total stands and
   // the GST follows from it. Any balancing goes on the net, never on the GST,
   // and no rounding amount (ibt-114) is made from it.
-  const worked = decimalsOk ? inclusiveStandard(t, lines, acs, printedRows) : undefined;
+  const printed = document.totals ?? {};
+  const worked = decimalsOk ? inclusiveStandard(t, printed, lines, acs, printedRows) : undefined;
   if (worked !== undefined) {
+    const same = (value: string | undefined, d: Decimal) => {
+      const v = dec(value);
+      return v !== undefined && compare(v, d) === 0;
+    };
+    if (!within(worked.gap, ZERO_CENTS, CENT)) {
+      refuse(
+        "ibr-co-15",
+        "arithmetic",
+        ["/totals/total", "/totals/net", "/totals/tax"],
+        `The printed GST-exclusive total and GST are ${format(worked.gap)} from the GST-inclusive total ${t.total}: more than rounding`,
+      );
+    }
     const tax = format(worked.tax);
     const net = format(worked.net);
-    if (t.tax !== tax) {
-      if (t.tax !== undefined) {
+    if (!same(t.tax, worked.tax)) {
+      if (printed.tax !== undefined) {
         warn(
           "gst_from_total",
-          `The printed GST is ${t.tax}; 1/11 of the GST-inclusive total ${t.total} is ${tax}, which is written`,
+          `The printed GST is ${printed.tax}; 1/11 of the GST-inclusive total ${t.total} is ${tax}, which is written`,
           "/totals/tax",
         );
       }
@@ -1275,7 +1282,7 @@ export function toUbl(
         pointer: "/totals/tax",
       });
     }
-    if (t.net !== net) {
+    if (!same(t.net, worked.net)) {
       t.net = net;
       derive({
         ibt: "ibt-109",
@@ -1285,17 +1292,28 @@ export function toUbl(
       });
     }
     const row = printedRows[0];
-    if (row !== undefined && (row.base !== net || row.amount !== tax)) {
-      printedRows = [{ ...row, base: net, amount: tax }];
-      if (row.base !== net)
-        derive({
-          ibt: "ibt-116",
-          value: net,
-          reason: "The GST-exclusive total",
-          pointer: "/taxes/0/base",
-        });
-      if (row.amount !== tax)
-        derive({ ibt: "ibt-117", value: tax, reason: "The GST total", pointer: "/taxes/0/amount" });
+    if (row !== undefined) {
+      const baseSame = same(row.base, worked.net);
+      const amountSame = same(row.amount, worked.tax);
+      if (!baseSame || !amountSame) {
+        printedRows = [
+          { ...row, base: baseSame ? row.base : net, amount: amountSame ? row.amount : tax },
+        ];
+        if (!baseSame)
+          derive({
+            ibt: "ibt-116",
+            value: net,
+            reason: "The GST-exclusive total",
+            pointer: "/taxes/0/base",
+          });
+        if (!amountSame)
+          derive({
+            ibt: "ibt-117",
+            value: tax,
+            reason: "The GST total",
+            pointer: "/taxes/0/amount",
+          });
+      }
     }
   }
   if (acs.some((ac) => ac.kind === "allowance") && t.allowances === undefined)
