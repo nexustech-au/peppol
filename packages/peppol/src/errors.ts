@@ -9,7 +9,9 @@ export type PeppolXmlErrorCode =
   /** Elements are nested deeper than the depth limit. */
   | "XML_TOO_DEEP"
   /** The root element is not a UBL 2.1 `Invoice` or `CreditNote`. */
-  | "NOT_INVOICE_OR_CREDIT_NOTE";
+  | "NOT_INVOICE_OR_CREDIT_NOTE"
+  /** The document currency is not in the `currencies` option of {@link toJson}. */
+  | "CURRENCY_NOT_ACCEPTED";
 
 /**
  * Thrown by {@link toJson} (and the XML parser) when the input can't be read
