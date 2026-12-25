@@ -252,7 +252,7 @@ if (result.ok) {
 }
 ```
 
-`toJson` takes a string or UTF-8 bytes. It reads 1.1.3 and 1.1.4 the same way. Pass `target` to record it in the report, and `id` to set the document's id.
+`toJson` takes a string or UTF-8 bytes. Either way, an XML declaration that names an encoding other than UTF-8 is refused with `XML_NOT_WELL_FORMED`, because a string has already been decoded and bytes are read as UTF-8. It reads 1.1.3 and 1.1.4 the same way. Pass `target` to record it in the report, and `id` to set the document's id.
 
 It is tolerant. It warns instead of failing:
 
@@ -267,11 +267,26 @@ Elements it can't map are kept in `ext["org.peppol"].unmapped`, each as a path a
 
 Embedded files are listed in `document.attachments` with their SHA-256. Their bytes are in `files`, for you to store.
 
+### Reading the XML yourself
+
+`parseXml` is the reader `toJson` uses, with the same limits and safety checks. It returns a namespace-resolved tree, so you can compare a document before and after a round trip without an XML parser of your own. `childElements`, `textOf` and `attr` walk the tree, and `UBL_NAMESPACES` holds the UBL namespace URIs.
+
+```ts
+import { childElements, parseXml, textOf, UBL_NAMESPACES } from "@nexustech/au-einvoice";
+
+if (result.ok) {
+  const root = parseXml(result.xml);
+  root.local; // "Invoice"
+  const id = childElements(root).find((el) => el.ns === UBL_NAMESPACES.cbc && el.local === "ID");
+  id && textOf(id); // "INV-1004"
+}
+```
+
 ## Validation-only mode
 
 A supplier with no ABN or NZBN can't send on Peppol: there is no seller address (ibt-034). You may still want to check the rest of the invoice. With `validationOnly: true`, `toUbl` writes the UBL without the seller's address (ibt-034) and legal registration (ibt-030). It never writes a placeholder country. When the seller's country isn't known, the seller's postal address holds only what is printed, and is left out when nothing is.
 
-`ignorable` lists the failed assertions a validator may ignore. Each has a `rule`, and may have a `location` prefix. Use `isIgnorableFailure` to test a validator's failure against it. Every other failure stands.
+`ignorable` lists the failed assertions a validator may ignore. Each has a `rule`, and may have a `location` prefix. Use `isIgnorableFailure` to test a validator's failure against it. Or hand the list to the Rust validator, [`nexustech-peppol`](https://crates.io/crates/nexustech-peppol), as it is: `validate_ignoring`, or `peppol-validate --ignore <file>` with the list saved as JSON. Every other failure stands.
 
 ```ts
 import { isIgnorableFailure, toUbl } from "@nexustech/au-einvoice";
