@@ -64,7 +64,14 @@ A `Validator` is `Send` but not `Sync`, because the compiled XSD is not. Use one
   "status": "fail",
   "notReady": false,
   "target": "pint-aunz@1.1.4",
-  "artefacts": { "manifest": "d08e…", "xsd": "60b8…", "pint": "…", "aunz": "…" },
+  "artefacts": {
+    "manifest": "d08e…",
+    "xsd": "60b8…",
+    "pint": "…",
+    "aunz": "…",
+    "pintPath": "pint-aunz@1.1.4/trn-invoice/schematron/PINT-UBL-validation-preprocessed.sch",
+    "aunzPath": "pint-aunz@1.1.4/trn-invoice/schematron/PINT-jurisdiction-aligned-rules.sch"
+  },
   "steps": [
     { "step": "parse", "status": "pass" },
     { "step": "xsd", "status": "pass" },
@@ -91,8 +98,24 @@ A `Validator` is `Send` but not `Sync`, because the compiled XSD is not. Use one
 - `status` is `pass`, `fail`, `incomplete` or `not_run`.
 - `notReady` is true when the validator, not the document, is the reason. That is `not_run`, or `incomplete`. A caller choosing between layouts should stop trying, not count a failure.
 - Each step is `pass`, `fail`, `incomplete` or `skipped`. Parse and XSD steps list `errors` (`code`, `message`, `path`). Rule steps list `failed` assertions, with the rule ID, flag, location, message and test. A `warning` flag alone does not fail a step.
+- `artefacts` gives the digests of what ran. `pintPath` and `aunzPath` are where the two rule files are, relative to the artefact directory. They are the invoice files or the credit note files, whichever the document is.
 - An `incomplete` step names what stopped it in `unsupported`.
 - `notes` lists any change made to the rule files before they ran (see below).
+
+## Ignoring failures
+
+In validation-only mode, `toUbl` from `@nexustech/au-einvoice` returns an `ignorable` list: failed assertions that are expected because it left the seller's identifiers out, such as a missing seller electronic address. Pass that list to `validate_ignoring` instead of filtering the result yourself:
+
+```rust,no_run
+use nexustech_peppol::{ArtefactDir, IgnoreRule, Target, Validator};
+
+let validator = Validator::new(&ArtefactDir::new("artefacts/cache"), Target::PintAunz114);
+let ignore: Vec<IgnoreRule> = serde_json::from_str(r#"[{ "rule": "ibr-081" }]"#)?;
+let result = validator.validate_ignoring(&std::fs::read("invoice.xml")?, &ignore);
+# Ok::<(), Box<dyn std::error::Error>>(())
+```
+
+Each entry names a `rule`, and optionally a `location` prefix. A failure is ignored when its rule matches and, if a location is given, its location starts with that prefix. An ignored failure moves from the step's `failed` to its `ignored`, and doesn't fail the step. XSD and parse errors are never ignored. An entry with any key other than `rule` and `location` is refused, so a misspelt `location` can't widen a rule to every location.
 
 ## The `value-of-workaround` feature
 
@@ -105,9 +128,10 @@ With this feature (on by default), `xsl:value-of` in those functions is read as 
 ```sh
 cargo run --release --bin peppol-validate -- --target pint-aunz@1.1.4 invoice.xml
 cargo run --release --bin peppol-validate -- --status
+cargo run --release --bin peppol-validate -- --ignore ignorable.json invoice.xml
 ```
 
-It prints JSON. It exits 0 when every file passes, 1 when any fails, 2 for a usage error, and 3 when the validator is not ready.
+`--ignore` names a JSON file holding a list of failures to ignore, in the shape described above. It applies to every file. It prints JSON. It exits 0 when every file passes, 1 when any fails, 2 for a usage error, and 3 when the validator is not ready.
 
 ## Licence
 
