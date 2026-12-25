@@ -104,6 +104,12 @@ describe("refusals: every reason at once, no partial output", () => {
       expect(rules(r)).toEqual(["ibt-003:unsupported"]);
       expect(r.refusals[0]?.pointers).toEqual(["/ext/org.peppol/typeCode"]);
     }
+    // A self-billed document flagged as such is refused once, as ibt-024.
+    const flagged = withCode("389");
+    flagged.ext = { "org.peppol": { typeCode: "389", selfBilling: true } };
+    expect(rules(refused(flagged))).toEqual(["ibt-024:unsupported"]);
+    // Spaces around a code are trimmed, for the root as for the check.
+    expect(ok(withCode(" 381 ")).xml).toContain("<cbc:CreditNoteTypeCode>381<");
     // Not a PINT A-NZ type code: an unknown code, a blank one, two codes.
     for (const code of ["999", "", "80 82"]) {
       expect(rules(refused(withCode(code)))).toEqual(["ibr-cl-01:invalid_value"]);
@@ -1285,6 +1291,15 @@ describe("minimal invoices (prose, one price, an ABN)", () => {
       });
       expect(rules(r)).toEqual(["ibt-110:gst_amount_unread"]);
     }
+    // Standard-rate lines: no totals_incomplete either.
+    const standard = refused({
+      ...doc("payment", (d) => {
+        delete d.taxes;
+        d.totals = { total: "197.89" };
+      }),
+      evidence: label,
+    });
+    expect(rules(standard)).toEqual(["ibt-110:gst_amount_unread"]);
   });
 
   test("payments and carried balances", () => {

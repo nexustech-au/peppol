@@ -989,7 +989,7 @@ export function toUbl(
   if (doc.type === "invoice") typeCode = "380";
   else if (doc.type === "credit_note") typeCode = "381";
   else if (doc.type === "debit_note") typeCode = "383";
-  else if (doc.type === "other") typeCode = peppol?.typeCode;
+  else if (doc.type === "other") typeCode = peppol?.typeCode?.trim();
   if (typeCode === undefined && doc.type !== "purchase_order" && doc.type !== "delivery_docket") {
     missing("ibt-003", "/type", "The document type code");
   }
@@ -997,14 +997,16 @@ export function toUbl(
     doc.type === "credit_note" || (typeCode !== undefined && CREDIT_NOTE_TYPE_CODES.has(typeCode));
   // ibr-cl-01: only these type codes pass, per root.
   if (typeCode !== undefined) {
-    const code = typeCode.trim();
+    const code = typeCode;
     if (SELF_BILLED_CODES.has(code)) {
-      refuse(
-        "ibt-003",
-        "unsupported",
-        ["/ext/org.peppol/typeCode"],
-        `Type code ${code} is self-billed; self-billed documents are received only, never written`,
-      );
+      // Already refused as self-billed (ibt-024) when the flag is set.
+      if (peppol?.selfBilling !== true)
+        refuse(
+          "ibt-003",
+          "unsupported",
+          ["/ext/org.peppol/typeCode"],
+          `Type code ${code} is self-billed; self-billed documents are received only, never written`,
+        );
     } else if (!(isCreditNote ? CREDIT_NOTE_CODES : INVOICE_CODES).has(code)) {
       refuse(
         "ibr-cl-01",
