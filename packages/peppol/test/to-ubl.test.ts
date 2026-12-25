@@ -165,7 +165,12 @@ describe("refusals: every reason at once, no partial output", () => {
           for (const l of d.lines ?? []) l.tax = { category: "GST", rate };
         }),
       );
-      expect(rules(r)).toContain("ibt-152:missing_term");
+      // The breakdown is not derived from a line with no rate either.
+      expect(rules(r)).toEqual([
+        "ibt-152:missing_term",
+        "ibt-152:missing_term",
+        "ibg-23:missing_term",
+      ]);
     }
     // Category O takes no rate: the breakdown is still derived.
     const outOfScope = ok(
@@ -195,6 +200,13 @@ describe("refusals: every reason at once, no partial output", () => {
       ["/allowances_charges/1/tax/percent"],
       ["/taxes"],
     ]);
+    // With the breakdown printed, a document allowance or charge still needs its rate.
+    const printed = refused(
+      doc("allowances-charges", (d) => {
+        delete d.allowances_charges?.[1]?.tax?.percent;
+      }),
+    );
+    expect(rules(printed)).toContain("ibt-103:missing_term");
   });
 
   test("missing document allowance and charge terms, and totals", () => {
