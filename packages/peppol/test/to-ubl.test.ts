@@ -575,8 +575,8 @@ describe("derivations", () => {
       "0.50",
       "3.02",
     ]);
-    // O: no percent; one S rate takes the printed GST.
-    const outOfScope = ok(
+    // O beside another category fails PINT A-NZ (aligned-ibrp-o-11..14-aunz): refused, not written.
+    const outOfScope = refused(
       doc("payment", (d) => {
         d.lines = [
           { description: "A", quantity: "1", unit_price: "100.00", net: "100.00", tax: S10 },
@@ -586,7 +586,10 @@ describe("derivations", () => {
         d.totals = { lines: "107.00", net: "107.00", tax: "10.00", total: "117.00", due: "117.00" };
       }),
     );
-    expect(outOfScope.xml).toMatch(/<cbc:ID>O<\/cbc:ID>\s*<cac:TaxScheme>/);
+    expect(outOfScope.refusals.map((r) => [r.rule, r.pointers])).toEqual([
+      ["aligned-ibrp-o-11-aunz", ["/taxes"]],
+      ["aligned-ibrp-o-12-aunz", ["/lines/0/tax"]],
+    ]);
     const missingCategory = refused(
       doc("payment", (d) => {
         delete d.lines?.[0]?.tax;
@@ -1297,8 +1300,8 @@ describe("what toUbl writes", () => {
     expect(identified.report.warnings).toContainEqual(
       expect.objectContaining({ code: "W_NOT_WRITTEN", pointer: "/supplier/tax_id" }),
     );
-    // One line in GST scope keeps the scheme.
-    const mixed = ok(
+    // One line in GST scope beside an O line fails PINT A-NZ (aligned-ibrp-o-11..14-aunz): refused.
+    const mixed = refused(
       doc("payment", (d) => {
         const line = d.lines?.[0] as NonNullable<BookkeeDocument["lines"]>[number];
         d.lines = [line, { ...line, tax: { category: "GST", rate: "out_of_scope" } }];
@@ -1309,9 +1312,12 @@ describe("what toUbl writes", () => {
         d.totals = { lines: "359.80", net: "359.80", tax: "17.99", total: "377.79", due: "377.79" };
       }),
     );
-    expect(sellerTaxScheme(mixed.xml)).toContain("<cbc:ID>GST</cbc:ID>");
-    // O lines beside a charge at 10% (so a breakdown row that is not O) keep it too.
-    const charged = ok(
+    expect(mixed.refusals.map((r) => r.rule)).toEqual([
+      "aligned-ibrp-o-11-aunz",
+      "aligned-ibrp-o-12-aunz",
+    ]);
+    // O lines beside a charge at 10% (so a breakdown row that is not O) are refused too.
+    const charged = refused(
       outOfScope((d) => {
         d.allowances_charges = [
           {
@@ -1332,7 +1338,10 @@ describe("what toUbl writes", () => {
         };
       }),
     );
-    expect(sellerTaxScheme(charged.xml)).toContain("<cbc:ID>GST</cbc:ID>");
+    expect(charged.refusals.map((r) => [r.rule, r.pointers])).toEqual([
+      ["aligned-ibrp-o-11-aunz", ["/taxes"]],
+      ["aligned-ibrp-o-14-aunz", ["/allowances_charges/0/tax"]],
+    ]);
   });
 
   test("a credit note writes its project as a type-50 document reference and its due date in payment means", () => {
