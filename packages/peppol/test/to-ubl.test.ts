@@ -92,6 +92,63 @@ describe("refusals: every reason at once, no partial output", () => {
     ]);
   });
 
+  test("type codes ibr-cl-01 rejects are refused: self-billed ones as unsupported", () => {
+    const withCode = (typeCode: string) =>
+      doc("payment", (x) => {
+        x.type = "other";
+        x.ext = { "org.peppol": { typeCode } };
+      });
+    // Self-billed invoice, credit note and debit note: received only.
+    for (const code of ["389", "261", "527"]) {
+      const r = refused(withCode(code));
+      expect(rules(r)).toEqual(["ibt-003:unsupported"]);
+      expect(r.refusals[0]?.pointers).toEqual(["/ext/org.peppol/typeCode"]);
+    }
+    // A self-billed document flagged as such is refused once, as ibt-024.
+    const flagged = withCode("389");
+    flagged.ext = { "org.peppol": { typeCode: "389", selfBilling: true } };
+    expect(rules(refused(flagged))).toEqual(["ibt-024:unsupported"]);
+    // Spaces around a code are trimmed, for the root as for the check.
+    expect(ok(withCode(" 381 ")).xml).toContain("<cbc:CreditNoteTypeCode>381<");
+    // Not a PINT A-NZ type code: an unknown code, a blank one, two codes.
+    for (const code of ["999", "", "80 82"]) {
+      expect(rules(refused(withCode(code)))).toEqual(["ibr-cl-01:invalid_value"]);
+    }
+    // Every allowed code converts, on the root it belongs to.
+    for (const code of [
+      "71",
+      "80",
+      "82",
+      "84",
+      "102",
+      "218",
+      "219",
+      "331",
+      "380",
+      "382",
+      "383",
+      "386",
+      "388",
+      "393",
+      "395",
+      "480",
+      "553",
+      "575",
+      "623",
+      "780",
+      "817",
+      "870",
+      "875",
+      "876",
+      "877",
+    ]) {
+      expect(ok(withCode(code)).xml).toContain(`<cbc:InvoiceTypeCode>${code}<`);
+    }
+    for (const code of ["81", "83", "381", "396", "532"]) {
+      expect(ok(withCode(code)).xml).toContain(`<cbc:CreditNoteTypeCode>${code}<`);
+    }
+  });
+
   test("an 'other' document keeps its type code; a credit-note code makes a CreditNote", () => {
     const d = doc("payment", (x) => {
       x.type = "other";
@@ -145,6 +202,68 @@ describe("refusals: every reason at once, no partial output", () => {
       "ibt-153:missing_term",
       "ibt-136:missing_term",
     ]);
+  });
+
+  test("a rated category with no rate is refused, not thrown, when the breakdown is derived", () => {
+    // Standard rate on the line, no percent, no printed breakdown (ibt-152).
+    const line = refused(
+      doc("allowances-charges", (d) => {
+        delete d.taxes;
+        delete d.lines?.[0]?.tax?.percent;
+      }),
+    );
+    expect(rules(line)).toEqual(["ibt-152:missing_term", "ibg-23:missing_term"]);
+    expect(line.refusals[0]?.pointers).toEqual(["/lines/0/tax/percent"]);
+    // The same for every category that needs a rate (E, Z, G), not O.
+    for (const rate of ["free", "input_taxed", "export"] as const) {
+      const r = refused(
+        doc("allowances-charges", (d) => {
+          delete d.taxes;
+          for (const l of d.lines ?? []) l.tax = { category: "GST", rate };
+        }),
+      );
+      // The breakdown is not derived from a line with no rate either.
+      expect(rules(r)).toEqual([
+        "ibt-152:missing_term",
+        "ibt-152:missing_term",
+        "ibg-23:missing_term",
+      ]);
+    }
+    // Category O takes no rate: the breakdown is still derived.
+    const outOfScope = ok(
+      doc("allowances-charges", (d) => {
+        delete d.taxes;
+        for (const l of d.lines ?? []) l.tax = { category: "GST", rate: "out_of_scope" };
+        for (const ac of d.allowances_charges ?? [])
+          ac.tax = { category: "GST", rate: "out_of_scope" };
+        d.totals = { ...d.totals, tax: "0.00", total: "160.00", due: "160.00" };
+      }),
+    );
+    expect(outOfScope.report.derived.map((x) => x.ibt)).toContain("ibg-23");
+    // A document allowance (ibt-096) and charge (ibt-103) with no rate.
+    const acs = refused(
+      doc("allowances-charges", (d) => {
+        delete d.taxes;
+        for (const ac of d.allowances_charges ?? []) delete ac.tax?.percent;
+      }),
+    );
+    expect(rules(acs)).toEqual([
+      "ibt-096:missing_term",
+      "ibt-103:missing_term",
+      "ibg-23:missing_term",
+    ]);
+    expect(acs.refusals.map((x) => x.pointers)).toEqual([
+      ["/allowances_charges/0/tax/percent"],
+      ["/allowances_charges/1/tax/percent"],
+      ["/taxes"],
+    ]);
+    // With the breakdown printed, a document allowance or charge still needs its rate.
+    const printed = refused(
+      doc("allowances-charges", (d) => {
+        delete d.allowances_charges?.[1]?.tax?.percent;
+      }),
+    );
+    expect(rules(printed)).toContain("ibt-103:missing_term");
   });
 
   test("missing document allowance and charge terms, and totals", () => {
@@ -519,19 +638,57 @@ describe("derivations", () => {
     const bare = ok(doc("payment", (d) => (d.payment = { means: [{}] })));
     expect(bare.report.warnings.map((w) => w.code)).toContain("W_NOT_WRITTEN");
     expect(bare.xml).not.toContain("PaymentMeans");
-    // No code 30 is derived for an account with no identifier (aligned-ibrp-016, -018).
-    for (const account of [{ branch: "000000" }, { id: "", branch: "000000" }, { id: "  " }]) {
-      const noId = ok(
-        doc("payment", (d) => {
-          d.payment = { means: [{ account: account as { id: string } }] };
+    // A credit transfer, code given (30, 58) or derived from an account, with no
+    // account identifier is refused (ibt-084; aligned-ibrp-016, -018).
+    const noIds = [{ branch: "000000" }, { id: "", branch: "000000" }, { id: "  " }];
+    const means = [
+      ...noIds.map((account) => ({ account: account as { id: string } })),
+      ...noIds.map((account) => ({ code: "30", account: account as { id: string } })),
+      ...noIds.map((account) => ({ code: "58", account: account as { id: string } })),
+      { code: "30" },
+      { code: "58" },
+    ];
+    for (const m of means) {
+      const noId = refused(doc("payment", (d) => (d.payment = { means: [m] })));
+      expect(noId.refusals).toEqual([
+        expect.objectContaining({
+          rule: "ibt-084",
+          reason: "missing_term",
+          pointers: ["/payment/means/0/account/id"],
         }),
-      );
-      expect(noId.xml).not.toContain("PaymentMeans");
-      expect(noId.report.derived.map((x) => x.ibt)).not.toContain("ibt-081");
-      expect(noId.report.warnings).toContainEqual(
-        expect.objectContaining({ code: "W_NOT_WRITTEN", pointer: "/payment/means/0" }),
-      );
+      ]);
     }
+    // A BPAY entry needs a biller code and CRN that are not empty or blank.
+    for (const [bpay, rule, pointer] of [
+      [{ biller_code: "", crn: "99" }, "ibt-084", "/payment/means/0/bpay/biller_code"],
+      [{ biller_code: "  ", crn: "99" }, "ibt-084", "/payment/means/0/bpay/biller_code"],
+      [{ biller_code: "12345", crn: "" }, "ibt-083", "/payment/means/0/bpay/crn"],
+      [{ biller_code: "12345", crn: "  " }, "ibt-083", "/payment/means/0/bpay/crn"],
+    ] as const) {
+      const r = refused(doc("payment", (d) => (d.payment = { means: [{ code: "BPAY", bpay }] })));
+      expect(r.refusals).toEqual([
+        expect.objectContaining({ rule, reason: "missing_term", pointers: [pointer] }),
+      ]);
+    }
+    // The pointer names the entry; 58 with an account id is written.
+    const second = refused(
+      doc("payment", (d) => {
+        d.payment = {
+          means: [{ code: "58", account: { id: "XX00TEST0000000001" } }, { code: "30" }],
+        };
+      }),
+    );
+    expect(second.refusals.map((x) => x.pointers)).toEqual([["/payment/means/1/account/id"]]);
+    const sepa = ok(
+      doc("payment", (d) => {
+        d.payment = { means: [{ code: "58", account: { id: "XX00TEST0000000001" } }] };
+      }),
+    );
+    expect(sepa.xml).toContain("<cbc:PaymentMeansCode>58</cbc:PaymentMeansCode>");
+    expect(sepa.xml).toContain("<cbc:ID>XX00TEST0000000001</cbc:ID>");
+    // A code that is not a credit transfer needs no account.
+    const cash = ok(doc("payment", (d) => (d.payment = { means: [{ code: "10" }] })));
+    expect(cash.xml).toContain("<cbc:PaymentMeansCode>10</cbc:PaymentMeansCode>");
     // With an identifier, code 30 is derived.
     const withId = ok(
       doc("payment", (d) => {
@@ -542,7 +699,7 @@ describe("derivations", () => {
     expect(withId.report.derived.map((x) => x.ibt)).toContain("ibt-081");
   });
 
-  test("GST-inclusive invoices: nets meet the printed total, and Bookkee's rounding goes to ibt-114", () => {
+  test("GST-inclusive invoices: nets meet the printed total; off the standard rate, Bookkee's rounding goes to ibt-114", () => {
     const S10 = { category: "GST", rate: "standard", percent: "10" } as const;
     const three = (d: BookkeeDocument) => {
       d.lines = [1, 2, 3].map((n) => ({
@@ -554,21 +711,25 @@ describe("derivations", () => {
       }));
       delete d.taxes;
     };
-    // 3 × 10.00 incl. = 3 × 9.0909 ex.: half-up 27.27; printed net 27.28 needs one more cent.
+    // Two lines at 10% and one GST-free: 2 × 9.0909 + 10.00 ex. = 28.18 half-up;
+    // printed net 28.19 needs one more cent, and the cent the printed total is
+    // off goes to the rounding amount.
     const out = ok(
       doc("payment", (d) => {
         three(d);
+        const line = d.lines?.[2] as NonNullable<BookkeeDocument["lines"]>[number];
+        line.tax = { category: "GST", rate: "free", percent: "0" };
         d.totals = {
           prices_include_tax: true,
-          net: "27.28",
-          tax: "2.73",
+          net: "28.19",
+          tax: "1.82",
           total: "30.00",
           due: "30.00",
         };
       }),
     );
     const v = (ibt: string) => out.report.derived.filter((x) => x.ibt === ibt).map((x) => x.value);
-    expect(v("ibt-131")).toEqual(["9.10", "9.09", "9.09"]);
+    expect(v("ibt-131")).toEqual(["9.10", "9.09"]);
     expect(v("ibt-112")).toEqual(["30.01"]);
     expect(v("ibt-114")).toEqual(["-0.01"]);
     expect(out.xml).toContain('<cbc:PayableAmount currencyID="AUD">30.00</cbc:PayableAmount>');
@@ -601,21 +762,258 @@ describe("derivations", () => {
         };
       }),
     );
-    expect(rules(far)).toEqual(["ibr-co-15:arithmetic"]);
-    // Nets that can't reach the printed GST-exclusive total within a cent a line.
+    // (The lines' 30.00 can't meet a 29.95 total either.)
+    expect(rules(far)[0]).toBe("ibr-co-15:arithmetic");
+    // Nets that can't reach the GST-exclusive total within a cent a line: 3 × 10.00
+    // including GST against a total of 31.00 (net 28.18).
     const unreachable = refused(
       doc("payment", (d) => {
         three(d);
-        d.totals = {
-          prices_include_tax: true,
-          net: "27.40",
-          tax: "2.60",
-          total: "30.00",
-          due: "30.00",
-        };
+        d.totals = { prices_include_tax: true, total: "31.00", due: "31.00" };
       }),
     );
     expect(rules(unreachable)[0]).toBe("ibr-co-13:arithmetic");
+  });
+
+  test("GST-inclusive at the standard rate: the printed total stands, GST is 1/11 of it, the net balances", () => {
+    const S10 = { category: "GST", rate: "standard", percent: "10" } as const;
+    // Three lines of 3.35 including GST: total 10.05, GST 10.05 / 11 = 0.91364 → 0.91.
+    const lines = (d: BookkeeDocument) => {
+      d.lines = [1, 2, 3].map((n) => ({
+        description: `Item ${n}`,
+        quantity: "1",
+        unit_price: "3.35",
+        net: "3.35",
+        tax: S10,
+      }));
+      delete d.taxes;
+    };
+    const inclusive = (totals: BookkeeDocument["totals"], change = (_: BookkeeDocument) => {}) =>
+      ok(
+        doc("payment", (d) => {
+          lines(d);
+          d.totals = { prices_include_tax: true, ...totals };
+          change(d);
+        }),
+      );
+    const values = (r: ToUblResult, ibt: string) =>
+      r.report.derived.filter((x) => x.ibt === ibt).map((x) => x.value);
+    const amount = (r: ToUblResult, element: string) =>
+      new RegExp(`<cbc:${element} currencyID="AUD">([^<]+)<`).exec(r.xml)?.[1];
+
+    // Printed net 9.14, GST 0.90, total 10.05: the GST is 0.91, with a warning.
+    const shortGst = inclusive({ net: "9.14", tax: "0.90", total: "10.05", due: "10.05" });
+    expect(amount(shortGst, "TaxInclusiveAmount")).toBe("10.05");
+    expect(amount(shortGst, "TaxExclusiveAmount")).toBe("9.14");
+    expect(shortGst.xml).toContain('<cbc:TaxAmount currencyID="AUD">0.91</cbc:TaxAmount>');
+    expect(shortGst.xml).not.toContain("PayableRoundingAmount");
+    expect(values(shortGst, "ibt-110")).toEqual(["0.91"]);
+    expect(values(shortGst, "ibt-112")).toEqual([]);
+    expect(values(shortGst, "ibt-114")).toEqual([]);
+    expect(shortGst.report.warnings).toContainEqual(
+      expect.objectContaining({ code: "gst_from_total", pointer: "/totals/tax" }),
+    );
+    const warning = shortGst.report.warnings.find((w) => w.code === "gst_from_total");
+    expect(warning?.detail).toContain("0.90");
+    expect(warning?.detail).toContain("0.91");
+
+    // Printed net 9.13, GST 0.91, total 10.05: the net is 9.14, no warning.
+    const shortNet = inclusive({ net: "9.13", tax: "0.91", total: "10.05", due: "10.05" });
+    expect(values(shortNet, "ibt-109")).toEqual(["9.14"]);
+    expect(values(shortNet, "ibt-110")).toEqual([]);
+    expect(amount(shortNet, "TaxInclusiveAmount")).toBe("10.05");
+    expect(shortNet.xml).toContain('<cbc:TaxableAmount currencyID="AUD">9.14</cbc:TaxableAmount>');
+    expect(shortNet.report.warnings.map((w) => w.code)).not.toContain("gst_from_total");
+    // The line nets are spread to meet it: 3.0455 each, half-up 3.05, less one cent.
+    expect(values(shortNet, "ibt-131")).toEqual(["3.04", "3.05", "3.05"]);
+
+    // A printed breakdown row is worked out the same way.
+    const row = inclusive({ net: "9.13", tax: "0.91", total: "10.05", due: "10.05" }, (d) => {
+      d.taxes = [{ ...S10, base: "9.13", amount: "0.91" }];
+    });
+    expect(values(row, "ibt-116")).toEqual(["9.14"]);
+    const rowGst = inclusive({ net: "9.14", tax: "0.90", total: "10.05", due: "10.05" }, (d) => {
+      d.taxes = [{ ...S10, base: "9.14", amount: "0.90" }];
+    });
+    expect(values(rowGst, "ibt-117")).toEqual(["0.91"]);
+    expect(values(rowGst, "ibt-116")).toEqual([]);
+    // A printed net and GST more than a cent from the total are refused (ibr-co-15),
+    // never written as printed or balanced with a rounding amount.
+    const gap = (values: Partial<NonNullable<BookkeeDocument["totals"]>>, unit = "3.35", n = 3) =>
+      toUbl(
+        doc("payment", (d) => {
+          d.lines = Array.from({ length: n }, (_, k) => ({
+            description: `Item ${k + 1}`,
+            quantity: "1",
+            unit_price: unit,
+            net: unit,
+            tax: S10,
+          }));
+          delete d.taxes;
+          d.totals = { prices_include_tax: true, total: "10.05", due: "10.05", ...values };
+        }),
+        TARGET,
+      );
+    const twoCents = gap({ net: "9.15", tax: "0.92" });
+    expect(twoCents.ok || rules(twoCents)).toEqual(["ibr-co-15:arithmetic"]);
+    const fiveLines = gap({ net: "9.15", tax: "0.92" }, "2.01", 5);
+    expect(fiveLines.ok || rules(fiveLines)).toEqual(["ibr-co-15:arithmetic"]);
+    // Only a net printed: the gap is the net + the worked GST − the total.
+    const netOnly = gap({ net: "9.00" });
+    expect(netOnly.ok || rules(netOnly)).toEqual(["ibr-co-15:arithmetic"]);
+    // One cent out, with the printed GST two cents off 1/11: the new path, no
+    // ibt-112 or ibt-114 derived. Lines 5.00 + 5.05.
+    const oneCent = ok(
+      doc("payment", (d) => {
+        d.lines = ["5.00", "5.05"].map((net, k) => ({
+          description: `Item ${k + 1}`,
+          quantity: "1",
+          unit_price: net,
+          net,
+          tax: S10,
+        }));
+        delete d.taxes;
+        d.totals = {
+          prices_include_tax: true,
+          net: "9.13",
+          tax: "0.93",
+          total: "10.05",
+          due: "10.05",
+        };
+      }),
+    );
+    expect(values(oneCent, "ibt-110")).toEqual(["0.91"]);
+    expect(values(oneCent, "ibt-112")).toEqual([]);
+    expect(values(oneCent, "ibt-114")).toEqual([]);
+    expect(oneCent.report.warnings.map((w) => w.code)).toContain("gst_from_total");
+    expect(row.xml).toContain('<cbc:TaxableAmount currencyID="AUD">9.14</cbc:TaxableAmount>');
+
+    // Rounded to 5 places, then half away from zero to the cent: 0.06 / 11 = 0.00545 → 0.01.
+    const half = inclusive({ total: "0.06", due: "0.06" }, (d) => {
+      d.lines = [{ description: "Item", quantity: "1", unit_price: "0.06", net: "0.06", tax: S10 }];
+    });
+    expect(values(half, "ibt-110")).toEqual(["0.01"]);
+    expect(values(half, "ibt-109")).toEqual(["0.05"]);
+
+    // A document charge at 10% (GST-exclusive, as charges are) is part of the standard-rated total.
+    const charged = inclusive({ total: "10.05", charges: "3.05", due: "10.05" }, (d) => {
+      d.lines = d.lines?.slice(0, 2);
+      d.allowances_charges = [{ kind: "charge", reason: "Freight", amount: "3.05", tax: S10 }];
+    });
+    expect(values(charged, "ibt-110")).toEqual(["0.91"]);
+    // A negative total rounds away from zero too: −10.05 gives GST −0.91.
+    const negative = inclusive({ total: "-10.05", due: "-10.05" }, (d) => {
+      for (const l of d.lines ?? []) {
+        l.quantity = "-1";
+        l.net = "-3.35";
+      }
+    });
+    expect(values(negative, "ibt-110")).toEqual(["-0.91"]);
+    expect(values(negative, "ibt-109")).toEqual(["-9.14"]);
+    // A printed rounding amount (cash rounding) is kept, and only that.
+    const cash = inclusive({
+      net: "9.14",
+      tax: "0.91",
+      total: "10.05",
+      rounding: "-0.05",
+      due: "10.00",
+    });
+    expect(amount(cash, "PayableRoundingAmount")).toBe("-0.05");
+    expect(amount(cash, "PayableAmount")).toBe("10.00");
+    expect(values(cash, "ibt-114")).toEqual([]);
+  });
+
+  test("GST-inclusive at the standard rate: a printed GST off 1/11 by any amount is replaced, per-line GST included", () => {
+    const S10 = { category: "GST", rate: "standard", percent: "10" } as const;
+    const lines = (unit: string, n: number) =>
+      Array.from({ length: n }, (_, k) => ({
+        description: `Item ${k + 1}`,
+        quantity: "1",
+        unit_price: unit,
+        net: unit,
+        tax: S10,
+      }));
+    const inclusive = (unit: string, n: number, totals: BookkeeDocument["totals"]) =>
+      ok(
+        doc("payment", (d) => {
+          d.lines = lines(unit, n);
+          delete d.taxes;
+          d.totals = { prices_include_tax: true, ...totals };
+        }),
+      );
+    const values = (r: ToUblResult, ibt: string) =>
+      r.report.derived.filter((x) => x.ibt === ibt).map((x) => x.value);
+
+    // Per-line GST: 5 × 1.05 with 0.10 GST each prints GST 0.50, net 4.75, total 5.25.
+    // 1/11 of 5.25 is 0.48, two cents less: the worked GST and net are written, and
+    // the warning gives both figures. (A consequence of the issue's rule, flagged to
+    // the owner: GST worked per line is replaced by GST worked on the total.)
+    const perLine = inclusive("1.05", 5, { net: "4.75", tax: "0.50", total: "5.25", due: "5.25" });
+    expect(values(perLine, "ibt-110")).toEqual(["0.48"]);
+    expect(values(perLine, "ibt-109")).toEqual(["4.77"]);
+    const warning = perLine.report.warnings.find((w) => w.code === "gst_from_total");
+    expect(warning?.detail).toContain("0.50");
+    expect(warning?.detail).toContain("0.48");
+
+    // No GST printed: it is worked out, with no warning about a printed GST.
+    const noGst = inclusive("3.35", 3, { net: "9.13", total: "10.05", due: "10.05" });
+    expect(values(noGst, "ibt-109")).toEqual(["9.14"]);
+    expect(noGst.report.warnings.map((w) => w.code)).not.toContain("gst_from_total");
+
+    // No printed total: nothing is worked from the one filled in. The printed net
+    // and GST stand and the total is their sum, as before.
+    const noTotal = ok(
+      doc("payment", (d) => {
+        d.lines = ["3.35", "3.35", "3.34"].map((net, k) => ({
+          description: `Item ${k + 1}`,
+          quantity: "1",
+          unit_price: net,
+          net,
+          tax: S10,
+        }));
+        delete d.taxes;
+        d.totals = { prices_include_tax: true, net: "9.14", tax: "0.90", due: "10.04" };
+      }),
+    );
+    expect(values(noTotal, "ibt-110")).toEqual([]);
+    expect(values(noTotal, "ibt-112")).toEqual(["10.04"]);
+    expect(noTotal.report.warnings.map((w) => w.code)).not.toContain("gst_from_total");
+    const perLineNoTotal = inclusive("1.05", 5, { net: "4.75", tax: "0.50", due: "5.25" });
+    expect(values(perLineNoTotal, "ibt-110")).toEqual([]);
+    expect(perLineNoTotal.report.warnings.map((w) => w.code)).not.toContain("gst_from_total");
+
+    // A value filled in from the others and then replaced is listed once.
+    expect(values(noGst, "ibt-110")).toEqual(["0.91"]);
+    const gstOnly = inclusive("3.35", 3, { tax: "0.90", total: "10.05", due: "10.05" });
+    expect(values(gstOnly, "ibt-109")).toEqual(["9.14"]);
+    expect(values(gstOnly, "ibt-110")).toEqual(["0.91"]);
+
+    // A printed breakdown row counts: its GST is replaced with a warning, and its
+    // base and GST are in the gap test.
+    const withRow = (row: { base?: string; amount?: string }) =>
+      toUbl(
+        doc("payment", (d) => {
+          d.lines = lines("3.35", 3);
+          d.taxes = [{ ...S10, ...row }];
+          d.totals = { prices_include_tax: true, total: "10.05", due: "10.05" };
+        }),
+        TARGET,
+      );
+    const rowGst = withRow({ base: "9.14", amount: "0.90" });
+    expect(rowGst.ok && values(rowGst, "ibt-117")).toEqual(["0.91"]);
+    expect(rowGst.ok && rowGst.report.warnings).toContainEqual(
+      expect.objectContaining({ code: "gst_from_total", pointer: "/taxes/0/amount" }),
+    );
+    const rowFar = withRow({ base: "100.00", amount: "10.00" });
+    expect(rowFar.ok || rules(rowFar)[0]).toBe("ibr-co-15:arithmetic");
+    const rowBase = withRow({ base: "9.16" });
+    expect(rowBase.ok || rules(rowBase)[0]).toBe("ibr-co-15:arithmetic");
+
+    // Figures are compared as decimals: a printed "0.9" is 0.90, and stands.
+    const short = inclusive("3.30", 3, { net: "9.0", tax: "0.9", total: "9.90", due: "9.90" });
+    expect(values(short, "ibt-110")).toEqual([]);
+    expect(values(short, "ibt-109")).toEqual([]);
+    expect(short.report.warnings.map((w) => w.code)).not.toContain("gst_from_total");
   });
 
   test("the tax total is the sum of the breakdown when absent", () => {
@@ -662,6 +1060,140 @@ describe("derivations", () => {
 });
 
 describe("what toUbl writes", () => {
+  const sellerTaxScheme = (xml: string) =>
+    /<cac:AccountingSupplierParty>[\s\S]*?<\/cac:AccountingSupplierParty>/
+      .exec(xml)?.[0]
+      .match(/<cac:PartyTaxScheme>[\s\S]*?<\/cac:PartyTaxScheme>/)?.[0];
+  const outOfScope = (change: (d: BookkeeDocument) => void = () => {}) =>
+    doc("payment", (d) => {
+      const O = { category: "GST", rate: "out_of_scope" } as const;
+      for (const l of d.lines ?? []) l.tax = O;
+      d.taxes = [{ ...O, base: "179.90", amount: "0.00" }];
+      d.totals = { lines: "179.90", net: "179.90", tax: "0.00", total: "179.90", due: "179.90" };
+      change(d);
+    });
+
+  test("the seller's GST identifier is the ABN's 11 digits, with the GST branch when given", () => {
+    const spaced = (branch?: string) =>
+      ok(
+        doc("payment", (d) => {
+          d.supplier = {
+            ...d.supplier,
+            tax_id: { scheme: "AU:ABN", value: "51 100 000 170" },
+            identifiers: branch === undefined ? [] : [{ scheme: "AU:GST_BRANCH", value: branch }],
+          };
+        }),
+      );
+    expect(sellerTaxScheme(spaced().xml)).toContain("<cbc:CompanyID>51100000170</cbc:CompanyID>");
+    expect(sellerTaxScheme(spaced("001").xml)).toContain(
+      "<cbc:CompanyID>51100000170001</cbc:CompanyID>",
+    );
+    expect(sellerTaxScheme(spaced(" 002 ").xml)).toContain(
+      "<cbc:CompanyID>51100000170002</cbc:CompanyID>",
+    );
+    // The buyer's ABN is written as its 11 digits too.
+    const buyer = ok(
+      doc("payment", (d) => {
+        d.buyer = { ...d.buyer, tax_id: { scheme: "AU:ABN", value: "99 000 000 032" } };
+      }),
+    );
+    expect(buyer.xml).toContain("<cbc:CompanyID>99000000032</cbc:CompanyID>");
+    expect(buyer.xml).not.toContain("99 000 000 032");
+    // A branch that is not 3 digits is not appended.
+    expect(sellerTaxScheme(spaced("12").xml)).toContain(
+      "<cbc:CompanyID>51100000170</cbc:CompanyID>",
+    );
+  });
+
+  test("a seller whose every line and breakdown row is O gets no GST tax scheme", () => {
+    const out = ok(
+      outOfScope((d) => {
+        d.supplier = { ...d.supplier, tax_id: { scheme: "AU:ABN", value: "51100000170" } };
+      }),
+    );
+    expect(sellerTaxScheme(out.xml)).toBeUndefined();
+    // The ABN still gives the endpoint and the legal entity identifier.
+    expect(out.xml).toContain('<cbc:EndpointID schemeID="0151">51100000170</cbc:EndpointID>');
+    expect(out.xml).toContain('<cbc:CompanyID schemeID="0151">51100000170</cbc:CompanyID>');
+    expect(out.report.warnings).toContainEqual(
+      expect.objectContaining({ code: "W_NOT_WRITTEN", pointer: "/supplier/tax_id" }),
+    );
+    // The buyer keeps its own.
+    expect(out.xml).toContain("<cbc:CompanyID>99000000032</cbc:CompanyID>");
+    // With no tax id there is nothing to leave out, and no warning.
+    const none = ok(
+      outOfScope((d) => {
+        d.supplier = {
+          ...d.supplier,
+          tax_id: undefined,
+          identifiers: [{ scheme: "AU:ABN", value: "51100000170" }],
+        };
+      }),
+    );
+    expect(sellerTaxScheme(none.xml)).toBeUndefined();
+    expect(none.report.warnings.map((w) => w.pointer)).not.toContain("/supplier/tax_id");
+    // A seller whose tax id would be its only identifier keeps it, so ibr-co-26
+    // holds (ibt-029, ibt-030 or ibt-031): an overseas seller with a foreign tax id.
+    const overseas = (identifiers: NonNullable<BookkeeDocument["supplier"]>["identifiers"]) =>
+      ok(
+        outOfScope((d) => {
+          d.supplier = {
+            name: "Example Overseas Supplier Ltd",
+            address: { country: "GB" },
+            endpoint: { scheme: "0088", value: "5060012349998" },
+            tax_id: { scheme: "TAX", value: "GB123456789" },
+            identifiers,
+          };
+        }),
+      );
+    const only = overseas([]);
+    expect(sellerTaxScheme(only.xml)).toContain("<cbc:CompanyID>GB123456789</cbc:CompanyID>");
+    expect(only.report.warnings.map((w) => w.pointer)).not.toContain("/supplier/tax_id");
+    // With a seller identifier (ibt-029) as well, it is left out.
+    const identified = overseas([{ scheme: "GLN", value: "5060012349998" }]);
+    expect(sellerTaxScheme(identified.xml)).toBeUndefined();
+    expect(identified.xml).toContain('<cbc:ID schemeID="0088">5060012349998</cbc:ID>');
+    expect(identified.report.warnings).toContainEqual(
+      expect.objectContaining({ code: "W_NOT_WRITTEN", pointer: "/supplier/tax_id" }),
+    );
+    // One line in GST scope keeps the scheme.
+    const mixed = ok(
+      doc("payment", (d) => {
+        const line = d.lines?.[0] as NonNullable<BookkeeDocument["lines"]>[number];
+        d.lines = [line, { ...line, tax: { category: "GST", rate: "out_of_scope" } }];
+        d.taxes = [
+          ...(d.taxes ?? []),
+          { category: "GST", rate: "out_of_scope", base: "179.90", amount: "0.00" },
+        ];
+        d.totals = { lines: "359.80", net: "359.80", tax: "17.99", total: "377.79", due: "377.79" };
+      }),
+    );
+    expect(sellerTaxScheme(mixed.xml)).toContain("<cbc:ID>GST</cbc:ID>");
+    // O lines beside a charge at 10% (so a breakdown row that is not O) keep it too.
+    const charged = ok(
+      outOfScope((d) => {
+        d.allowances_charges = [
+          {
+            kind: "charge",
+            reason: "Freight",
+            amount: "10.00",
+            tax: { category: "GST", rate: "standard", percent: "10" },
+          },
+        ];
+        delete d.taxes;
+        d.totals = {
+          lines: "179.90",
+          charges: "10.00",
+          net: "189.90",
+          tax: "1.00",
+          total: "190.90",
+          due: "190.90",
+        };
+      }),
+    );
+    expect(sellerTaxScheme(charged.xml)).toContain("<cbc:ID>GST</cbc:ID>");
+  });
+
   test("a credit note writes its project as a type-50 document reference and its due date in payment means", () => {
     const d = doc("credit-note-two-references", (x) => {
       x.references = { ...x.references, project: "PRJ-9" };
@@ -1117,6 +1649,32 @@ describe("minimal invoices (prose, one price, an ABN)", () => {
     expect(r.refusals.map((x) => `${x.rule}:${x.reason}:${x.kind}`)).toEqual([
       "ibt-110:gst_amount_unread:structural",
     ]);
+  });
+
+  test("a GST label with no amount beside lines that add up to the total is gst_amount_unread alone", () => {
+    const label = { fields: { "/totals/tax": { status: "label_only", source_text: "GST" } } };
+    // Lines with no category whose nets add up to the total: only gst_amount_unread,
+    // not totals_incomplete as well, and no line's category is asked for.
+    for (const total of ["179.90", "197.89"]) {
+      const r = refused({
+        ...doc("payment", (d) => {
+          delete d.taxes;
+          for (const l of d.lines ?? []) delete l.tax;
+          d.totals = { total };
+        }),
+        evidence: label,
+      });
+      expect(rules(r)).toEqual(["ibt-110:gst_amount_unread"]);
+    }
+    // Standard-rate lines: no totals_incomplete either.
+    const standard = refused({
+      ...doc("payment", (d) => {
+        delete d.taxes;
+        d.totals = { total: "197.89" };
+      }),
+      evidence: label,
+    });
+    expect(rules(standard)).toEqual(["ibt-110:gst_amount_unread"]);
   });
 
   test("payments and carried balances", () => {
