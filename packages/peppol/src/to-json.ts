@@ -467,8 +467,11 @@ export function toJson(xml: string | Uint8Array, options: ToJsonOptions = {}): T
   const quantityStep = cbc(isInvoice ? "InvoicedQuantity" : "CreditedQuantity");
   // A base quantity that isn't a decimal above zero (ibr-087) is kept as received, unmapped.
   const badBases: { el: XmlElement; index: number; printed: string }[] = [];
+  // Each line's quantity unitCode as printed, whatever the quantity's text; null when there is no quantity element (ibr-088).
+  const quantityUnits: (string | undefined | null)[] = [];
   const lines: Line[] = r.all(root, lineStep).map((el, index) => {
     const quantityEl = r.one(el, quantityStep);
+    quantityUnits[index] = quantityEl === undefined ? null : r.peekAttr(quantityEl, "unitCode");
     const quantity = r.value(quantityEl);
     const unitCode = quantity === undefined ? undefined : r.attr(quantityEl, "unitCode");
     const price = r.one(el, cac("Price"));
@@ -529,10 +532,15 @@ export function toJson(xml: string | Uint8Array, options: ToJsonOptions = {}): T
         );
       }
     }
-    if (line.base_unit_code !== undefined && line.base_unit_code !== line.unit_code) {
+    const quantityUnit = quantityUnits[index];
+    if (
+      line.base_unit_code !== undefined &&
+      quantityUnit !== null &&
+      line.base_unit_code !== quantityUnit
+    ) {
       warn(
         "W_BASE_QUANTITY",
-        `[ibr-088] The base quantity's unit ${line.base_unit_code} is not the quantity's unit ${line.unit_code ?? "(none given)"}`,
+        `[ibr-088] The base quantity's unit ${line.base_unit_code} is not the quantity's unit ${quantityUnit ?? "(none given)"}`,
         `/lines/${index}/base_unit_code`,
       );
     }

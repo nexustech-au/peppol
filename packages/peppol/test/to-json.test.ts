@@ -638,5 +638,29 @@ describe("toJson: base quantity and line nets", () => {
     expect(toJson(noUnit).report.warnings.map((w) => w.detail)).toEqual([
       "[ibr-088] The base quantity's unit EA is not the quantity's unit (none given)",
     ]);
+    // No quantity element at all: the rule doesn't apply.
+    const noQuantity = INVOICE.replace(
+      /<cbc:InvoicedQuantity[^>]*>[^<]*<\/cbc:InvoicedQuantity>/,
+      "",
+    );
+    const bare = edit(
+      edit(noQuantity, ">89.95</cbc:PriceAmount>", ">8995</cbc:PriceAmount>"),
+      "</cbc:PriceAmount>",
+      '</cbc:PriceAmount><cbc:BaseQuantity unitCode="EA">100</cbc:BaseQuantity>',
+    );
+    expect(codes(bare)).not.toContain("W_BASE_QUANTITY");
+    // A quantity with its unit but no value: the units are compared all the same.
+    const empty = edit(
+      withPrice("8995", "100"),
+      /<cbc:InvoicedQuantity unitCode="EA">[^<]*</,
+      '<cbc:InvoicedQuantity unitCode="EA"><',
+    );
+    expect(codes(empty)).not.toContain("W_BASE_QUANTITY");
+    const emptyOther = edit(
+      empty,
+      '<cbc:BaseQuantity unitCode="EA">',
+      '<cbc:BaseQuantity unitCode="KGM">',
+    );
+    expect(codes(emptyOther)).toContain("W_BASE_QUANTITY");
   });
 });
