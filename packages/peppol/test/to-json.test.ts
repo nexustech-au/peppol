@@ -143,7 +143,7 @@ describe("toJson maps the document", () => {
     ).toEqual(["W_CUSTOMIZATION"]);
   });
 
-  test("values are trimmed; a buyer reference of n/a is dropped", () => {
+  test("values are trimmed; a buyer reference of n/a is kept as given", () => {
     const xml = edit(
       edit(INVOICE, "<cbc:ID>INV-1004</cbc:ID>", "<cbc:ID>\n  INV-1004 \n</cbc:ID>"),
       "<cac:OrderReference>",
@@ -151,8 +151,12 @@ describe("toJson maps the document", () => {
     );
     const { document, report } = toJson(xml);
     expect(document.number).toBe("INV-1004");
-    expect(document.references?.buyer_reference).toBeUndefined();
-    expect(report.warnings.map((w) => w.code)).toEqual(["W_PLACEHOLDER_BUYER_REFERENCE"]);
+    expect(document.references?.buyer_reference).toBe("n/a");
+    expect(report.warnings).toEqual([]);
+    // toUbl writes it back as given.
+    const back = toUbl(document, { target: "pint-aunz@1.1.4" }) as ToUblResult;
+    expect(back.ok).toBe(true);
+    expect(back.xml).toContain("<cbc:BuyerReference>n/a</cbc:BuyerReference>");
   });
 
   test("embedded files become attachments, with their bytes and SHA-256", () => {

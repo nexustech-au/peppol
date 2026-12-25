@@ -107,7 +107,7 @@ if (result.ok) {
 | Seller GST id (ibt-031)               | The ABN's 11 digits plus any 3-digit `AU:GST_BRANCH`. Left out when all is `O`, unless it's the only seller id.     |
 | Countries (ibt-040, ibt-055)          | The ABN (AU) or NZBN (NZ) the party is keyed by, over a printed country, with a `W_COUNTRY` warning if they differ. |
 | Buyer name (ibt-044)                  | The `ownName` option.                                                                                               |
-| Buyer reference (ibt-010)             | `"n/a"` when there is neither a buyer reference nor a purchase order. `toJson` reads `"n/a"` as absent.             |
+| Buyer reference (ibt-010)             | `"n/a"` when there is neither a buyer reference nor a purchase order. `toJson` keeps `"n/a"` as given.              |
 | Payment terms (ibt-020)               | `"n/a"` on an invoice with an amount due and no due date or terms. `toJson` keeps `"n/a"` as given.                 |
 | Payment means code (ibt-081)          | `30` (credit transfer) for an account with an id and no code.                                                       |
 | Note (ibt-022)                        | Several notes, joined with a blank line.                                                                            |
@@ -268,7 +268,6 @@ It is tolerant. It warns instead of failing. A warning that comes from a PINT ru
 - `W_TAX_CATEGORY`: a line's tax category PINT A-NZ doesn't use. It's kept as `rate: "other"` with its `code`.
 - `W_TAX_NOT_GST`: a tax subtotal that isn't GST, such as WET or LCT, or one whose category isn't S, Z, E, G or O. Beside a GST breakdown, it's kept as received in `unmapped`, out of `taxes`. When no GST breakdown is printed at all, the breakdown is read into `taxes` as before, and each row is warned. The GST tax total is read wherever it sits. `totals.tax` is copied as printed. When it is the GST rows plus these other taxes, that's not an ibr-co-14 gap. When the document total also includes a tax total of their own, that's not an ibr-co-15 gap. `toUbl` refuses such a document (`tax_not_gst`). A line or document allowance or charge whose tax is in another scheme is warned too, at its `tax/category`.
 - `W_SELF_BILLING`: a self-billed document. It can be read but not written back.
-- `W_PLACEHOLDER_BUYER_REFERENCE`: a buyer reference of `"n/a"`, read as absent.
 - `W_BASE_QUANTITY`: a base quantity in a unit other than the quantity's (ibr-088), or one that isn't a decimal above zero (ibr-087). The second is kept as received in `unmapped`.
 - `W_AMOUNT_FORM`: an amount UBL allows but that isn't a plain decimal, such as `+110.00`, `0110.00` or `110.`. It's written plainly (`110.00`, `110`), and the detail gives it as printed.
 

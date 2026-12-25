@@ -292,15 +292,7 @@ export function toJson(xml: string | Uint8Array, options: ToJsonOptions = {}): T
 
   // References
   const references: References = {};
-  let buyerReference = r.get(root, cbc("BuyerReference"));
-  if (buyerReference === "n/a") {
-    buyerReference = undefined;
-    warn(
-      "W_PLACEHOLDER_BUYER_REFERENCE",
-      'The buyer reference (ibt-010) is "n/a", a placeholder: read as absent',
-      "/references/buyer_reference",
-    );
-  }
+  const buyerReference = r.get(root, cbc("BuyerReference"));
   const order = r.one(root, cac("OrderReference"));
   references.purchase_order = r.get(order, cbc("ID"));
   references.sales_order = r.get(order, cbc("SalesOrderID"));
