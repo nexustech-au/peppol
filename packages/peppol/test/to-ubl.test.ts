@@ -703,8 +703,8 @@ describe("derivations", () => {
     expect(bare.report.warnings.map((w) => w.code)).toContain("W_NOT_WRITTEN");
     expect(bare.xml).not.toContain("PaymentMeans");
     // A credit transfer, code given (30, 58) or derived from an account, with no
-    // account identifier (ibt-084) is refused with the rule the validator fires
-    // on the code, aligned-ibrp-018.
+    // account identifier (ibt-084) is refused: with a code given, with the rule
+    // the validator fires on it, aligned-ibrp-018; with no code, as the term.
     const noIds = [{ branch: "000000" }, { id: "", branch: "000000" }, { id: "  " }];
     const means = [
       ...noIds.map((account) => ({ account: account as { id: string } })),
@@ -717,7 +717,7 @@ describe("derivations", () => {
       const noId = refused(doc("payment", (d) => (d.payment = { means: [m] })));
       expect(noId.refusals).toEqual([
         expect.objectContaining({
-          rule: "aligned-ibrp-018",
+          rule: "code" in m ? "aligned-ibrp-018" : "ibt-084",
           reason: "missing_term",
           pointers: ["/payment/means/0/account/id"],
           message: expect.stringContaining("(ibt-084)"),
@@ -884,6 +884,8 @@ describe("derivations", () => {
     for (const total of ["29.95", "31.00"]) {
       const far = refused(inclusiveDoc(inclusiveLines("10.00", 3), { total, due: total }));
       expect(rules(far)[0]).toBe("ibr-co-13:arithmetic");
+      // Refused once: the totals check doesn't repeat it.
+      expect(rules(far).filter((x) => x.startsWith("ibr-co-13")).length).toBe(1);
     }
     // 0.06 / 11 = 0.00545 → 0.01; −10.05 → −0.91, half away from zero.
     expect(
@@ -1171,7 +1173,9 @@ describe("derivations", () => {
     const far = refused(
       inclusiveDoc(inclusiveLines("11.00", 1), { net: "9.97", tax: "1.03", total: "11.00" }),
     );
-    expect(rules(far)).toContain("ibr-co-13:arithmetic");
+    expect(rules(far).filter((x) => x === "ibr-co-13:arithmetic")).toEqual([
+      "ibr-co-13:arithmetic",
+    ]);
   });
 
   test("GST-inclusive: the GST total is the printed rows' sum before total − net", () => {

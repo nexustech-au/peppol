@@ -1421,6 +1421,8 @@ export function toUbl(
     });
     return out;
   };
+  // The line nets were refused as unable to meet the net (ibr-co-13).
+  let netsRefused = false;
   if (includesTax) {
     lineNets = exactNets.map((e) => (e === undefined ? undefined : round(e, 2)));
     if (allNets) {
@@ -1434,6 +1436,7 @@ export function toUbl(
         const lineTarget = add(subtract(target, docCharges), docAllowances);
         const allocated = allocateTaxed(exact, lineTarget);
         if (allocated === undefined) {
+          netsRefused = true;
           refuse(
             "ibr-co-13",
             "arithmetic",
@@ -1875,6 +1878,8 @@ export function toUbl(
     for (const f of checkArithmetic(checked, lineNets, linesTotal, ZERO) as ArithmeticFailure[]) {
       // Already refused by the exact GST-inclusive check.
       if (exact.has(f.rule)) continue;
+      // Already refused as line nets that can't meet the net.
+      if (f.rule === "ibr-co-13" && netsRefused) continue;
       refuse(f.rule, "arithmetic", f.pointers, f.message);
     }
   }
@@ -2088,13 +2093,10 @@ export function toUbl(
   // credit transfer (30, 58), given or derived, needs the account id, ibt-084
   // (aligned-ibrp-016, aligned-ibrp-018).
   const writtenMeans: { m: PaymentMeans; j: number }[] = [];
-  const noAccountId = (j: number) =>
-    missing(
-      "ibt-084",
-      `/payment/means/${j}/account/id`,
-      "The payment account identifier",
-      "aligned-ibrp-018",
-    );
+  // `rule`: aligned-ibrp-018 when a credit transfer code is given; with no
+  // code the entry isn't written, so no rule fires and the term is the rule.
+  const noAccountId = (j: number, rule?: string) =>
+    missing("ibt-084", `/payment/means/${j}/account/id`, "The payment account identifier", rule);
   const hasAccountId = (m: PaymentMeans) => (m.account?.id ?? "").trim() !== "";
   (doc.payment?.means ?? []).forEach((m, j) => {
     if (isBpay(m)) {
@@ -2126,7 +2128,7 @@ export function toUbl(
           `Payment means code ${m.code} is not in UNCL 4461`,
         );
       }
-      if (CREDIT_TRANSFER.has(m.code) && !hasAccountId(m)) noAccountId(j);
+      if (CREDIT_TRANSFER.has(m.code) && !hasAccountId(m)) noAccountId(j, "aligned-ibrp-018");
       writtenMeans.push({ m, j });
     } else if (hasAccountId(m)) {
       writtenMeans.push({ m, j });
