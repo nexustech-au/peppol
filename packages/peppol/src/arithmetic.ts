@@ -44,11 +44,6 @@ function dec(value: string | undefined): Decimal | undefined {
   return value === undefined ? undefined : (parseDecimal(value) ?? undefined);
 }
 
-/** The same tax scheme; none given means GST. */
-function sameScheme(a: string | undefined, b: string | undefined): boolean {
-  return (a ?? "GST").trim().toUpperCase() === (b ?? "GST").trim().toUpperCase();
-}
-
 function samePercent(a: string | undefined, b: string | undefined): boolean {
   const x = dec(a);
   const y = dec(b);
@@ -165,11 +160,8 @@ export function checkArithmetic(
     const rowBase = dec(row.base);
     const pointer = `/taxes/${index}`;
     if (code !== undefined && rowBase !== undefined && allNets) {
-      // In the row's category, at its percent, and in its tax scheme: a WET line isn't in a GST base.
       const inCategory = (tax: Tax | undefined) =>
-        categoryCode(tax) === code &&
-        sameScheme(tax?.category, row.category) &&
-        (code === "O" || samePercent(tax?.percent, row.percent));
+        categoryCode(tax) === code && (code === "O" || samePercent(tax?.percent, row.percent));
       const lines = (doc.lines ?? [])
         .map((line, i) => (inCategory(line.tax) ? lineNets[i] : undefined))
         .filter((d): d is Decimal => d !== undefined);

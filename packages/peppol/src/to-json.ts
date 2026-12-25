@@ -554,21 +554,28 @@ export function toJson(xml: string | Uint8Array, options: ToJsonOptions = {}): T
     }) as Line;
   });
 
-  // A line's or document allowance's or charge's tax in another scheme (WET, LCT): warned, and
-  // not counted in a GST breakdown's base.
-  const notGstTax = (tax: Tax | undefined, pointer: string, what: string) => {
-    if (tax?.category !== undefined && tax.category.trim().toUpperCase() !== "GST")
+  // A line's or document allowance's or charge's tax in another scheme (WET, LCT): warned.
+  // Blank means GST, as an absent scheme does.
+  const notGstTax = (tax: Tax | undefined, pointer: string, what: string, rule: string) => {
+    const scheme = tax?.category?.trim() ?? "";
+    if (scheme !== "" && scheme.toUpperCase() !== "GST")
       warn(
         "W_TAX_NOT_GST",
-        `${what} is in ${tax.category}, not GST: not counted in the GST breakdown`,
+        `${what} is in ${tax?.category}, not GST: PINT A-NZ invoices carry GST only`,
         `${pointer}/tax/category`,
+        rule,
       );
   };
   lines.forEach((line, i) => {
-    notGstTax(line.tax, `/lines/${i}`, `Line ${i + 1}'s tax`);
+    notGstTax(line.tax, `/lines/${i}`, `Line ${i + 1}'s tax`, "aligned-ibrp-050-aunz");
   });
   allowancesCharges.forEach((ac, j) => {
-    notGstTax(ac.tax, `/allowances_charges/${j}`, `Document ${ac.kind} ${j + 1}'s tax`);
+    notGstTax(
+      ac.tax,
+      `/allowances_charges/${j}`,
+      `Document ${ac.kind} ${j + 1}'s tax`,
+      ac.kind === "charge" ? "aligned-ibrp-037-aunz" : "aligned-ibrp-032-aunz",
+    );
   });
 
   const sellerCountry = supplier?.address?.country;
