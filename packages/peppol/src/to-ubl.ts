@@ -2292,7 +2292,7 @@ export function toUbl(
     refusals.length = 0;
     refusals.push(...kept);
   }
-  refuseOutOfScopeMix(doc, taxes, refuse);
+  refuseOutOfScopeMix(doc, taxes, isCreditNote ? "CreditNote" : "Invoice", refuse);
   if (refusals.length > 0) {
     return { ok: false, code: "PEPPOL_RULES_FAILED", target, refusals, warnings: report.warnings };
   }
@@ -2934,20 +2934,21 @@ function sortTree(el: XmlElement, type?: string): void {
  * - an O row beside another row in the breakdown: aligned-ibrp-o-11-aunz;
  * - an O row in the breakdown, and a line (o-12), document allowance (o-13)
  *   or charge (o-14) in another category: one finding for each.
- * A kept tax subtotal (an unmapped fragment under a TaxTotal) is written
- * back into the breakdown, so its GST categories count as rows too.
+ * A kept tax total or subtotal that will be written back into the
+ * document's tax totals counts as breakdown rows too.
  * Nothing is moved to another category: that is the caller's decision. A
  * document wholly in O, or with no O, is not affected.
  */
 function refuseOutOfScopeMix(
   doc: BookkeeDocument,
   taxes: readonly TaxBreakdown[],
+  root: "Invoice" | "CreditNote",
   refuse: (rule: string, reason: RefusalReason, pointers: string[], message: string) => void,
 ): void {
   const lines = doc.lines ?? [];
   const acs = doc.allowances_charges ?? [];
   const isO = (tax: Tax | TaxBreakdown | undefined) => categoryCode(tax) === "O";
-  const kept = keptGstCategories(doc);
+  const { rows: kept, usedO: keptUsedO } = keptGstCategories(doc, root);
   const printed = doc.taxes !== undefined && taxes === doc.taxes;
   const rowPointer = (i: number) => (printed ? `/taxes/${i}` : "/taxes");
   const oRows = [
@@ -2957,7 +2958,7 @@ function refuseOutOfScopeMix(
   const why = "category O (outside the scope of GST) can't be combined with another category";
 
   // aligned-ibrp-o-01-aunz: wherever O is used, the breakdown has exactly one O row.
-  const itemsO = [...lines, ...acs].some((item) => isO(item.tax));
+  const itemsO = [...lines, ...acs].some((item) => isO(item.tax)) || keptUsedO.length > 0;
   if (oRows.length >= 2) {
     refuse(
       "aligned-ibrp-o-01-aunz",
@@ -2970,7 +2971,7 @@ function refuseOutOfScopeMix(
       refuse(
         "aligned-ibrp-o-01-aunz",
         "unsupported",
-        ["/taxes"],
+        ["/taxes", ...keptUsedO],
         "A line, allowance or charge is in category O, but the tax breakdown has no O row",
       );
     return; // The other O rules need an O row.
@@ -3013,41 +3014,65 @@ function refuseOutOfScopeMix(
 }
 
 /**
- * The GST tax categories of the kept tax subtotals: each
- * `TaxSubtotal/TaxCategory` whose scheme is GST, inside an unmapped fragment
- * under a TaxTotal, with the fragment's pointer. One that can't be read is
- * skipped: placing it warns.
+ * What the kept fragments that will be written add to the O check, each
+ * with its fragment's pointer. A fragment is placed under the parent its
+ * path names, if the output has it:
+ * - `rows`: the GST categories of tax breakdown rows. The output has one
+ *   TaxTotal, so these come from a whole TaxTotal under the document's
+ *   root, or a TaxSubtotal in TaxTotal[1].
+ * - `usedO`: a fragment directly under one of the document's lines that
+ *   holds a GST category O. It counts as O being used, for
+ *   aligned-ibrp-o-01-aunz, but is not a breakdown row.
+ * Any other path (another TaxTotal's subtotal, the other root, a line the
+ * document doesn't have) is never written, so it doesn't count; placing it
+ * warns. Nor does a fragment that can't be read.
  */
-function keptGstCategories(doc: BookkeeDocument): { code: string; pointer: string }[] {
-  const out: { code: string; pointer: string }[] = [];
+function keptGstCategories(
+  doc: BookkeeDocument,
+  root: "Invoice" | "CreditNote",
+): { rows: { code: string; pointer: string }[]; usedO: string[] } {
+  const breakdown = new RegExp(`^/${root}/cac:TaxTotal\\[(\\d+)\\](/cac:TaxSubtotal\\[\\d+\\])?$`);
+  const onLine = new RegExp(`^/${root}/cac:${root}Line\\[(\\d+)\\]/[^/]+$`);
+  const lineCount = (doc.lines ?? []).length;
+  const rows: { code: string; pointer: string }[] = [];
+  const usedO: string[] = [];
   const child = (el: XmlElement, ns: string, local: string) =>
     el.children.find(
       (c): c is XmlElement => c.kind === "element" && c.ns === ns && c.local === local,
     );
+  /** Every GST category code in a tree: TaxCategory and ClassifiedTaxCategory. */
+  const gstCodes = (el: XmlElement, out: string[]): string[] => {
+    if (el.ns === NS.cac && (el.local === "TaxCategory" || el.local === "ClassifiedTaxCategory")) {
+      const id = child(el, NS.cbc, "ID");
+      const scheme = child(el, NS.cac, "TaxScheme");
+      const schemeId = scheme === undefined ? undefined : child(scheme, NS.cbc, "ID");
+      if (
+        id !== undefined &&
+        schemeId !== undefined &&
+        textOf(schemeId).trim().toUpperCase() === "GST"
+      )
+        out.push(textOf(id).trim());
+      return out;
+    }
+    for (const c of el.children) if (c.kind === "element") gstCodes(c, out);
+    return out;
+  };
   (doc.ext?.["org.peppol"]?.unmapped ?? []).forEach((fragment, i) => {
-    if (!/\/cac:TaxTotal\[\d+\]/.test(fragment.path)) return;
-    let root: XmlElement;
+    const pointer = `/ext/org.peppol/unmapped/${i}`;
+    const total = breakdown.exec(fragment.path);
+    const line = onLine.exec(fragment.path);
+    const isRow = total !== null && (total[2] === undefined || total[1] === "1");
+    const isOnLine = line !== null && Number(line[1]) >= 1 && Number(line[1]) <= lineCount;
+    if (!isRow && !isOnLine) return;
+    let el: XmlElement;
     try {
-      root = parseXml(fragment.xml);
+      el = parseXml(fragment.xml);
     } catch {
       return;
     }
-    const walk = (el: XmlElement) => {
-      if (el.ns === NS.cac && el.local === "TaxCategory") {
-        const id = child(el, NS.cbc, "ID");
-        const scheme = child(el, NS.cac, "TaxScheme");
-        const schemeId = scheme === undefined ? undefined : child(scheme, NS.cbc, "ID");
-        if (
-          id !== undefined &&
-          schemeId !== undefined &&
-          textOf(schemeId).trim().toUpperCase() === "GST"
-        )
-          out.push({ code: textOf(id).trim(), pointer: `/ext/org.peppol/unmapped/${i}` });
-        return;
-      }
-      for (const c of el.children) if (c.kind === "element") walk(c);
-    };
-    walk(root);
+    const codes = gstCodes(el, []);
+    if (isRow) for (const code of codes) rows.push({ code, pointer });
+    else if (codes.includes("O")) usedO.push(pointer);
   });
-  return out;
+  return { rows, usedO };
 }
