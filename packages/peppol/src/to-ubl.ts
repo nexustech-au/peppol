@@ -1165,6 +1165,13 @@ export function toUbl(
         `Line ${i + 1}'s base_unit_code ${code} and base_quantity.unit ${unit} differ: give one unit`,
       );
     }
+    if (typeof code === "string" && bq === undefined) {
+      warn(
+        "W_NOT_WRITTEN",
+        `Line ${i + 1}'s base_unit_code ${code} has no base_quantity: not written`,
+        `/lines/${i}/base_unit_code`,
+      );
+    }
   });
   (doc.allowances_charges ?? []).forEach((ac, j) => {
     notGst(

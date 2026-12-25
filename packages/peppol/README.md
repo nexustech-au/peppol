@@ -142,7 +142,7 @@ const line = {
 
 `toUbl` writes it as `cac:Price/cbc:BaseQuantity`, and `toJson` reads it back. The line net is then quantity × price ÷ base quantity (here 250 × 12.00 ÷ 100 = 30.00), and a derived price is the net × the base quantity ÷ the quantity. No base quantity means 1. A base quantity of zero or below is refused (ibr-087), as is a base quantity unit that isn't the line's unit (ibr-088). So is a kept `BaseQuantity` that `toJson` couldn't read as a decimal above zero. A base quantity needs a quantity.
 
-`toJson` writes the object form. `toUbl` also reads the 0.2.x form, a decimal string with an optional `base_unit_code`, and writes the same `cbc:BaseQuantity`. That form is deprecated. When a line gives both `base_unit_code` and `base_quantity.unit` and they differ, `toUbl` refuses it at `/lines/<i>/base_unit_code`, as the unit is ambiguous.
+`toJson` writes the object form. `toUbl` also reads the 0.2.x form, a decimal string with an optional `base_unit_code`, and writes the same `cbc:BaseQuantity`. That form is deprecated. When a line gives both `base_unit_code` and `base_quantity.unit` and they differ, `toUbl` refuses it at `/lines/<i>/base_unit_code`, as the unit is ambiguous. A `base_unit_code` with no `base_quantity` isn't written, and `toUbl` warns `W_NOT_WRITTEN` at it.
 
 #### GST-inclusive invoices
 

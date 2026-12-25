@@ -242,7 +242,7 @@ describe("toUbl reads the 0.2.x base quantity form too", () => {
         pointers: ["/lines/0/base_unit_code", "/lines/0/unit_code"],
       }),
     );
-    // base_unit_code alone, with no base quantity, writes none.
+    // base_unit_code alone, with no base quantity, writes none, and says so.
     const alone = xmlOf(
       line((l) => {
         l.unit_price = "89.95";
@@ -250,6 +250,19 @@ describe("toUbl reads the 0.2.x base quantity form too", () => {
       }),
     );
     expect(alone.xml).not.toContain("BaseQuantity");
+    expect(alone.report.warnings).toContainEqual({
+      code: "W_NOT_WRITTEN",
+      detail: "Line 1's base_unit_code EA has no base_quantity: not written",
+      pointer: "/lines/0/base_unit_code",
+    });
+    // With a base quantity, no such warning.
+    const both = xmlOf(
+      line((l) => {
+        l.base_quantity = "100";
+        l.base_unit_code = "EA";
+      }),
+    );
+    expect(both.report.warnings.map((w) => w.code)).not.toContain("W_NOT_WRITTEN");
   });
 
   test("a bad decimal is refused at its own pointer, in either form", () => {
