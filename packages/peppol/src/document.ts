@@ -128,6 +128,14 @@ export interface Period {
   end?: IsoDate;
 }
 
+/** The item price base quantity (ibt-149, its unit ibt-150). */
+export interface BaseQuantity {
+  /** Above zero (ibr-087). */
+  value: DecimalString;
+  /** The unit code as printed; absent means the line's unit. The same unit as the line's (ibr-088). */
+  unit?: string;
+}
+
 /** An invoice line. */
 export interface Line {
   id?: string;
@@ -141,12 +149,10 @@ export interface Line {
   unit_code?: string;
   unit_price?: DecimalString;
   /**
-   * How many units the price is for (ibt-149), above zero: 12.00 per 100
-   * screws is `unit_price` "12.00", `base_quantity` "100". Absent means 1.
+   * How many units the price is for (ibt-149): 12.00 per 100 screws is
+   * `unit_price` "12.00", `base_quantity` `{ value: "100" }`. Absent means 1.
    */
-  base_quantity?: DecimalString;
-  /** The unit of the base quantity (ibt-150): the same as `unit_code`. */
-  base_unit_code?: string;
+  base_quantity?: BaseQuantity;
   allowances_charges?: AllowanceCharge[];
   tax?: Tax;
   net?: DecimalString;
@@ -181,10 +187,10 @@ export interface PaymentAccount {
 export interface PaymentMeans {
   /**
    * UNCL4461 code, or `BPAY` (Bookkee's marker, with `bpay`). With an account
-   * id and no code, toUbl writes 30 (credit transfer); an account with no id
-   * and no code is not written. BPAY is written as A-NZ
+   * and no code, toUbl writes 30 (credit transfer); a credit transfer (30, 58)
+   * with no account id is refused (ibt-084). BPAY is written as A-NZ
    * Guidance Note 02 shows: code 30, the biller code as the account, branch
-   * `BPAY` and the CRN as the payment id.
+   * `BPAY` and the CRN as the payment id; both must be non-blank.
    */
   code?: string;
   account?: PaymentAccount;

@@ -18,6 +18,8 @@ export interface DerivedTerm {
 export interface ConversionWarning {
   /** Such as "W_ARITH_TOTAL". */
   code: string;
+  /** The PINT rule the warning comes from, such as "ibr-co-15", when there is one. */
+  rule?: string;
   detail: string;
   pointer?: string;
   path?: string;

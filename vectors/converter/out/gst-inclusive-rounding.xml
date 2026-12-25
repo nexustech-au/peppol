@@ -59,10 +59,10 @@
     </cac:Party>
   </cac:AccountingCustomerParty>
   <cac:TaxTotal>
-    <cbc:TaxAmount currencyID="AUD">2.73</cbc:TaxAmount>
+    <cbc:TaxAmount currencyID="AUD">2.72</cbc:TaxAmount>
     <cac:TaxSubtotal>
       <cbc:TaxableAmount currencyID="AUD">27.28</cbc:TaxableAmount>
-      <cbc:TaxAmount currencyID="AUD">2.73</cbc:TaxAmount>
+      <cbc:TaxAmount currencyID="AUD">2.72</cbc:TaxAmount>
       <cac:TaxCategory>
         <cbc:ID>S</cbc:ID>
         <cbc:Percent>10</cbc:Percent>
@@ -75,8 +75,7 @@
   <cac:LegalMonetaryTotal>
     <cbc:LineExtensionAmount currencyID="AUD">27.28</cbc:LineExtensionAmount>
     <cbc:TaxExclusiveAmount currencyID="AUD">27.28</cbc:TaxExclusiveAmount>
-    <cbc:TaxInclusiveAmount currencyID="AUD">30.01</cbc:TaxInclusiveAmount>
-    <cbc:PayableRoundingAmount currencyID="AUD">-0.01</cbc:PayableRoundingAmount>
+    <cbc:TaxInclusiveAmount currencyID="AUD">30.00</cbc:TaxInclusiveAmount>
     <cbc:PayableAmount currencyID="AUD">30.00</cbc:PayableAmount>
   </cac:LegalMonetaryTotal>
   <cac:InvoiceLine>

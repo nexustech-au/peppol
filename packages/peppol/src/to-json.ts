@@ -2,7 +2,12 @@
  * UBL → Bookkee JSON, receive-tolerant.
  *
  */
-import { isValidAbn, isValidNzGstNumber, parseGstBranchNumber } from "@nexustech/au-business";
+import {
+  isValidAbn,
+  isValidNzGstNumber,
+  normaliseAbn,
+  parseGstBranchNumber,
+} from "@nexustech/au-business";
 import { checkArithmetic, lineNetHolds, lineNetOf } from "./arithmetic";
 import { decodeBase64, sha256Hex } from "./bytes";
 import {
@@ -11,7 +16,17 @@ import {
   type TaxCategoryCode,
   unitLabel,
 } from "./codelists";
-import { compare, type Decimal, format, parseDecimal, round } from "./decimal";
+import {
+  add,
+  compare,
+  type Decimal,
+  format,
+  isDecimalString,
+  parseDecimal,
+  round,
+  sum,
+  ZERO,
+} from "./decimal";
 
 const TEN: Decimal = { units: 10n, scale: 0 };
 
@@ -19,6 +34,7 @@ import {
   type Address,
   type AllowanceCharge,
   type Attachment,
+  type BaseQuantity,
   BOOKKEE_SCHEMA,
   BOOKKEE_VERSION,
   type BookkeeDocument,
@@ -53,6 +69,12 @@ export interface ToJsonOptions extends XmlLimits {
   target?: Target;
   /** The Bookkee document id to write (`id`). The converter invents none. */
   id?: string;
+  /**
+   * The document currencies accepted, such as `["AUD"]`. When given, a
+   * document whose stated currency (`DocumentCurrencyCode`) is not listed is
+   * refused with `CURRENCY_NOT_ACCEPTED`. Unset accepts any currency.
+   */
+  currencies?: readonly string[];
 }
 
 /** A file embedded in the UBL (`AdditionalDocumentReference/Attachment`). */
@@ -177,13 +199,16 @@ function accountScheme(branch: string | undefined, id: string): string | undefin
  *
  * Always converts when the XML parses and the root is `Invoice` or
  * `CreditNote`, whatever the rules say. Values are copied as printed
- * (trimmed) and nothing is recomputed; when the document's own totals don't
- * add up the report says so (`W_ARITH_TOTAL`). UBL with no Bookkee field is
+ * (trimmed), but an amount that isn't a plain decimal is written plainly
+ * (`W_AMOUNT_FORM`). Nothing is recomputed; when the document's own totals
+ * don't add up, even within PINT's tolerance, the report says so
+ * (`W_ARITH_TOTAL`). UBL with no Bookkee field is
  * kept under `ext."org.peppol".unmapped`, so {@link toUbl} can write it back.
  *
  * Pure: no I/O, no clock, no network. Throws {@link PeppolXmlError} when the
  * input is not well-formed, has a DOCTYPE, breaks a limit, or is not an
- * invoice or credit note.
+ * invoice or credit note, or (with the `currencies` option) when its
+ * stated currency is not one accepted.
  */
 export function toJson(xml: string | Uint8Array, options: ToJsonOptions = {}): ToJsonResult {
   const root = parseXml(xml, options);
@@ -198,8 +223,13 @@ export function toJson(xml: string | Uint8Array, options: ToJsonOptions = {}): T
 
   const r = new Reader(root);
   const report = newReport("ubl_to_bookkee", options.target ?? null);
-  const warn = (code: string, detail: string, pointer?: string) =>
-    report.warnings.push(pointer === undefined ? { code, detail } : { code, detail, pointer });
+  const warn = (code: string, detail: string, pointer?: string, rule?: string) =>
+    report.warnings.push({
+      code,
+      ...(rule === undefined ? {} : { rule }),
+      detail,
+      ...(pointer === undefined ? {} : { pointer }),
+    });
 
   const ext: PeppolExtension = {};
   ext.customizationId = r.get(root, cbc("CustomizationID"));
@@ -232,15 +262,31 @@ export function toJson(xml: string | Uint8Array, options: ToJsonOptions = {}): T
     .map((n) => r.value(n))
     .filter((n) => n !== undefined);
   const currency = r.get(root, cbc("DocumentCurrencyCode"));
+  if (
+    options.currencies !== undefined &&
+    currency !== undefined &&
+    !options.currencies.includes(currency)
+  ) {
+    throw new PeppolXmlError(
+      "CURRENCY_NOT_ACCEPTED",
+      `The document currency is ${currency}, not one of ${options.currencies.join(", ") || "none"}`,
+    );
+  }
 
   // Amounts: a currencyID equal to the document currency is mapped; another is kept.
+  // A valid xs:decimal that isn't a plain decimal ("+110.00", "110.") is written plainly.
+  const reformatted: { el: XmlElement; printed: string; value: string }[] = [];
   const money = (parent: XmlElement | undefined, step: Step): string | undefined => {
     const el = r.one(parent, step);
-    const value = r.value(el);
-    if (value !== undefined && el !== undefined) {
-      const cur = r.peekAttr(el, "currencyID");
-      if (cur === undefined || cur === currency) r.useAttr(el, "currencyID");
-    }
+    const printed = r.value(el);
+    if (printed === undefined || el === undefined) return printed;
+    const cur = r.peekAttr(el, "currencyID");
+    if (cur === undefined || cur === currency) r.useAttr(el, "currencyID");
+    if (isDecimalString(printed)) return printed;
+    const parsed = parseDecimal(printed);
+    if (parsed === null) return printed;
+    const value = format(parsed);
+    reformatted.push({ el, printed, value });
     return value;
   };
 
@@ -312,15 +358,19 @@ export function toJson(xml: string | Uint8Array, options: ToJsonOptions = {}): T
     ...(f.name === undefined ? {} : { name: f.name }),
   }));
 
+  // Seller identifiers printed with no scheme: kept as received (unmapped), warned once paths are final.
+  const unschemed: XmlElement[] = [];
   const supplier = partyOf(
     r,
     r.one(r.one(root, cac("AccountingSupplierParty")), cac("Party")),
     "supplier",
+    unschemed,
   );
   const buyer = partyOf(
     r,
     r.one(r.one(root, cac("AccountingCustomerParty")), cac("Party")),
     "buyer",
+    unschemed,
   );
   const sellerAssigned = buyer?.identifiers?.find((id) => id.scheme === "seller_assigned");
   references.customer_account = sellerAssigned?.value;
@@ -374,8 +424,17 @@ export function toJson(xml: string | Uint8Array, options: ToJsonOptions = {}): T
     }
     means.push(entry);
   });
+  let terms = r.get(r.one(root, cac("PaymentTerms")), cbc("Note"));
+  if (terms === "n/a") {
+    terms = undefined;
+    warn(
+      "W_PLACEHOLDER_PAYMENT_TERMS",
+      'The payment terms (ibt-020) are "n/a", a placeholder: read as absent',
+      "/payment/terms",
+    );
+  }
   const payment = tidy({
-    terms: r.get(r.one(root, cac("PaymentTerms")), cbc("Note")),
+    terms,
     reference,
     means,
   });
@@ -384,20 +443,41 @@ export function toJson(xml: string | Uint8Array, options: ToJsonOptions = {}): T
     .all(root, cac("AllowanceCharge"))
     .map((el) => allowanceChargeOf(r, el, money, true, warn));
 
-  // Tax total: the first with a breakdown is mapped; others (tax currency) are kept.
+  // Tax total: the GST one is mapped, wherever it sits: the first with a GST breakdown,
+  // else the first in the document currency (one with no breakdown first). Others are kept.
+  // A subtotal of another tax (WET, LCT, or a category PINT A-NZ doesn't use) is kept
+  // as received, out of the GST taxes, with a warning.
   const taxTotals = r.all(root, cac("TaxTotal"));
-  const taxTotal =
-    taxTotals.find((tt) => r.one(tt, cac("TaxSubtotal")) !== undefined) ??
-    taxTotals.find((tt) => {
-      const cur = r.peekAttr(r.one(tt, cbc("TaxAmount")), "currencyID");
-      return cur === undefined || cur === currency;
-    });
-  const taxes: TaxBreakdown[] = r.all(taxTotal, cac("TaxSubtotal")).map((st) => {
-    const tax = taxOf(r, r.one(st, cac("TaxCategory")));
-    const base = money(st, cbc("TaxableAmount"));
-    const amount = money(st, cbc("TaxAmount"));
-    return tidy({ ...tax, base, amount }) as TaxBreakdown;
+  const subtotals = (tt: XmlElement) => r.all(tt, cac("TaxSubtotal"));
+  const inCurrency = taxTotals.filter((tt) => {
+    const cur = r.peekAttr(r.one(tt, cbc("TaxAmount")), "currencyID");
+    return cur === undefined || cur === currency;
   });
+  const taxTotal =
+    taxTotals.find((tt) => subtotals(tt).some(isGstSubtotal)) ??
+    inCurrency.find((tt) => subtotals(tt).length === 0) ??
+    inCurrency[0];
+  // With no GST breakdown printed at all, the mapped total's subtotals are read as before
+  // (each warned); other taxes are split out only from beside a GST breakdown.
+  const splitOthers = taxTotal !== undefined && subtotals(taxTotal).some(isGstSubtotal);
+  const otherTaxes: { el: XmlElement; amount: Decimal | undefined; inMapped: boolean }[] = [];
+  for (const tt of taxTotals) {
+    for (const st of subtotals(tt)) {
+      if (isGstSubtotal(st) || (tt === taxTotal && !splitOthers)) continue;
+      const amount = parseDecimal(textOf(r.one(st, cbc("TaxAmount")) ?? st)) ?? undefined;
+      otherTaxes.push({ el: st, amount, inMapped: tt === taxTotal });
+    }
+  }
+  const notGstRows: { el: XmlElement; index: number }[] = [];
+  const taxes: TaxBreakdown[] = subtotals(taxTotal as XmlElement)
+    .filter((st) => !splitOthers || isGstSubtotal(st))
+    .map((st, index) => {
+      if (!isGstSubtotal(st)) notGstRows.push({ el: st, index });
+      const tax = taxOf(r, r.one(st, cac("TaxCategory")));
+      const base = money(st, cbc("TaxableAmount"));
+      const amount = money(st, cbc("TaxAmount"));
+      return tidy({ ...tax, base, amount }) as TaxBreakdown;
+    });
 
   const lmt = r.one(root, cac("LegalMonetaryTotal"));
   const totals = tidy<Totals>({
@@ -414,12 +494,27 @@ export function toJson(xml: string | Uint8Array, options: ToJsonOptions = {}): T
 
   const lineStep = cac(isInvoice ? "InvoiceLine" : "CreditNoteLine");
   const quantityStep = cbc(isInvoice ? "InvoicedQuantity" : "CreditedQuantity");
-  const lines: Line[] = r.all(root, lineStep).map((el) => {
+  // A base quantity that isn't a decimal above zero (ibr-087) is kept as received, unmapped.
+  const badBases: { el: XmlElement; index: number; printed: string }[] = [];
+  // Each line's quantity unitCode as printed, whatever the quantity's text; null when there is no quantity element (ibr-088).
+  const quantityUnits: (string | undefined | null)[] = [];
+  const lines: Line[] = r.all(root, lineStep).map((el, index) => {
     const quantityEl = r.one(el, quantityStep);
+    quantityUnits[index] = quantityEl === undefined ? null : r.peekAttr(quantityEl, "unitCode");
     const quantity = r.value(quantityEl);
     const unitCode = quantity === undefined ? undefined : r.attr(quantityEl, "unitCode");
     const price = r.one(el, cac("Price"));
-    const baseEl = r.one(price, cbc("BaseQuantity"));
+    let baseEl = r.one(price, cbc("BaseQuantity"));
+    const basePrinted = baseEl === undefined ? "" : textOf(baseEl).trim();
+    const baseParsed = parseDecimal(basePrinted);
+    if (
+      baseEl !== undefined &&
+      basePrinted !== "" &&
+      (baseParsed === null || baseParsed.units <= 0n)
+    ) {
+      badBases.push({ el: baseEl, index, printed: basePrinted });
+      baseEl = undefined;
+    }
     const baseQuantity = r.value(baseEl);
     const item = r.one(el, cac("Item"));
     const standard = r.one(r.one(item, cac("StandardItemIdentification")), cbc("ID"));
@@ -443,8 +538,13 @@ export function toJson(xml: string | Uint8Array, options: ToJsonOptions = {}): T
       unit: unitCode === undefined ? undefined : unitLabel(unitCode),
       unit_code: unitCode,
       unit_price: money(price, cbc("PriceAmount")),
-      base_quantity: baseQuantity,
-      base_unit_code: baseQuantity === undefined ? undefined : r.attr(baseEl, "unitCode"),
+      base_quantity:
+        baseQuantity === undefined
+          ? undefined
+          : (tidy<BaseQuantity>({
+              value: baseQuantity,
+              unit: r.attr(baseEl, "unitCode"),
+            }) as BaseQuantity),
       allowances_charges: r
         .all(el, cac("AllowanceCharge"))
         .map((ac) => allowanceChargeOf(r, ac, money, false, warn)),
@@ -452,6 +552,28 @@ export function toJson(xml: string | Uint8Array, options: ToJsonOptions = {}): T
       net: money(el, cbc("LineExtensionAmount")),
       period: periodOf(r, r.one(el, cac("InvoicePeriod"))),
     }) as Line;
+  });
+
+  // A line's or document allowance's or charge's tax in another scheme (WET, LCT): warned.
+  const notGstTax = (tax: Tax | undefined, pointer: string, what: string, rule: string) => {
+    if (tax?.category !== undefined && tax.category.trim().toUpperCase() !== "GST")
+      warn(
+        "W_TAX_NOT_GST",
+        `${what} is in ${tax?.category}, not GST: PINT A-NZ invoices carry GST only`,
+        `${pointer}/tax/category`,
+        rule,
+      );
+  };
+  lines.forEach((line, i) => {
+    notGstTax(line.tax, `/lines/${i}`, `Line ${i + 1}'s tax`, "aligned-ibrp-050-aunz");
+  });
+  allowancesCharges.forEach((ac, j) => {
+    notGstTax(
+      ac.tax,
+      `/allowances_charges/${j}`,
+      `Document ${ac.kind} ${j + 1}'s tax`,
+      ac.kind === "charge" ? "aligned-ibrp-037-aunz" : "aligned-ibrp-032-aunz",
+    );
   });
 
   const sellerCountry = supplier?.address?.country;
@@ -465,6 +587,16 @@ export function toJson(xml: string | Uint8Array, options: ToJsonOptions = {}): T
           `/lines/${index}/tax/percent`,
         );
       }
+    }
+    const quantityUnit = quantityUnits[index];
+    const baseUnit = line.base_quantity?.unit;
+    if (baseUnit !== undefined && quantityUnit !== null && baseUnit !== quantityUnit) {
+      warn(
+        "W_BASE_QUANTITY",
+        `[ibr-088] The base quantity's unit ${baseUnit} is not the quantity's unit ${quantityUnit ?? "(none given)"}`,
+        `/lines/${index}/base_quantity/unit`,
+        "ibr-088",
+      );
     }
     if (line.tax?.rate === "other") {
       warn(
@@ -511,11 +643,12 @@ export function toJson(xml: string | Uint8Array, options: ToJsonOptions = {}): T
       v === undefined ? undefined : (parseDecimal(v) ?? undefined),
     );
     const base =
-      line.base_quantity === undefined
+      line.base_quantity?.value === undefined
         ? undefined
-        : (parseDecimal(line.base_quantity) ?? undefined);
+        : (parseDecimal(line.base_quantity.value) ?? undefined);
     if (net === undefined || quantity === undefined || price === undefined) return;
-    if (line.base_quantity !== undefined && (base === undefined || base.units <= 0n)) return;
+    // A kept (invalid) base quantity: the formula can't be applied.
+    if (badBases.some((b) => b.index === i)) return;
     const terms = {
       net,
       quantity,
@@ -526,16 +659,109 @@ export function toJson(xml: string | Uint8Array, options: ToJsonOptions = {}): T
     if (!lineNetHolds(terms)) {
       report.warnings.push({
         code: "W_ARITH_LINE",
+        rule: "aligned-ibrp-053",
         detail: `[aligned-ibrp-053] /lines/${i}/net is ${line.net}; the formula gives ${format(round(lineNetOf(terms), 2))}`,
         pointer: `/lines/${i}/net`,
       });
     }
   });
-  for (const failure of checkArithmetic(document, nets, linesTotal)) {
+  // Any gap in a total is reported; a gap within PINT's 0.02 slack says so, as the rule still holds.
+  // The printed tax total may include the other taxes kept beside the GST breakdown:
+  // ibr-co-14 holds when it is the GST rows plus them. Other taxes in a tax total of
+  // their own may be in the document total: ibr-co-15 holds when it is net + tax + them.
+  const otherInTotal = otherTaxes.filter((t) => t.inMapped).map((t) => t.amount);
+  const otherSum = otherInTotal.every((d) => d !== undefined) ? sum(otherInTotal) : undefined;
+  const taxRows = taxes.map((t) => (t.amount === undefined ? undefined : parseDecimal(t.amount)));
+  const printedTax = totals?.tax === undefined ? null : parseDecimal(totals.tax);
+  const taxHoldsWithOthers =
+    otherInTotal.length > 0 &&
+    otherSum !== undefined &&
+    printedTax !== null &&
+    taxRows.every((d) => d !== undefined && d !== null) &&
+    compare(printedTax, add(sum(taxRows as Decimal[]), otherSum)) === 0;
+  const otherOutside = otherTaxes.filter((t) => !t.inMapped).map((t) => t.amount);
+  const [printedNet, printedTotal] = [totals?.net, totals?.total].map((v) =>
+    v === undefined ? null : parseDecimal(v),
+  );
+  const totalHoldsWithOthers =
+    otherOutside.length > 0 &&
+    otherOutside.every((d) => d !== undefined) &&
+    printedNet !== null &&
+    printedNet !== undefined &&
+    printedTax !== null &&
+    printedTotal !== null &&
+    printedTotal !== undefined &&
+    compare(printedTotal, add(add(printedNet, printedTax), sum(otherOutside as Decimal[]))) === 0;
+  const failures = checkArithmetic(document, nets, linesTotal);
+  for (const failure of checkArithmetic(document, nets, linesTotal, ZERO)) {
+    if (failure.rule === "ibr-co-14" && taxHoldsWithOthers) continue;
+    if (failure.rule === "ibr-co-15" && totalHoldsWithOthers) continue;
+    const tolerated = !failures.some(
+      (f) => f.rule === failure.rule && f.pointers[0] === failure.pointers[0],
+    );
     report.warnings.push({
       code: "W_ARITH_TOTAL",
-      detail: `[${failure.rule}] ${failure.message}`,
+      rule: failure.rule,
+      detail: `[${failure.rule}] ${failure.message}${tolerated ? " (within the rule's 0.02 tolerance)" : ""}`,
       pointer: failure.pointers[0] as string,
+    });
+  }
+
+  const describe = (el: XmlElement) => {
+    const category = r.one(el, cac("TaxCategory"));
+    const scheme = textOf(r.one(r.one(category, cac("TaxScheme")), cbc("ID")) ?? el).trim();
+    const code = textOf(r.one(category, cbc("ID")) ?? el).trim();
+    const amount = textOf(r.one(el, cbc("TaxAmount")) ?? el).trim();
+    return {
+      // aligned-ibrp-047-aunz: each tax breakdown's scheme is GST.
+      ...(scheme !== "" && scheme.toUpperCase() !== "GST" ? { rule: "aligned-ibrp-047-aunz" } : {}),
+      what: `A ${scheme || "tax"} subtotal${code === "" ? "" : ` in category ${code}`}${amount === "" ? "" : ` of ${amount}`} is not GST`,
+    };
+  };
+  for (const { el, index } of notGstRows) {
+    const { what, ...rule } = describe(el);
+    report.warnings.push({
+      code: "W_TAX_NOT_GST",
+      ...rule,
+      detail: `${what}: no GST breakdown is printed, so it is read as the tax breakdown`,
+      pointer: `/taxes/${index}`,
+    });
+  }
+  for (const { el } of otherTaxes) {
+    const { what, ...rule } = describe(el);
+    report.warnings.push({
+      code: "W_TAX_NOT_GST",
+      ...rule,
+      detail: `${what}: kept as received, out of the GST taxes`,
+      pointer: "/taxes",
+      path: pathOf(r, el),
+    });
+  }
+
+  for (const { el, index, printed } of badBases) {
+    report.warnings.push({
+      code: "W_BASE_QUANTITY",
+      rule: "ibr-087",
+      detail: `[ibr-087] The base quantity "${printed}" is not a decimal above zero: kept as received`,
+      pointer: `/lines/${index}`,
+      path: pathOf(r, el),
+    });
+  }
+
+  for (const { el, printed, value } of reformatted) {
+    report.warnings.push({
+      code: "W_AMOUNT_FORM",
+      detail: `The amount "${printed}" is not a plain decimal: written as ${value}`,
+      path: pathOf(r, el),
+    });
+  }
+
+  for (const el of unschemed) {
+    report.warnings.push({
+      code: "W_ID_NO_SCHEME",
+      detail: "A seller identifier has no schemeID: kept as received, not as an identifier",
+      pointer: "/supplier/identifiers",
+      path: pathOf(r, el),
     });
   }
 
@@ -548,20 +774,46 @@ export function toJson(xml: string | Uint8Array, options: ToJsonOptions = {}): T
   return { document, report, files };
 }
 
+/** The GST categories PINT A-NZ uses. */
+const GST_CATEGORIES = new Set(["S", "Z", "E", "G", "O"]);
+
+/** A subtotal of GST: scheme GST (or none printed) and a category PINT A-NZ uses (or none). */
+function isGstSubtotal(st: XmlElement): boolean {
+  const child = (el: XmlElement | undefined, ns: string, local: string) =>
+    el?.children.find(
+      (c): c is XmlElement => c.kind === "element" && c.ns === ns && c.local === local,
+    );
+  const category = child(st, NS.cac, "TaxCategory");
+  const scheme = child(child(category, NS.cac, "TaxScheme"), NS.cbc, "ID");
+  const code = child(category, NS.cbc, "ID");
+  const schemeText = scheme === undefined ? "" : textOf(scheme).trim();
+  const codeText = code === undefined ? "" : textOf(code).trim();
+  return (
+    (schemeText === "" || schemeText.toUpperCase() === "GST") &&
+    (codeText === "" || GST_CATEGORIES.has(codeText))
+  );
+}
+
 function periodOf(r: Reader, el: XmlElement | undefined): Period | undefined {
   return tidy({ start: r.get(el, cbc("StartDate")), end: r.get(el, cbc("EndDate")) });
 }
 
+/**
+ * A party's GST id: an ABN with a GST branch number (14 digits, spaced or
+ * not) is split; a seller's valid ABN is written as its 11 digits.
+ */
 function taxIdOf(
   value: string,
   country: string | undefined,
+  role: "supplier" | "buyer",
 ): { taxId: SchemedId; branch?: string } {
-  if (/^\d{14}$/.test(value)) {
-    const branch = parseGstBranchNumber(value);
-    if (branch !== null)
-      return { taxId: { scheme: "AU:ABN", value: branch.abn }, branch: branch.branch };
+  const branch = parseGstBranchNumber(value);
+  if (branch !== null)
+    return { taxId: { scheme: "AU:ABN", value: branch.abn }, branch: branch.branch };
+  if (isValidAbn(value)) {
+    const abn = role === "supplier" ? (normaliseAbn(value) ?? value) : value;
+    return { taxId: { scheme: "AU:ABN", value: abn } };
   }
-  if (isValidAbn(value)) return { taxId: { scheme: "AU:ABN", value } };
   if (isValidNzGstNumber(value)) return { taxId: { scheme: "NZ:GST", value } };
   const scheme = country === "AU" ? "AU:ABN" : country === "NZ" ? "NZ:GST" : "TAX";
   return { taxId: { scheme, value } };
@@ -593,6 +845,7 @@ function partyOf(
   r: Reader,
   el: XmlElement | undefined,
   role: "supplier" | "buyer",
+  unschemed: XmlElement[],
 ): Party | undefined {
   if (el === undefined) return undefined;
   const endpointEl = r.one(el, cbc("EndpointID"));
@@ -601,12 +854,20 @@ function partyOf(
   const identifiers: PartyIdentifier[] = [];
   for (const pi of r.all(el, cac("PartyIdentification"))) {
     const idEl = r.one(pi, cbc("ID"));
+    // No scheme (or a blank one): a buyer's id is the seller-assigned one (ibt-046);
+    // a seller's is kept as received.
+    const noScheme = (r.peekAttr(idEl, "schemeID") ?? "").trim() === "";
+    if (role === "supplier" && idEl !== undefined && noScheme) {
+      if (textOf(idEl).trim() !== "") unschemed.push(pi);
+      continue;
+    }
     const value = r.value(idEl);
     if (value === undefined) continue;
-    const scheme = r.attr(idEl, "schemeID");
-    if (scheme !== undefined) identifiers.push({ scheme: bookkeeScheme(scheme, value), value });
-    else if (role === "buyer") identifiers.push({ scheme: "seller_assigned", value });
-    else identifiers.push({ value });
+    identifiers.push(
+      noScheme
+        ? { scheme: "seller_assigned", value }
+        : { scheme: bookkeeScheme(r.attr(idEl, "schemeID") as string, value), value },
+    );
   }
   const address = addressOf(r, r.one(el, cac("PostalAddress")));
 
@@ -618,7 +879,7 @@ function partyOf(
   if (pts !== undefined && schemeId.toUpperCase() === "GST" && companyText !== "") {
     const company = r.get(pts, cbc("CompanyID")) as string;
     r.get(pts, cac("TaxScheme"), cbc("ID"));
-    ({ taxId, branch } = taxIdOf(company, address?.country));
+    ({ taxId, branch } = taxIdOf(company, address?.country, role));
   }
 
   const legal = r.one(el, cac("PartyLegalEntity"));

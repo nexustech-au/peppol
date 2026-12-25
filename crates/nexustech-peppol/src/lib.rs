@@ -21,6 +21,7 @@
 //! ```
 
 mod artefacts;
+mod ignore;
 mod result;
 mod schematron;
 mod xsd;
@@ -28,6 +29,7 @@ mod xsd;
 pub use artefacts::{
     Archive, ArtefactDir, ArtefactSet, DocumentKind, MANIFEST, Manifest, SetStatus, Target, UBL_SET,
 };
+pub use ignore::IgnoreRule;
 pub use result::{
     ArtefactDigests, FailedAssertion, Status, Step, StepName, StepStatus, Unsupported,
     ValidationResult, XsdError,
@@ -124,6 +126,14 @@ impl Validator {
 
     /// Validate one document.
     pub fn validate(&self, xml: &[u8]) -> ValidationResult {
+        self.validate_ignoring(xml, &[])
+    }
+
+    /// Validate one document, ignoring the failed assertions `ignore` covers,
+    /// such as the `ignorable` list `toUbl` returns in validation-only mode.
+    /// An ignored failure is listed in its step's `ignored`, not `failed`,
+    /// and does not fail the step. XSD and parse errors are never ignored.
+    pub fn validate_ignoring(&self, xml: &[u8], ignore: &[IgnoreRule]) -> ValidationResult {
         let mut result = ValidationResult {
             status: Status::NotRun,
             not_ready: true,
@@ -190,10 +200,14 @@ impl Validator {
         // 3 and 4. Business rules.
         if structure_ok {
             let document = XmlDoc::from_roxmltree(&tree);
-            result.steps.push(rules.pint.run(StepName::Pint, &document));
-            result
-                .steps
-                .push(rules.aunz.run(StepName::PintAunz, &document));
+            for (name, set) in [
+                (StepName::Pint, &rules.pint),
+                (StepName::PintAunz, &rules.aunz),
+            ] {
+                let mut step = set.run(name, &document);
+                ignore::apply(&mut step, ignore);
+                result.steps.push(step);
+            }
         } else {
             result
                 .steps
@@ -244,14 +258,17 @@ fn load(dir: &ArtefactDir, target: Target) -> Result<Loaded, String> {
         };
         let (pint_path, aunz_path) = (pint_file(kind), aunz_file(kind));
         let pinned = |path: &str| dir.pinned(target.id(), path).unwrap_or_default().to_owned();
+        let in_dir = |path: &str| format!("{}/{path}", target.id());
         Ok(RuleSet {
-            pint: Rules::load(&read(&pint_path)?, &format!("{}/{pint_path}", target.id()))?,
-            aunz: Rules::load(&read(&aunz_path)?, &format!("{}/{aunz_path}", target.id()))?,
+            pint: Rules::load(&read(&pint_path)?, &in_dir(&pint_path))?,
+            aunz: Rules::load(&read(&aunz_path)?, &in_dir(&aunz_path))?,
             digests: ArtefactDigests {
                 manifest: dir.manifest().digest().to_owned(),
                 xsd: dir.archive_digest(UBL_SET).unwrap_or_default().to_owned(),
                 pint: pinned(&pint_path),
                 aunz: pinned(&aunz_path),
+                pint_path: in_dir(&pint_path),
+                aunz_path: in_dir(&aunz_path),
             },
         })
     };

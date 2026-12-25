@@ -104,10 +104,11 @@ if (result.ok) {
 | Seller address (ibt-034)              | The supplier's ABN (`0151`), else its NZBN (`0088`).                                                                |
 | Buyer address (ibt-049)               | The buyer's ABN, else `ownAbn`.                                                                                     |
 | Legal ids (ibt-030, ibt-047)          | The party's ABN, else its NZBN, else (for the buyer) `ownAbn`. PINT A-NZ requires them.                             |
+| Seller GST id (ibt-031)               | The ABN's 11 digits plus any 3-digit `AU:GST_BRANCH`. Left out when all is `O`, unless it's the only seller id.     |
 | Countries (ibt-040, ibt-055)          | The ABN (AU) or NZBN (NZ) the party is keyed by, over a printed country, with a `W_COUNTRY` warning if they differ. |
 | Buyer name (ibt-044)                  | The `ownName` option.                                                                                               |
 | Buyer reference (ibt-010)             | `"n/a"` when there is neither a buyer reference nor a purchase order. `toJson` reads `"n/a"` as absent.             |
-| Payment terms (ibt-020)               | `"n/a"` on an invoice with an amount due and no due date or terms.                                                  |
+| Payment terms (ibt-020)               | `"n/a"` on an invoice with an amount due and no due date or terms. `toJson` reads `"n/a"` as absent.                |
 | Payment means code (ibt-081)          | `30` (credit transfer) for an account with an id and no code.                                                       |
 | Note (ibt-022)                        | Several notes, joined with a blank line.                                                                            |
 | Line id (ibt-126)                     | The line's position.                                                                                                |
@@ -125,7 +126,7 @@ A derived price takes the fewest decimals, from 2 to 6, for which quantity × pr
 
 #### Prices for a base quantity
 
-A price can be for more than one unit: 12.00 per 100 screws. Give the line a `base_quantity` (ibt-149), and optionally its `base_unit_code` (ibt-150), which must be the line's `unit_code`:
+A price can be for more than one unit: 12.00 per 100 screws. Give the line a `base_quantity` of `{ value }` (ibt-149). It can also have a `unit` (ibt-150), which must be the line's `unit_code`; when it's left out, the line's unit is used:
 
 ```ts
 const line = {
@@ -133,21 +134,23 @@ const line = {
   quantity: "250",
   unit_code: "EA",
   unit_price: "12.00",
-  base_quantity: "100",
+  base_quantity: { value: "100" },
   net: "30.00",
   tax: { category: "GST", rate: "standard", percent: "10" },
 };
 ```
 
-`toUbl` writes it as `cac:Price/cbc:BaseQuantity`, and `toJson` reads it back. The line net is then quantity × price ÷ base quantity (here 250 × 12.00 ÷ 100 = 30.00), and a derived price is the net × the base quantity ÷ the quantity. No base quantity means 1. A base quantity of zero or below is refused (ibr-087), as is a base quantity unit that isn't the line's unit (ibr-088). A base quantity needs a quantity.
+`toUbl` writes it as `cac:Price/cbc:BaseQuantity`, and `toJson` reads it back. The line net is then quantity × price ÷ base quantity (here 250 × 12.00 ÷ 100 = 30.00), and a derived price is the net × the base quantity ÷ the quantity. No base quantity means 1. A base quantity of zero or below is refused (ibr-087), as is a base quantity unit that isn't the line's unit (ibr-088). So is a kept `BaseQuantity` that `toJson` couldn't read as a decimal above zero. A base quantity needs a quantity.
+
+Before this version, the base quantity was a string, with its unit in `base_unit_code`. Both are now in the `base_quantity` object, as the Bookkee invoice schema has it. Documents written for 0.2.x must move to the object form. `toUbl` refuses the old string or number (`invalid_value` at `/lines/<i>/base_quantity`) and a leftover `base_unit_code` (`invalid_value` at `/lines/<i>/base_unit_code`). It never drops them.
 
 #### GST-inclusive invoices
 
-With `totals.prices_include_tax`, each line net is the GST-exclusive amount, rounded half-up. When the GST-exclusive total is printed, or is the printed total less the printed GST, the nets are made to add up to it: the cents left over go one each to the lines with the largest remainders. The total with GST is then the nets plus the GST. If it differs from the printed total by no more than this rounding (half a cent per derived amount), the difference goes in the rounding amount (ibt-114), so the amount due stays as printed. A larger difference is a refusal.
+With `totals.prices_include_tax`, each line net is the GST-exclusive amount, rounded half-up. `toUbl` writes the printed GST-exclusive total (ibt-109), GST (ibt-110) and total (ibt-112) as given and tests them; it never changes them to fit each other. A missing figure is derived and listed in `report.derived`. With no total printed, it is the sum of the GST-inclusive line amounts, less allowances and plus charges, even when a net and GST are printed (never net + GST); a document allowance or charge amount excludes GST, so it is added at its rate's GST-inclusive value. A printed amount due is then never rewritten: one that isn't that total less paid plus rounding is refused (`ibr-co-16`). With no GST printed, it is the sum of the printed breakdown rows, else the total less a printed net, else G × r / (1 + r) for each GST rate r (1/11 at 10%, 3/23 at 15%), carried to 5 places and rounded half away from zero to the cent, where G is the GST-inclusive value of the items at that rate. With no net printed, it is the total less the GST. With more than one rate and no breakdown printed, each row is its rate's G × r / (1 + r) so rounded, and any cent left over from the GST total goes on the row with the largest G. Net + GST must equal the total exactly (`ibr-co-15`), and the breakdown rows must sum to the GST exactly (`ibr-co-14`). A given GST must be within 0.02 of G × r / (1 + r): the GST total against the sum over the rates, and with more than one rate each printed row against its own. Otherwise the document is refused, with rule `ibt-110` (or `ibt-117` for a row). Each refusal gives both figures. A given GST that passes but differs from that share rounded to the cent gets a `gst_share_differs` warning with both figures, so the caller can check its rounding. The library's own derived rows are not tested. The GST-exclusive line nets, never printed on such a document, are derived and spread a cent at a time over the taxed lines to meet the net, past a cent a line when within 0.02 of their exact sum; lines with no GST keep their nets, and lines that can't meet the net are refused (`ibr-co-13`). No rounding amount (ibt-114) is ever derived; a printed one (cash rounding) is kept.
 
 #### Payment means
 
-A means with an account and no code is written as a credit transfer (`30`), as long as the account has an `id` (ibt-084); without one the means is left out with a `W_NOT_WRITTEN` warning. A `BPAY` entry (`{ code: "BPAY", bpay: { biller_code, crn } }`) is written as [A-NZ Peppol Guidance Note 02](https://github.com/A-NZ-PEPPOL/Guidance-documents/blob/master/GuidanceNote02_Payment_Means_Code.md) shows: code `30`, the CRN as the payment id, the biller code as the account and `BPAY` as the branch. `toJson` reads that shape back as a `BPAY` entry. A means with no code, account or BPAY details is left out with a `W_NOT_WRITTEN` warning.
+A means with an account and no code is written as a credit transfer (`30`). A credit transfer, code `30` or `58` given or derived, needs the account `id` (ibt-084): without one, `toUbl` refuses with `missing_term`. A `BPAY` entry (`{ code: "BPAY", bpay: { biller_code, crn } }`) is written as [A-NZ Peppol Guidance Note 02](https://github.com/A-NZ-PEPPOL/Guidance-documents/blob/master/GuidanceNote02_Payment_Means_Code.md) shows: code `30`, the CRN as the payment id, the biller code as the account and `BPAY` as the branch. An empty or blank biller code (ibt-084) or CRN (ibt-083) is refused with `missing_term`. `toJson` reads that shape back as a `BPAY` entry. A means with no code, account or BPAY details is left out with a `W_NOT_WRITTEN` warning.
 
 #### Payments and carried balances
 
@@ -160,7 +163,7 @@ Some valid tax invoices are very light: a long description of the work, one pric
 - **Totals**: from any two of the GST-exclusive total, the GST and the total, the third is worked out exactly.
 - **"Total includes GST"**: the statement is evidence on `/totals/tax` with `status: "label_only"`, `ext["dev.bookkee"].label: "includes_gst"` and the printed words in `source_text` (`hasIncludesGstStatement` reads it). When the invoice makes it and prints no GST amount, a supplier with a valid ABN has all its lines taxable at 10%, GST-inclusive, and GST is 1/11 of the total, rounded to the cent with halves up (as `@nexustech/au-tax` `fromInclusive`). The warning `gst_derived_inclusive` says so. A supplier with no ABN gets category `O`: with no ABN there is no tax invoice and no GST credit. Mixed lines (some GST-free or exempt) are refused with `gst_split_unknown`; the other lines are never defaulted to `S`. Without the statement, a total alone is refused.
 - **No GST on the page**: evidence `not_found` on `/totals/tax` (looked, not on the document) and no GST total: every line without a category is `O`, GST is 0.00 and the net is the total. With no evidence at all, an absent GST total is unknown, and a total alone is refused (`totals_incomplete`).
-- **A GST label with no amount**: `label_only` on `/totals/tax` without the `includes_gst` label is refused (`gst_amount_unread`).
+- **A GST label with no amount**: `label_only` on `/totals/tax` without the `includes_gst` label is refused (`gst_amount_unread`), and with that reason alone: no `totals_incomplete` or line category refusal for the same missing GST.
 - **Categories**: a line with no GST category gets `S` when the GST is the standard rate of the GST-exclusive total (within a cent), or `O` when GST is printed as zero with no rate. The standard rate is the one rate printed on the invoice. If none is printed, it is 10% for an Australian supplier (a valid ABN) or 15% for a New Zealand one (a valid NZBN, or NZ printed as its country). Anything else is refused (`gst_split_unknown`). A derived category is in `report.derived` (ibt-151), so a check that a GST-registered supplier showed no GST still sees that no category was printed.
 - **No lines**: one line holds the GST-exclusive total: quantity 1, unit `EA`, named after the first sentence of the notes (cut at a word under 100 characters), else "Goods and services as invoiced". The notes stay as the document note.
 - **No invoice number**: the `id` option, else the document's `id`, else `n/a`. Such output is for local validation only, never for sending.
@@ -212,18 +215,21 @@ Each refusal has a `rule`, a `reason`, the JSON `pointers` it's about, and a `ki
 - `invoice_invalid`: the invoice's own arithmetic is wrong, beyond the PINT tolerances. The supplier must fix it.
 - `structural`: something is missing or can't be written. A line has no tax category, an amount has more decimals than the currency allows, or there is no ABN or NZBN for an electronic address.
 
-| `reason`                                                             | `kind`            | When                                                                                                                                      |
-| -------------------------------------------------------------------- | ----------------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
-| `arithmetic`                                                         | `invoice_invalid` | A totals or line net formula fails beyond the PINT tolerance: the supplier's own arithmetic.                                              |
-| `missing_term`                                                       | `structural`      | A required term is missing and can't be derived.                                                                                          |
-| `missing_tax_category`                                               | `structural`      | A line, allowance or charge has no category, and nothing on the document gives one.                                                       |
-| `gst_split_unknown`                                                  | `structural`      | The GST decision table gives no category: a GST amount that isn't 10% of the net, or "includes GST" with GST-free lines. Held for review. |
-| `totals_incomplete`                                                  | `structural`      | Only the total is known, with no "includes GST" statement and no evidence that the page shows no GST. A layout fault.                     |
-| `gst_amount_unread`                                                  | `structural`      | A GST label is on the page but no amount was read beside it. A layout fault.                                                              |
-| `buyer_name_missing`                                                 | `structural`      | No buyer name is printed and no `ownName` is given.                                                                                       |
-| `seller_address_missing`                                             | `structural`      | No ABN or NZBN for the seller's electronic address (ibt-034).                                                                             |
-| `buyer_address_missing`                                              | `structural`      | No ABN for the buyer's electronic address (ibt-049), and no `ownAbn`.                                                                     |
-| `too_many_decimals`, `not_a_decimal`, `invalid_value`, `unsupported` | `structural`      | A value can't be written as it is, or the document type isn't supported.                                                                  |
+| `reason`                                                             | `kind`            | When                                                                                                                                          |
+| -------------------------------------------------------------------- | ----------------- | --------------------------------------------------------------------------------------------------------------------------------------------- |
+| `arithmetic`                                                         | `invoice_invalid` | A totals or line net formula fails beyond the PINT tolerance: the supplier's own arithmetic.                                                  |
+| `missing_term`                                                       | `structural`      | A required term is missing and can't be derived.                                                                                              |
+| `missing_tax_category`                                               | `structural`      | A line, allowance or charge has no category, and nothing on the document gives one.                                                           |
+| `gst_split_unknown`                                                  | `structural`      | The GST decision table gives no category: a GST amount that isn't 10% of the net, or "includes GST" with GST-free lines. Held for review.     |
+| `totals_incomplete`                                                  | `structural`      | Only the total is known, with no "includes GST" statement and no evidence that the page shows no GST. A layout fault.                         |
+| `gst_amount_unread`                                                  | `structural`      | A GST label is on the page but no amount was read beside it. A layout fault.                                                                  |
+| `buyer_name_missing`                                                 | `structural`      | No buyer name is printed and no `ownName` is given.                                                                                           |
+| `seller_address_missing`                                             | `structural`      | No ABN or NZBN for the seller's electronic address (ibt-034).                                                                                 |
+| `buyer_address_missing`                                              | `structural`      | No ABN for the buyer's electronic address (ibt-049), and no `ownAbn`.                                                                         |
+| `too_many_decimals`, `not_a_decimal`, `invalid_value`, `unsupported` | `structural`      | A value can't be written as it is, or the document type isn't supported.                                                                      |
+| `tax_not_gst`                                                        | `structural`      | A line, allowance, charge, tax breakdown row or kept tax subtotal is in a tax other than GST, such as WET or LCT. PINT A-NZ carries GST only. |
+
+A document that mixes category `O` (outside the scope of GST) with any other category is refused with `unsupported`, because PINT A-NZ allows `O` only on its own. The findings name the rules the UBL would fail. Wherever `O` is used, the breakdown must have exactly one `O` row, or the document gets `aligned-ibrp-o-01-aunz`. That includes a document wholly in `O` whose breakdown has two `O` rows. An `O` row beside another row in the breakdown gets `aligned-ibrp-o-11-aunz`. When the breakdown has an `O` row, each line, allowance or charge in another category gets its own finding (`aligned-ibrp-o-12-aunz`, `o-13` or `o-14`) with its pointer. Nothing is moved to another category: that is for the caller to decide.
 
 `toUbl` never rounds an amount, and gives a tax category only from the GST shown, as the GST decision table says.
 
@@ -252,26 +258,50 @@ if (result.ok) {
 }
 ```
 
-`toJson` takes a string or UTF-8 bytes. It reads 1.1.3 and 1.1.4 the same way. Pass `target` to record it in the report, and `id` to set the document's id.
+`toJson` takes a string or UTF-8 bytes. It reads 1.1.3 and 1.1.4 the same way. Pass `target` to record it in the report, and `id` to set the document's id. Pass `currencies`, such as `["AUD"]`, to refuse a document stated in any other currency (`CURRENCY_NOT_ACCEPTED`).
 
-It is tolerant. It warns instead of failing:
+An XML declaration that names an encoding other than UTF-8 is refused with `XML_NOT_WELL_FORMED`: a string has already been decoded, and bytes are read as UTF-8.
 
-- `W_ARITH_TOTAL`: the totals don't add up.
+It is tolerant. It warns instead of failing. A warning that comes from a PINT rule names it in `rule`, such as `ibr-co-15`, so you can filter on that rather than on the text.
+
+- `W_ARITH_TOTAL`: the totals don't add up. Any gap is reported. A gap within the 0.02 that PINT allows (ibr-co-13, ibr-co-15, ibr-co-16) is still valid, and its detail says so.
 - `W_ARITH_LINE`: a line net isn't quantity × price ÷ base quantity + charges − allowances, within 0.02 (aligned-ibrp-053).
 - `W_GST_RATE`: a standard-rated line from an Australian seller isn't at 10%.
-- `W_TAX_CATEGORY`: a tax category PINT A-NZ doesn't use. It's kept as `rate: "other"` with its `code`.
+- `W_TAX_CATEGORY`: a line's tax category PINT A-NZ doesn't use. It's kept as `rate: "other"` with its `code`.
+- `W_TAX_NOT_GST`: a tax subtotal that isn't GST, such as WET or LCT, or one whose category isn't S, Z, E, G or O. Beside a GST breakdown, it's kept as received in `unmapped`, out of `taxes`. When no GST breakdown is printed at all, the breakdown is read into `taxes` as before, and each row is warned. The GST tax total is read wherever it sits. `totals.tax` is copied as printed. When it is the GST rows plus these other taxes, that's not an ibr-co-14 gap. When the document total also includes a tax total of their own, that's not an ibr-co-15 gap. `toUbl` refuses such a document (`tax_not_gst`). A line or document allowance or charge whose tax is in another scheme is warned too, at its `tax/category`.
 - `W_SELF_BILLING`: a self-billed document. It can be read but not written back.
 - `W_PLACEHOLDER_BUYER_REFERENCE`: a buyer reference of `"n/a"`, read as absent.
+- `W_PLACEHOLDER_PAYMENT_TERMS`: payment terms of `"n/a"`, read as absent.
+- `W_BASE_QUANTITY`: a base quantity in a unit other than the quantity's (ibr-088), or one that isn't a decimal above zero (ibr-087). The second is kept as received in `unmapped`.
+- `W_AMOUNT_FORM`: an amount UBL allows but that isn't a plain decimal, such as `+110.00`, `0110.00` or `110.`. It's written plainly (`110.00`, `110`), and the detail gives it as printed.
+- `W_ID_NO_SCHEME`: a seller identifier (`PartyIdentification/ID`) has no `schemeID`. It's kept as received in `unmapped`, not in `supplier.identifiers`, and `path` names it.
+
+A seller's valid ABN is written as its 11 digits (`"ABN 51 100 000 170"` gives `51100000170`). An ABN with a GST branch number, spaced or not, is split into the ABN and an `AU:GST_BRANCH` identifier.
 
 Elements it can't map are kept in `ext["org.peppol"].unmapped`, each as a path and its XML. `toUbl` puts them back where they were. So UBL → JSON → UBL keeps every business term.
 
 Embedded files are listed in `document.attachments` with their SHA-256. Their bytes are in `files`, for you to store.
 
+### Reading the XML yourself
+
+`parseXml` is the reader `toJson` uses, with the same limits and safety checks. It returns a namespace-resolved tree, so you can compare a document before and after a round trip without an XML parser of your own. `childElements`, `textOf` and `attr` walk the tree, and `UBL_NAMESPACES` holds the UBL namespace URIs.
+
+```ts
+import { childElements, parseXml, textOf, UBL_NAMESPACES } from "@nexustech/au-einvoice";
+
+if (result.ok) {
+  const root = parseXml(result.xml);
+  root.local; // "Invoice"
+  const id = childElements(root).find((el) => el.ns === UBL_NAMESPACES.cbc && el.local === "ID");
+  id && textOf(id); // "INV-1004"
+}
+```
+
 ## Validation-only mode
 
 A supplier with no ABN or NZBN can't send on Peppol: there is no seller address (ibt-034). You may still want to check the rest of the invoice. With `validationOnly: true`, `toUbl` writes the UBL without the seller's address (ibt-034) and legal registration (ibt-030). It never writes a placeholder country. When the seller's country isn't known, the seller's postal address holds only what is printed, and is left out when nothing is.
 
-`ignorable` lists the failed assertions a validator may ignore. Each has a `rule`, and may have a `location` prefix. Use `isIgnorableFailure` to test a validator's failure against it. Every other failure stands.
+`ignorable` lists the failed assertions a validator may ignore. Each has a `rule`, and may have a `location` prefix. Use `isIgnorableFailure` to test a validator's failure against it. Or hand the list to the Rust validator, [`nexustech-peppol`](https://crates.io/crates/nexustech-peppol), as it is: `validate_ignoring`, or `peppol-validate --ignore <file>` with the list saved as JSON. Every other failure stands.
 
 ```ts
 import { isIgnorableFailure, toUbl } from "@nexustech/au-einvoice";
@@ -353,6 +383,7 @@ isValidEndpoint("9925", "BE0123456789"); // "unknown"
 | `XML_TOO_LARGE`              | Over `maxBytes` (10 MiB) or `maxElements` (250,000).                                     |
 | `XML_TOO_DEEP`               | Nested deeper than `maxDepth` (64).                                                      |
 | `NOT_INVOICE_OR_CREDIT_NOTE` | The root isn't a UBL 2.1 `Invoice` or `CreditNote`.                                      |
+| `CURRENCY_NOT_ACCEPTED`      | The document currency isn't in the `currencies` option.                                  |
 
 ```ts
 import { PeppolXmlError, toJson } from "@nexustech/au-einvoice";
@@ -391,7 +422,7 @@ The expected results were worked out independently with exact fractions. Two set
 
 Both versions use the same specification id (`urn:peppol:pint:billing-1@aunz-1`), so the UBL `toUbl` writes is the same for both. The target matters to the validator, which runs that version's rules. The test suite converts every official 1.1.3 and 1.1.4 example, and checks that each comes back with the same business terms.
 
-Invoices and credit notes are supported. Self-billing, orders and despatch advice are not.
+Invoices and credit notes are supported. Self-billing, orders and despatch advice are not: `toUbl` refuses a self-billed type code (389, 261, 527) as `unsupported`, and any other type code that PINT A-NZ does not allow on an `Invoice` or `CreditNote` as `invalid_value` (ibr-cl-01).
 
 ## Sources
 
