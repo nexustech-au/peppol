@@ -77,12 +77,14 @@ function sumOf(items: AllowanceCharge[], kind: AllowanceCharge["kind"]): Decimal
 /**
  * Check the totals formulas of a document. `lineNets` are the line nets to
  * use (toUbl passes GST-exclusive nets it derived); `lines` is the ibt-106 to
- * use. Only formulas whose terms are all present are checked.
+ * use. Only formulas whose terms are all present are checked. `slack` is the
+ * gap allowed in ibr-co-13, ibr-co-15 and ibr-co-16: PINT's 0.02 by default.
  */
 export function checkArithmetic(
   doc: BookkeeDocument,
   lineNets: readonly (Decimal | undefined)[],
   linesTotal: Decimal | undefined,
+  slack: Decimal = CENTS_2,
 ): ArithmeticFailure[] {
   const failures: ArithmeticFailure[] = [];
   const t = doc.totals ?? {};
@@ -124,7 +126,7 @@ export function checkArithmetic(
   const base = linesTotal ?? (allNets ? sumNets : undefined);
   if (net !== undefined && base !== undefined) {
     const expected = add(subtract(base, allowances), charges);
-    if (!within(net, expected, CENTS_2))
+    if (!within(net, expected, slack))
       fail("ibr-co-13", ["/totals/net", "/totals/lines"], expected, t.net as string);
   }
   const tax = dec(t.tax);
@@ -138,7 +140,7 @@ export function checkArithmetic(
   const total = dec(t.total);
   if (total !== undefined && net !== undefined && tax !== undefined) {
     const expected = add(net, tax);
-    if (!within(total, expected, CENTS_2))
+    if (!within(total, expected, slack))
       fail(
         "ibr-co-15",
         ["/totals/total", "/totals/net", "/totals/tax"],
@@ -149,7 +151,7 @@ export function checkArithmetic(
   const due = dec(t.due);
   if (due !== undefined && total !== undefined) {
     const expected = add(subtract(total, dec(t.paid) ?? ZERO), dec(t.rounding) ?? ZERO);
-    if (!within(due, expected, CENTS_2))
+    if (!within(due, expected, slack))
       fail("ibr-co-16", ["/totals/due", "/totals/total"], expected, t.due as string);
   }
 
