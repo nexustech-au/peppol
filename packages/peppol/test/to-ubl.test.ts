@@ -1035,6 +1035,28 @@ describe("derivations", () => {
       }),
     );
     expect(amountOf(rowOnly, "TaxInclusiveAmount")).toBe("10.05");
+    // Net and GST printed but no total: the total is the lines' 10.05, never
+    // net + GST, so 9.14 + 0.90 and 9.16 + 0.91 are refused.
+    for (const [net, tax, sumOf] of [
+      ["9.14", "0.90", "10.04"],
+      ["9.16", "0.91", "10.07"],
+    ]) {
+      const out = refused(inclusiveDoc(three, { net, tax }));
+      expect(rules(out)).toContain("ibr-co-15:arithmetic");
+      expect(out.refusals.find((x) => x.rule === "ibr-co-15")?.message).toContain(sumOf);
+      expect(out.refusals.find((x) => x.rule === "ibr-co-15")?.message).toContain("10.05");
+    }
+    // A printed amount due is never rewritten: one that isn't the derived total
+    // is refused (ibr-co-16); one that is, is written as given.
+    const dueOff = refused(inclusiveDoc(three, { net: "9.14", tax: "0.91", due: "10.04" }));
+    expect(rules(dueOff)).toEqual(["ibr-co-16:arithmetic"]);
+    expect(dueOff.refusals[0]?.message).toContain("10.04");
+    expect(dueOff.refusals[0]?.message).toContain("10.05");
+    const dueOk = ok(inclusiveDoc(three, { net: "9.14", tax: "0.91", due: "10.05" }));
+    expect(amountOf(dueOk, "PayableAmount")).toBe("10.05");
+    expect(valuesOf(dueOk, "ibt-112")).toEqual(["10.05"]);
+    expect(valuesOf(dueOk, "ibt-115")).toEqual([]);
+    expect(dueOk.report.warnings.map((w) => w.code)).not.toContain("balance_carried");
     for (const r of [noTotal, taxOnly, netOnly, none, rowOnly])
       expect(r.xml).not.toContain("PayableRoundingAmount");
   });

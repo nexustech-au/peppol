@@ -784,7 +784,14 @@ function minimalOf(
       tax = difference;
       set("tax", tax, "ibt-110", "The total less the GST-exclusive total");
     }
-  } else if (total === undefined && net !== undefined && tax !== undefined) {
+  } else if (
+    total === undefined &&
+    net !== undefined &&
+    tax !== undefined &&
+    // GST-inclusive lines give the total themselves: never net + GST, which
+    // could contradict the line amounts.
+    !(totals.prices_include_tax === true && lines.length > 0)
+  ) {
     total = add(net, tax);
     set("total", total, "ibt-112", "The GST-exclusive total plus the GST");
   }
@@ -1799,9 +1806,12 @@ export function toUbl(
         "/totals/paid",
       );
     } else if (
-      label === "balance_carried" ||
-      label === "payment" ||
-      (label === undefined && compare(printedDue, payable) > 0)
+      // A GST-inclusive total derived from the lines: a printed amount due is a
+      // given figure, tested below and never rewritten.
+      inclusive?.totalDerived !== true &&
+      (label === "balance_carried" ||
+        label === "payment" ||
+        (label === undefined && compare(printedDue, payable) > 0))
     ) {
       dueText = format(round(payable, 2));
       extraNotes.push(`Amount due as printed: ${t.due}`);
@@ -1815,6 +1825,18 @@ export function toUbl(
         "balance_carried",
         `The printed amount due (${t.due}) carries a balance from outside this invoice; it is kept as a note`,
         "/totals/due",
+      );
+    }
+  }
+  if (inclusive?.totalDerived === true && printedDue !== undefined && totalD !== undefined) {
+    const expected = add(subtract(totalD, dec(paidText) ?? ZERO), dec(roundingText) ?? ZERO);
+    if (compare(printedDue, expected) !== 0) {
+      exact.add("ibr-co-16");
+      refuse(
+        "ibr-co-16",
+        "arithmetic",
+        ["/totals/due", "/totals/total"],
+        `The amount due is ${t.due}; the total derived from the GST-inclusive lines less paid plus rounding is ${format(expected)}`,
       );
     }
   }
