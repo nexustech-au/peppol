@@ -252,7 +252,9 @@ if (result.ok) {
 }
 ```
 
-`toJson` takes a string or UTF-8 bytes. Either way, an XML declaration that names an encoding other than UTF-8 is refused with `XML_NOT_WELL_FORMED`, because a string has already been decoded and bytes are read as UTF-8. It reads 1.1.3 and 1.1.4 the same way. Pass `target` to record it in the report, and `id` to set the document's id.
+`toJson` takes a string or UTF-8 bytes. It reads 1.1.3 and 1.1.4 the same way. Pass `target` to record it in the report, and `id` to set the document's id.
+
+An XML declaration that names an encoding other than UTF-8 is refused with `XML_NOT_WELL_FORMED`: a string has already been decoded, and bytes are read as UTF-8.
 
 It is tolerant. It warns instead of failing:
 
