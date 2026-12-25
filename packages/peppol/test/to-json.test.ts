@@ -4,7 +4,7 @@
  */
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
-import type { BookkeeDocument } from "../src/document";
+import type { BookkeeDocument, TaxBreakdown } from "../src/document";
 import { PeppolXmlError } from "../src/errors";
 import { toJson } from "../src/to-json";
 import { type ToUblResult, toUbl } from "../src/to-ubl";
@@ -418,6 +418,7 @@ describe("toJson maps the document", () => {
     expect(toJson(xml).report.warnings).toEqual([
       {
         code: "W_ARITH_TOTAL",
+        rule: "ibr-co-15",
         detail:
           "[ibr-co-15] /totals/total is 197.90; the formula gives 197.89 (within the rule's 0.02 tolerance)",
         pointer: "/totals/total",
@@ -557,6 +558,122 @@ describe("toJson maps the document", () => {
     expect(toJson(blank, { currencies: ["AUD"] }).document).not.toHaveProperty("currency");
   });
 
+  describe("taxes other than GST", () => {
+    const WET =
+      '<cac:TaxSubtotal><cbc:TaxableAmount currencyID="AUD">179.90</cbc:TaxableAmount>' +
+      '<cbc:TaxAmount currencyID="AUD">29.00</cbc:TaxAmount><cac:TaxCategory><cbc:ID>S</cbc:ID>' +
+      "<cbc:Percent>29</cbc:Percent><cac:TaxScheme><cbc:ID>WET</cbc:ID></cac:TaxScheme></cac:TaxCategory></cac:TaxSubtotal>";
+    const GST_ROW: TaxBreakdown = {
+      category: "GST",
+      rate: "standard",
+      percent: "10",
+      base: "179.90",
+      amount: "17.99",
+    };
+    const total = (xml: string, amount: string) =>
+      edit(
+        edit(xml, ">197.89</cbc:TaxInclusiveAmount>", `>${amount}</cbc:TaxInclusiveAmount>`),
+        ">197.89</cbc:PayableAmount>",
+        `>${amount}</cbc:PayableAmount>`,
+      );
+
+    test("a WET subtotal in the GST tax total is kept out of the GST taxes and sums", () => {
+      const xml = total(
+        edit(
+          edit(
+            INVOICE,
+            '<cbc:TaxAmount currencyID="AUD">17.99</cbc:TaxAmount>',
+            '<cbc:TaxAmount currencyID="AUD">46.99</cbc:TaxAmount>',
+          ),
+          "</cac:TaxSubtotal>",
+          `</cac:TaxSubtotal>${WET}`,
+        ),
+        "226.89",
+      );
+      const { document, report } = toJson(xml);
+      expect(document.taxes).toEqual([GST_ROW]);
+      // The printed tax total is copied as printed; it is the GST rows plus the WET, so no ibr-co-14.
+      expect(document.totals?.tax).toBe("46.99");
+      const path = "/Invoice/cac:TaxTotal[1]/cac:TaxSubtotal[2]";
+      expect(document.ext?.["org.peppol"]?.unmapped?.map((u) => u.path)).toEqual([path]);
+      expect(report.warnings).toEqual([
+        {
+          code: "W_TAX_NOT_GST",
+          detail:
+            "A WET subtotal in category S of 29.00 is not GST: kept as received, out of the GST taxes",
+          pointer: "/taxes",
+          path,
+        },
+      ]);
+      // A tax total that is neither the GST rows nor the GST rows and the others still fails ibr-co-14.
+      const off = edit(xml, ">46.99</cbc:TaxAmount>", ">47.99</cbc:TaxAmount>");
+      expect(toJson(off).report.warnings.map((w) => w.rule)).toContain("ibr-co-14");
+    });
+
+    test("the GST tax total is read wherever it sits", () => {
+      const xml = edit(
+        INVOICE,
+        "<cac:TaxTotal>",
+        `<cac:TaxTotal><cbc:TaxAmount currencyID="AUD">29.00</cbc:TaxAmount>${WET}</cac:TaxTotal><cac:TaxTotal>`,
+      );
+      const { document, report } = toJson(xml);
+      expect(document.taxes).toEqual([GST_ROW]);
+      expect(document.totals?.tax).toBe("17.99");
+      expect(document.ext?.["org.peppol"]?.unmapped?.map((u) => u.path)).toEqual([
+        "/Invoice/cac:TaxTotal[1]",
+      ]);
+      expect(report.warnings.map((w) => [w.code, w.path])).toEqual([
+        ["W_TAX_NOT_GST", "/Invoice/cac:TaxTotal[1]/cac:TaxSubtotal[1]"],
+      ]);
+    });
+
+    test("a category PINT A-NZ doesn't use, and a tax total with none of GST, are kept as received", () => {
+      const k = INVOICE.replace(
+        /(<cac:TaxSubtotal>[\s\S]*?<cac:TaxCategory>\s*<cbc:ID>)S</,
+        "$1K<",
+      );
+      const { document, report } = toJson(k);
+      expect(document.taxes).toBeUndefined();
+      expect(document.totals?.tax).toBeUndefined();
+      expect(document.ext?.["org.peppol"]?.unmapped?.map((u) => u.path)).toEqual([
+        "/Invoice/cac:TaxTotal[1]",
+      ]);
+      expect(report.warnings).toContainEqual({
+        code: "W_TAX_NOT_GST",
+        detail:
+          "A GST subtotal in category K of 17.99 is not GST: kept as received, out of the GST taxes",
+        pointer: "/taxes",
+        path: "/Invoice/cac:TaxTotal[1]/cac:TaxSubtotal[1]",
+      });
+      // A tax total with no breakdown, in the document currency, is still the one read.
+      const bare = INVOICE.replace(/<cac:TaxSubtotal>[\s\S]*<\/cac:TaxSubtotal>/, "");
+      expect(toJson(bare).document.totals?.tax).toBe("17.99");
+    });
+  });
+
+  test("warnings from a PINT rule name it in rule", () => {
+    const line = toJson(edit(INVOICE, ">89.95</cbc:PriceAmount>", ">89.97</cbc:PriceAmount>"));
+    expect(line.report.warnings.map((w) => [w.code, w.rule])).toEqual([
+      ["W_ARITH_LINE", "aligned-ibrp-053"],
+    ]);
+    const totalGap = toJson(
+      edit(INVOICE, ">197.89</cbc:PayableAmount>", ">198.89</cbc:PayableAmount>"),
+    );
+    expect(totalGap.report.warnings.map((w) => [w.code, w.rule])).toEqual([
+      ["W_ARITH_TOTAL", "ibr-co-16"],
+    ]);
+    // A warning that comes from no PINT rule has none.
+    const placeholder = toJson(
+      edit(
+        INVOICE,
+        "</cac:PaymentMeans>",
+        "</cac:PaymentMeans><cac:PaymentTerms><cbc:Note>n/a</cbc:Note></cac:PaymentTerms>",
+      ),
+    );
+    expect(placeholder.report.warnings.map((w) => w.code)).toEqual(["W_PLACEHOLDER_PAYMENT_TERMS"]);
+    expect(placeholder.report.warnings[0]).not.toHaveProperty("rule");
+  });
+
   test("is pure: the same input gives the same output", () => {
     expect(JSON.stringify(toJson(INVOICE))).toBe(JSON.stringify(toJson(INVOICE)));
   });
@@ -603,6 +720,7 @@ describe("toJson: base quantity and line nets", () => {
       expect(report.warnings).toEqual([
         {
           code: "W_BASE_QUANTITY",
+          rule: "ibr-087",
           detail: `[ibr-087] The base quantity "${base}" is not a decimal above zero: kept as received`,
           pointer: "/lines/0",
           path,
@@ -625,6 +743,7 @@ describe("toJson: base quantity and line nets", () => {
     expect(report.warnings).toEqual([
       {
         code: "W_BASE_QUANTITY",
+        rule: "ibr-088",
         detail: "[ibr-088] The base quantity's unit KGM is not the quantity's unit EA",
         pointer: "/lines/0/base_unit_code",
       },
