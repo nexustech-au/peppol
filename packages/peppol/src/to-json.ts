@@ -615,18 +615,19 @@ function partyOf(
   const identifiers: PartyIdentifier[] = [];
   for (const pi of r.all(el, cac("PartyIdentification"))) {
     const idEl = r.one(pi, cbc("ID"));
-    // A buyer's id with no scheme is the seller-assigned one (ibt-046); a seller's is kept as received.
-    if (role === "supplier" && idEl !== undefined && r.peekAttr(idEl, "schemeID") === undefined) {
+    // No scheme (or a blank one): a buyer's id is the seller-assigned one (ibt-046);
+    // a seller's is kept as received.
+    const noScheme = (r.peekAttr(idEl, "schemeID") ?? "").trim() === "";
+    if (role === "supplier" && idEl !== undefined && noScheme) {
       if (textOf(idEl).trim() !== "") unschemed.push(pi);
       continue;
     }
     const value = r.value(idEl);
     if (value === undefined) continue;
-    const scheme = r.attr(idEl, "schemeID");
     identifiers.push(
-      scheme === undefined
+      noScheme
         ? { scheme: "seller_assigned", value }
-        : { scheme: bookkeeScheme(scheme, value), value },
+        : { scheme: bookkeeScheme(r.attr(idEl, "schemeID") as string, value), value },
     );
   }
   const address = addressOf(r, r.one(el, cac("PostalAddress")));

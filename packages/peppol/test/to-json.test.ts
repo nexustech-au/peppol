@@ -355,6 +355,28 @@ describe("toJson maps the document", () => {
     );
   });
 
+  test("a blank schemeID counts as none", () => {
+    const xml = edit(
+      INVOICE,
+      '<cbc:EndpointID schemeID="0151">51824753556</cbc:EndpointID>',
+      '<cbc:EndpointID schemeID="0151">51824753556</cbc:EndpointID>' +
+        '<cac:PartyIdentification><cbc:ID schemeID=" ">SUP-0042</cbc:ID></cac:PartyIdentification>',
+    );
+    const { document, report } = toJson(xml);
+    expect(document.supplier?.identifiers?.filter((i) => i.legal !== true)).toEqual([]);
+    expect(report.warnings.map((w) => w.code)).toEqual(["W_ID_NO_SCHEME"]);
+    expect(document.ext?.["org.peppol"]?.unmapped?.[0]?.xml).toContain('schemeID=" "');
+    const buyer = edit(
+      INVOICE,
+      /(<cac:AccountingCustomerParty>\s*<cac:Party>\s*<cbc:EndpointID[^>]*>[^<]*<\/cbc:EndpointID>)/,
+      '$1<cac:PartyIdentification><cbc:ID schemeID="">CUST-7</cbc:ID></cac:PartyIdentification>',
+    );
+    expect(toJson(buyer).document.buyer?.identifiers).toContainEqual({
+      scheme: "seller_assigned",
+      value: "CUST-7",
+    });
+  });
+
   test("a buyer identifier with no schemeID is still the seller-assigned one", () => {
     const xml = edit(
       INVOICE,
@@ -381,7 +403,8 @@ describe("toJson maps the document", () => {
       }
       warned += report.warnings.filter((w) => w.code === "W_ID_NO_SCHEME").length;
     }
-    expect(warned).toBeGreaterThan(0);
+    // Every 1.1.3 and 1.1.4 AU seller example that prints its id with no scheme: one each.
+    expect(warned).toBe(24);
   });
 
   test("is pure: the same input gives the same output", () => {
