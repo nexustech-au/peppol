@@ -160,7 +160,7 @@ Some valid tax invoices are very light: a long description of the work, one pric
 - **Totals**: from any two of the GST-exclusive total, the GST and the total, the third is worked out exactly.
 - **"Total includes GST"**: the statement is evidence on `/totals/tax` with `status: "label_only"`, `ext["dev.bookkee"].label: "includes_gst"` and the printed words in `source_text` (`hasIncludesGstStatement` reads it). When the invoice makes it and prints no GST amount, a supplier with a valid ABN has all its lines taxable at 10%, GST-inclusive, and GST is 1/11 of the total, rounded to the cent with halves up (as `@nexustech/au-tax` `fromInclusive`). The warning `gst_derived_inclusive` says so. A supplier with no ABN gets category `O`: with no ABN there is no tax invoice and no GST credit. Mixed lines (some GST-free or exempt) are refused with `gst_split_unknown`; the other lines are never defaulted to `S`. Without the statement, a total alone is refused.
 - **No GST on the page**: evidence `not_found` on `/totals/tax` (looked, not on the document) and no GST total: every line without a category is `O`, GST is 0.00 and the net is the total. With no evidence at all, an absent GST total is unknown, and a total alone is refused (`totals_incomplete`).
-- **A GST label with no amount**: `label_only` on `/totals/tax` without the `includes_gst` label is refused (`gst_amount_unread`).
+- **A GST label with no amount**: `label_only` on `/totals/tax` without the `includes_gst` label is refused (`gst_amount_unread`), and with that reason alone: no `totals_incomplete` or line category refusal for the same missing GST.
 - **Categories**: a line with no GST category gets `S` when the GST is the standard rate of the GST-exclusive total (within a cent), or `O` when GST is printed as zero with no rate. The standard rate is the one rate printed on the invoice. If none is printed, it is 10% for an Australian supplier (a valid ABN) or 15% for a New Zealand one (a valid NZBN, or NZ printed as its country). Anything else is refused (`gst_split_unknown`). A derived category is in `report.derived` (ibt-151), so a check that a GST-registered supplier showed no GST still sees that no category was printed.
 - **No lines**: one line holds the GST-exclusive total: quantity 1, unit `EA`, named after the first sentence of the notes (cut at a word under 100 characters), else "Goods and services as invoiced". The notes stay as the document note.
 - **No invoice number**: the `id` option, else the document's `id`, else `n/a`. Such output is for local validation only, never for sending.
@@ -391,7 +391,7 @@ The expected results were worked out independently with exact fractions. Two set
 
 Both versions use the same specification id (`urn:peppol:pint:billing-1@aunz-1`), so the UBL `toUbl` writes is the same for both. The target matters to the validator, which runs that version's rules. The test suite converts every official 1.1.3 and 1.1.4 example, and checks that each comes back with the same business terms.
 
-Invoices and credit notes are supported. Self-billing, orders and despatch advice are not.
+Invoices and credit notes are supported. Self-billing, orders and despatch advice are not: `toUbl` refuses a self-billed type code (389, 261, 527) as `unsupported`, and any other type code that PINT A-NZ does not allow on an `Invoice` or `CreditNote` as `invalid_value` (ibr-cl-01).
 
 ## Sources
 

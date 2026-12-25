@@ -595,8 +595,10 @@ function minimalOf(
     }
   }
   // A GST label with no amount, or a page that shows no GST.
+  let unread = false;
   if (totals.tax === undefined && printedTaxes.length === 0 && !statement) {
     if (gstAmountUnread(doc)) {
+      unread = true;
       refuse(
         "ibt-110",
         "gst_amount_unread",
@@ -661,8 +663,9 @@ function minimalOf(
     printedTaxes.length === 0
   ) {
     const difference = subtract(total, net);
-    if (mixed) {
-      // Marked lines beside unmarked ones are already held: the GST stays unknown.
+    if (mixed || unread) {
+      // Already refused (held for review, or a GST label with no amount read
+      // beside it): the GST stays unknown.
     } else if (netFromLines && !statement && compare(difference, ZERO_CENTS) === 0) {
       // Line nets that add up to the total, with no GST printed: an unread GST is
       // unknown, not none. Only the layout's not_found says the page shows no GST.
@@ -850,6 +853,17 @@ function isNzSupplier(party: Party | undefined): boolean {
   return nzbnOf(party) !== undefined || party?.address?.country === "NZ";
 }
 
+/** The type codes ibr-cl-01 allows on an `Invoice` (PINT A-NZ 1.1.3 and 1.1.4). */
+const INVOICE_CODES: ReadonlySet<string> = new Set(
+  "71 80 82 84 102 218 219 331 380 382 383 386 388 393 395 480 553 575 623 780 817 870 875 876 877".split(
+    " ",
+  ),
+);
+/** The type codes ibr-cl-01 allows on a `CreditNote`. */
+const CREDIT_NOTE_CODES: ReadonlySet<string> = new Set(["81", "83", "381", "396", "532"]);
+/** Self-billed invoice (389), credit note (261) and debit note (527). */
+const SELF_BILLED_CODES: ReadonlySet<string> = new Set(["261", "389", "527"]);
+
 /** UNCL4461 credit transfer codes, which need a payment account id (ibt-084). */
 const CREDIT_TRANSFER: ReadonlySet<string> = new Set(["30", "58"]);
 
@@ -981,6 +995,25 @@ export function toUbl(
   }
   const isCreditNote =
     doc.type === "credit_note" || (typeCode !== undefined && CREDIT_NOTE_TYPE_CODES.has(typeCode));
+  // ibr-cl-01: only these type codes pass, per root.
+  if (typeCode !== undefined) {
+    const code = typeCode.trim();
+    if (SELF_BILLED_CODES.has(code)) {
+      refuse(
+        "ibt-003",
+        "unsupported",
+        ["/ext/org.peppol/typeCode"],
+        `Type code ${code} is self-billed; self-billed documents are received only, never written`,
+      );
+    } else if (!(isCreditNote ? CREDIT_NOTE_CODES : INVOICE_CODES).has(code)) {
+      refuse(
+        "ibr-cl-01",
+        "invalid_value",
+        ["/ext/org.peppol/typeCode"],
+        `Type code ${code} is not a PINT A-NZ ${isCreditNote ? "credit note" : "invoice"} type code`,
+      );
+    }
+  }
   if (doc.type === "credit_note" && (doc.preceding ?? []).length === 0) {
     warn(
       "W_NO_PRECEDING",
@@ -1840,7 +1873,9 @@ export function toUbl(
   ) {
     const follows = new Set(["ibg-25", "ibg-23", "ibt-109", "ibt-112"]);
     // With the GST unknown, no line's category can be decided either.
-    const gstUnknown = refusals.some((r) => r.reason === "totals_incomplete");
+    const gstUnknown = refusals.some(
+      (r) => r.reason === "totals_incomplete" || r.reason === "gst_amount_unread",
+    );
     const kept = refusals.filter(
       (r) =>
         !(r.reason === "missing_term" && follows.has(r.rule)) &&
