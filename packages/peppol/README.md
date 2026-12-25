@@ -108,7 +108,7 @@ if (result.ok) {
 | Countries (ibt-040, ibt-055)          | The ABN (AU) or NZBN (NZ) the party is keyed by, over a printed country, with a `W_COUNTRY` warning if they differ. |
 | Buyer name (ibt-044)                  | The `ownName` option.                                                                                               |
 | Buyer reference (ibt-010)             | `"n/a"` when there is neither a buyer reference nor a purchase order. `toJson` reads `"n/a"` as absent.             |
-| Payment terms (ibt-020)               | `"n/a"` on an invoice with an amount due and no due date or terms. `toJson` reads `"n/a"` as absent.                |
+| Payment terms (ibt-020)               | `"n/a"` on an invoice with an amount due and no due date or terms. `toJson` keeps `"n/a"` as given.                 |
 | Payment means code (ibt-081)          | `30` (credit transfer) for an account with an id and no code.                                                       |
 | Note (ibt-022)                        | Several notes, joined with a blank line.                                                                            |
 | Line id (ibt-126)                     | The line's position.                                                                                                |
@@ -262,17 +262,15 @@ An XML declaration that names an encoding other than UTF-8 is refused with `XML_
 
 It is tolerant. It warns instead of failing. A warning that comes from a PINT rule names it in `rule`, such as `ibr-co-15`, so you can filter on that rather than on the text.
 
-- `W_ARITH_TOTAL`: the totals don't add up. Any gap is reported. A gap within the 0.02 that PINT allows (ibr-co-13, ibr-co-15, ibr-co-16) is still valid, and its detail says so.
+- `W_ARITH_TOTAL`: the totals don't add up. Any gap is reported.
 - `W_ARITH_LINE`: a line net isn't quantity × price ÷ base quantity + charges − allowances, within 0.02 (aligned-ibrp-053).
 - `W_GST_RATE`: a standard-rated line from an Australian seller isn't at 10%.
 - `W_TAX_CATEGORY`: a line's tax category PINT A-NZ doesn't use. It's kept as `rate: "other"` with its `code`.
 - `W_TAX_NOT_GST`: a tax subtotal that isn't GST, such as WET or LCT, or one whose category isn't S, Z, E, G or O. Beside a GST breakdown, it's kept as received in `unmapped`, out of `taxes`. When no GST breakdown is printed at all, the breakdown is read into `taxes` as before, and each row is warned. The GST tax total is read wherever it sits. `totals.tax` is copied as printed. When it is the GST rows plus these other taxes, that's not an ibr-co-14 gap. When the document total also includes a tax total of their own, that's not an ibr-co-15 gap. `toUbl` refuses such a document (`tax_not_gst`). A line or document allowance or charge whose tax is in another scheme is warned too, at its `tax/category`.
 - `W_SELF_BILLING`: a self-billed document. It can be read but not written back.
 - `W_PLACEHOLDER_BUYER_REFERENCE`: a buyer reference of `"n/a"`, read as absent.
-- `W_PLACEHOLDER_PAYMENT_TERMS`: payment terms of `"n/a"`, read as absent.
 - `W_BASE_QUANTITY`: a base quantity in a unit other than the quantity's (ibr-088), or one that isn't a decimal above zero (ibr-087). The second is kept as received in `unmapped`.
 - `W_AMOUNT_FORM`: an amount UBL allows but that isn't a plain decimal, such as `+110.00`, `0110.00` or `110.`. It's written plainly (`110.00`, `110`), and the detail gives it as printed.
-- `W_ID_NO_SCHEME`: a seller identifier (`PartyIdentification/ID`) has no `schemeID`. It's kept as received in `unmapped`, not in `supplier.identifiers`, and `path` names it.
 
 A seller's valid ABN is written as its 11 digits (`"ABN 51 100 000 170"` gives `51100000170`). An ABN with a GST branch number, spaced or not, is split into the ABN and an `AU:GST_BRANCH` identifier.
 

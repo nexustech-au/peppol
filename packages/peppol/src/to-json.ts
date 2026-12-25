@@ -358,19 +358,15 @@ export function toJson(xml: string | Uint8Array, options: ToJsonOptions = {}): T
     ...(f.name === undefined ? {} : { name: f.name }),
   }));
 
-  // Seller identifiers printed with no scheme: kept as received (unmapped), warned once paths are final.
-  const unschemed: XmlElement[] = [];
   const supplier = partyOf(
     r,
     r.one(r.one(root, cac("AccountingSupplierParty")), cac("Party")),
     "supplier",
-    unschemed,
   );
   const buyer = partyOf(
     r,
     r.one(r.one(root, cac("AccountingCustomerParty")), cac("Party")),
     "buyer",
-    unschemed,
   );
   const sellerAssigned = buyer?.identifiers?.find((id) => id.scheme === "seller_assigned");
   references.customer_account = sellerAssigned?.value;
@@ -424,15 +420,7 @@ export function toJson(xml: string | Uint8Array, options: ToJsonOptions = {}): T
     }
     means.push(entry);
   });
-  let terms = r.get(r.one(root, cac("PaymentTerms")), cbc("Note"));
-  if (terms === "n/a") {
-    terms = undefined;
-    warn(
-      "W_PLACEHOLDER_PAYMENT_TERMS",
-      'The payment terms (ibt-020) are "n/a", a placeholder: read as absent',
-      "/payment/terms",
-    );
-  }
+  const terms = r.get(r.one(root, cac("PaymentTerms")), cbc("Note"));
   const payment = tidy({
     terms,
     reference,
@@ -691,17 +679,13 @@ export function toJson(xml: string | Uint8Array, options: ToJsonOptions = {}): T
     printedTotal !== null &&
     printedTotal !== undefined &&
     compare(printedTotal, add(add(printedNet, printedTax), sum(otherOutside as Decimal[]))) === 0;
-  const failures = checkArithmetic(document, nets, linesTotal);
   for (const failure of checkArithmetic(document, nets, linesTotal, ZERO)) {
     if (failure.rule === "ibr-co-14" && taxHoldsWithOthers) continue;
     if (failure.rule === "ibr-co-15" && totalHoldsWithOthers) continue;
-    const tolerated = !failures.some(
-      (f) => f.rule === failure.rule && f.pointers[0] === failure.pointers[0],
-    );
     report.warnings.push({
       code: "W_ARITH_TOTAL",
       rule: failure.rule,
-      detail: `[${failure.rule}] ${failure.message}${tolerated ? " (within the rule's 0.02 tolerance)" : ""}`,
+      detail: `[${failure.rule}] ${failure.message}`,
       pointer: failure.pointers[0] as string,
     });
   }
@@ -751,15 +735,6 @@ export function toJson(xml: string | Uint8Array, options: ToJsonOptions = {}): T
     report.warnings.push({
       code: "W_AMOUNT_FORM",
       detail: `The amount "${printed}" is not a plain decimal: written as ${value}`,
-      path: pathOf(r, el),
-    });
-  }
-
-  for (const el of unschemed) {
-    report.warnings.push({
-      code: "W_ID_NO_SCHEME",
-      detail: "A seller identifier has no schemeID: kept as received, not as an identifier",
-      pointer: "/supplier/identifiers",
       path: pathOf(r, el),
     });
   }
@@ -844,7 +819,6 @@ function partyOf(
   r: Reader,
   el: XmlElement | undefined,
   role: "supplier" | "buyer",
-  unschemed: XmlElement[],
 ): Party | undefined {
   if (el === undefined) return undefined;
   const endpointEl = r.one(el, cbc("EndpointID"));
@@ -854,18 +828,16 @@ function partyOf(
   for (const pi of r.all(el, cac("PartyIdentification"))) {
     const idEl = r.one(pi, cbc("ID"));
     // No scheme (or a blank one): a buyer's id is the seller-assigned one (ibt-046);
-    // a seller's is kept as received.
+    // a seller's is kept with no scheme. A blank schemeID isn't read, so it's kept as received.
     const noScheme = (r.peekAttr(idEl, "schemeID") ?? "").trim() === "";
-    if (role === "supplier" && idEl !== undefined && noScheme) {
-      if (textOf(idEl).trim() !== "") unschemed.push(pi);
-      continue;
-    }
     const value = r.value(idEl);
     if (value === undefined) continue;
     identifiers.push(
-      noScheme
-        ? { scheme: "seller_assigned", value }
-        : { scheme: bookkeeScheme(r.attr(idEl, "schemeID") as string, value), value },
+      !noScheme
+        ? { scheme: bookkeeScheme(r.attr(idEl, "schemeID") as string, value), value }
+        : role === "buyer"
+          ? { scheme: "seller_assigned", value }
+          : { value },
     );
   }
   const address = addressOf(r, r.one(el, cac("PostalAddress")));

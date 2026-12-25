@@ -315,7 +315,7 @@ describe("toJson maps the document", () => {
     expect(back.xml).toContain(">x</ns1:Extra>");
   });
 
-  test("a seller identifier with no schemeID is kept as received, with a warning", () => {
+  test("a seller identifier with no schemeID is an identifier with no scheme, with no warning", () => {
     const xml = edit(
       INVOICE,
       '<cbc:EndpointID schemeID="0151">51824753556</cbc:EndpointID>',
@@ -324,40 +324,23 @@ describe("toJson maps the document", () => {
         '<cac:PartyIdentification><cbc:ID schemeID="0151">51100000170</cbc:ID></cac:PartyIdentification>',
     );
     const { document, report } = toJson(xml);
-    const path = "/Invoice/cac:AccountingSupplierParty[1]/cac:Party[1]/cac:PartyIdentification[1]";
     expect(document.supplier?.identifiers?.filter((i) => i.legal !== true)).toEqual([
+      { value: "SUP-0042" },
       { scheme: "AU:ABN", value: "51100000170" },
     ]);
-    const unmapped = document.ext?.["org.peppol"]?.unmapped ?? [];
-    expect(unmapped.map((u) => u.path)).toEqual([path]);
-    expect(unmapped[0]?.xml).toMatch(/^<cac:PartyIdentification [^>]*><cbc:ID>SUP-0042<\/cbc:ID>/);
-    expect(report.warnings).toEqual([
-      {
-        code: "W_ID_NO_SCHEME",
-        detail: "A seller identifier has no schemeID: kept as received, not as an identifier",
-        pointer: "/supplier/identifiers",
-        path,
-      },
-    ]);
-    expect(report.preserved_unmapped).toBe(1);
-    // toUbl writes it back unchanged, beside the mapped one.
+    expect(document.ext?.["org.peppol"]?.unmapped).toBeUndefined();
+    expect(report.warnings).toEqual([]);
+    // toUbl writes it back with no scheme, beside the other.
     const back = toUbl(document, { target: "pint-aunz@1.1.4" }) as ToUblResult;
     expect(back.ok).toBe(true);
     expect(back.xml).toMatch(
       /<cac:PartyIdentification>\s*<cbc:ID>SUP-0042<\/cbc:ID>\s*<\/cac:PartyIdentification>/,
     );
     expect(back.xml).toContain('<cbc:ID schemeID="0151">51100000170</cbc:ID>');
-    expect(back.report.warnings.map((w) => w.code)).not.toContain("W_NOT_WRITTEN");
-    // Read again, the same terms come back. toUbl appends kept fragments after the mapped
-    // siblings, so the fragment's index among its siblings can change; the terms don't.
-    const again = toJson(back.xml).document;
-    expect(again.supplier).toEqual(document.supplier);
-    expect(again.ext?.["org.peppol"]?.unmapped?.map((u) => u.xml)).toEqual(
-      unmapped.map((u) => u.xml),
-    );
+    expect(toJson(back.xml).document.supplier).toEqual(document.supplier);
   });
 
-  test("a blank schemeID counts as none", () => {
+  test("a blank schemeID counts as none, and is kept as received", () => {
     const xml = edit(
       INVOICE,
       '<cbc:EndpointID schemeID="0151">51824753556</cbc:EndpointID>',
@@ -365,9 +348,14 @@ describe("toJson maps the document", () => {
         '<cac:PartyIdentification><cbc:ID schemeID=" ">SUP-0042</cbc:ID></cac:PartyIdentification>',
     );
     const { document, report } = toJson(xml);
-    expect(document.supplier?.identifiers?.filter((i) => i.legal !== true)).toEqual([]);
-    expect(report.warnings.map((w) => w.code)).toEqual(["W_ID_NO_SCHEME"]);
-    expect(document.ext?.["org.peppol"]?.unmapped?.[0]?.xml).toContain('schemeID=" "');
+    expect(document.supplier?.identifiers?.filter((i) => i.legal !== true)).toEqual([
+      { value: "SUP-0042" },
+    ]);
+    expect(report.warnings).toEqual([]);
+    // The blank attribute isn't read: it's kept, and written back as given.
+    expect(document.ext?.["org.peppol"]?.unmapped?.map((u) => u.xml)).toEqual(['schemeID=" "']);
+    const back = toUbl(document, { target: "pint-aunz@1.1.4" }) as ToUblResult;
+    expect(back.xml).toContain('<cbc:ID schemeID=" ">SUP-0042</cbc:ID>');
     const buyer = edit(
       INVOICE,
       /(<cac:AccountingCustomerParty>\s*<cac:Party>\s*<cbc:EndpointID[^>]*>[^<]*<\/cbc:EndpointID>)/,
@@ -391,25 +379,26 @@ describe("toJson maps the document", () => {
       value: "CUST-7",
     });
     expect(document.references?.customer_account).toBe("CUST-7");
-    expect(report.warnings.map((w) => w.code)).not.toContain("W_ID_NO_SCHEME");
+    expect(report.warnings).toEqual([]);
   });
 
-  test.skipIf(!HAVE_ARTEFACTS)("no official example gives an identifier with no scheme", () => {
-    let warned = 0;
-    for (const example of officialExamples()) {
-      const { document, report } = toJson(example.xml);
-      for (const party of [document.supplier, document.buyer]) {
-        for (const id of party?.identifiers ?? []) {
-          if (id.legal !== true) expect(id.scheme).toBeDefined();
-        }
+  test.skipIf(!HAVE_ARTEFACTS)(
+    "official seller identifiers with no scheme are read with none",
+    () => {
+      let unschemed = 0;
+      for (const example of officialExamples()) {
+        const { document } = toJson(example.xml);
+        for (const id of document.buyer?.identifiers ?? []) expect(id.scheme).toBeDefined();
+        unschemed += (document.supplier?.identifiers ?? []).filter(
+          (id) => id.legal !== true && id.scheme === undefined,
+        ).length;
       }
-      warned += report.warnings.filter((w) => w.code === "W_ID_NO_SCHEME").length;
-    }
-    // Every 1.1.3 and 1.1.4 AU seller example that prints its id with no scheme: one each.
-    expect(warned).toBe(24);
-  });
+      // Every 1.1.3 and 1.1.4 AU seller example that prints its id with no scheme: one each.
+      expect(unschemed).toBe(24);
+    },
+  );
 
-  test("a one-cent gap in a total is warned, noting it is within the rule's tolerance", () => {
+  test("a one-cent gap in a total is warned", () => {
     const xml = edit(
       edit(INVOICE, ">197.89</cbc:TaxInclusiveAmount>", ">197.90</cbc:TaxInclusiveAmount>"),
       ">197.89</cbc:PayableAmount>",
@@ -419,12 +408,11 @@ describe("toJson maps the document", () => {
       {
         code: "W_ARITH_TOTAL",
         rule: "ibr-co-15",
-        detail:
-          "[ibr-co-15] /totals/total is 197.90; the formula gives 197.89 (within the rule's 0.02 tolerance)",
+        detail: "[ibr-co-15] /totals/total is 197.90; the formula gives 197.89",
         pointer: "/totals/total",
       },
     ]);
-    // A gap beyond the tolerance carries no such note.
+    // A larger gap reads the same way.
     const far = edit(
       edit(INVOICE, ">197.89</cbc:TaxInclusiveAmount>", ">197.92</cbc:TaxInclusiveAmount>"),
       ">197.89</cbc:PayableAmount>",
@@ -446,8 +434,7 @@ describe("toJson maps the document", () => {
       {
         code: "W_ARITH_TOTAL",
         rule: "ibr-co-15",
-        detail:
-          "[ibr-co-15] /totals/total is 10.05; the formula gives 10.04 (within the rule's 0.02 tolerance)",
+        detail: "[ibr-co-15] /totals/total is 10.05; the formula gives 10.04",
         pointer: "/totals/total",
       },
     ]);
@@ -490,24 +477,21 @@ describe("toJson maps the document", () => {
     expect(codes(bad)).not.toContain("W_AMOUNT_FORM");
   });
 
-  test('payment terms of "n/a" are read as absent, with a warning', () => {
+  test('payment terms of "n/a" are kept as given, with no warning', () => {
     const terms = (note: string) =>
       edit(
         INVOICE,
         "</cac:PaymentMeans>",
         `</cac:PaymentMeans><cac:PaymentTerms><cbc:Note>${note}</cbc:Note></cac:PaymentTerms>`,
       );
-    const { document, report } = toJson(terms("  n/a "));
-    expect(document.payment).not.toHaveProperty("terms");
-    expect(report.warnings).toEqual([
-      {
-        code: "W_PLACEHOLDER_PAYMENT_TERMS",
-        detail: 'The payment terms (ibt-020) are "n/a", a placeholder: read as absent',
-        pointer: "/payment/terms",
-      },
-    ]);
-    expect(toJson(terms("Net 30")).document.payment?.terms).toBe("Net 30");
-    expect(codes(terms("N/A, see contract"))).toEqual([]);
+    for (const note of ["n/a", "N/A", "Net 30"]) {
+      const { document, report } = toJson(terms(note));
+      expect(document.payment?.terms).toBe(note);
+      expect(report.warnings).toEqual([]);
+    }
+    // toUbl writes "n/a" back as given.
+    const back = toUbl(toJson(terms("n/a")).document, { target: "pint-aunz@1.1.4" }) as ToUblResult;
+    expect(back.xml).toMatch(/<cac:PaymentTerms>\s*<cbc:Note>n\/a<\/cbc:Note>/);
   });
 
   describe("the seller's GST id", () => {
@@ -725,15 +709,15 @@ describe("toJson maps the document", () => {
       ["W_ARITH_TOTAL", "ibr-co-16"],
     ]);
     // A warning that comes from no PINT rule has none.
-    const placeholder = toJson(
+    const plain = toJson(
       edit(
         INVOICE,
-        "</cac:PaymentMeans>",
-        "</cac:PaymentMeans><cac:PaymentTerms><cbc:Note>n/a</cbc:Note></cac:PaymentTerms>",
+        '<cbc:PayableAmount currencyID="AUD">197.89</cbc:PayableAmount>',
+        '<cbc:PayableAmount currencyID="AUD">0197.89</cbc:PayableAmount>',
       ),
     );
-    expect(placeholder.report.warnings.map((w) => w.code)).toEqual(["W_PLACEHOLDER_PAYMENT_TERMS"]);
-    expect(placeholder.report.warnings[0]).not.toHaveProperty("rule");
+    expect(plain.report.warnings.map((w) => w.code)).toEqual(["W_AMOUNT_FORM"]);
+    expect(plain.report.warnings[0]).not.toHaveProperty("rule");
   });
 
   test("is pure: the same input gives the same output", () => {
