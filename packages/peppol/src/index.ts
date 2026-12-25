@@ -63,4 +63,14 @@ export {
   VALIDATION_ONLY_COUNTRY_RULES,
   VALIDATION_ONLY_RULES,
 } from "./to-ubl";
-export { DEFAULT_XML_LIMITS, type XmlLimits } from "./xml/parse";
+export { DEFAULT_XML_LIMITS, parseXml, type XmlLimits } from "./xml/parse";
+export {
+  attr,
+  childElements,
+  NS as UBL_NAMESPACES,
+  textOf,
+  type XmlAttribute,
+  type XmlElement,
+  type XmlNode,
+  type XmlText,
+} from "./xml/tree";
