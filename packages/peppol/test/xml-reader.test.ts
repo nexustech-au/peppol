@@ -1,7 +1,7 @@
 /**
- * The XML reader as the package exports it, and the encoding check on text
- * input: a string has already been decoded, so a declaration naming another
- * encoding is false.
+ * The XML reader as the package exports it, and the encoding declaration: a
+ * string is read as given, whatever it declares, and bytes declaring an
+ * encoding other than UTF-8 are refused.
  */
 import { describe, expect, test } from "bun:test";
 import {
@@ -61,40 +61,63 @@ describe("the exported XML reader", () => {
 describe("text input with an encoding declaration", () => {
   const declared = (encoding: string, quote = '"') =>
     `<?xml version="1.0" encoding=${quote}${encoding}${quote}?>${INVOICE}`;
+  const bytes = (text: string) => new TextEncoder().encode(text);
 
-  for (const encoding of ["ISO-8859-1", "UTF-16", "windows-1252", "US-ASCII", "utf-16le"]) {
-    test(`${encoding} is refused by toJson and parseXml`, () => {
-      expect(codeOf(() => toJson(declared(encoding)))).toBe("XML_NOT_WELL_FORMED");
-      expect(codeOf(() => parseXml(declared(encoding)))).toBe("XML_NOT_WELL_FORMED");
+  for (const encoding of [
+    "UTF-8",
+    "utf8",
+    "US-ASCII",
+    "ISO-8859-1",
+    "windows-1252",
+    "UTF-16",
+    "utf-16le",
+  ]) {
+    test(`a string declaring ${encoding} is read as given`, () => {
+      expect(toJson(declared(encoding)).document.number).toBe("INV-1");
+      expect(parseXml(declared(encoding))).toEqual(parseXml(INVOICE));
     });
   }
 
-  test("the error names the declared encoding", () => {
-    expect(() => toJson(declared("ISO-8859-1"))).toThrow(
+  test("a string's text is kept as given, whatever the declaration says", () => {
+    const note = INVOICE.replace("</Invoice>", "<cbc:Note>Café £5 ✓</cbc:Note></Invoice>");
+    const xml = `<?xml version="1.0" encoding="ISO-8859-1"?>${note}`;
+    expect(toJson(xml).document.notes).toEqual(["Café £5 ✓"]);
+  });
+
+  test("a string is read after a byte order mark, and in single quotes", () => {
+    expect(toJson(`\ufeff${declared("UTF-16")}`).document.number).toBe("INV-1");
+    expect(toJson(declared("UTF-16", "'")).document.number).toBe("INV-1");
+  });
+
+  for (const encoding of ["ISO-8859-1", "UTF-16", "windows-1252", "US-ASCII", "utf-16le"]) {
+    test(`bytes declaring ${encoding} are refused by toJson and parseXml`, () => {
+      expect(codeOf(() => toJson(bytes(declared(encoding))))).toBe("XML_NOT_WELL_FORMED");
+      expect(codeOf(() => parseXml(bytes(declared(encoding))))).toBe("XML_NOT_WELL_FORMED");
+    });
+  }
+
+  test("the error for bytes names the declared encoding", () => {
+    expect(() => toJson(bytes(declared("ISO-8859-1")))).toThrow(
       "XML declares encoding ISO-8859-1; only UTF-8 is read",
     );
   });
 
-  test("is refused after a byte order mark, and in single quotes", () => {
-    expect(codeOf(() => toJson(`\ufeff${declared("UTF-16")}`))).toBe("XML_NOT_WELL_FORMED");
-    expect(codeOf(() => toJson(declared("UTF-16", "'")))).toBe("XML_NOT_WELL_FORMED");
-  });
-
   for (const encoding of ["UTF-8", "utf-8", "UTF8", "utf8"]) {
-    test(`${encoding} is read`, () => {
-      expect(toJson(declared(encoding)).document.number).toBe("INV-1");
+    test(`bytes declaring ${encoding} are read`, () => {
+      expect(toJson(bytes(declared(encoding))).document.number).toBe("INV-1");
     });
   }
 
   test("a declaration with no encoding, or no declaration, is read", () => {
     expect(toJson(`<?xml version="1.0"?>${INVOICE}`).document.number).toBe("INV-1");
+    expect(toJson(bytes(`<?xml version="1.0"?>${INVOICE}`)).document.number).toBe("INV-1");
     expect(toJson(`\ufeff${INVOICE}`).document.number).toBe("INV-1");
   });
 
   test("a processing instruction whose name starts with xml is not the declaration", () => {
     const pi = `<?xml-stylesheet type="text/xsl" href="x.xsl" encoding="ISO-8859-1"?>${INVOICE}`;
     expect(codeOf(() => toJson(pi))).toBeUndefined();
-    expect(codeOf(() => parseXml(new TextEncoder().encode(pi)))).toBeUndefined();
+    expect(codeOf(() => parseXml(bytes(pi)))).toBeUndefined();
   });
 
   test("an encoding named later in the document, not in the declaration, is text", () => {
@@ -102,6 +125,6 @@ describe("text input with an encoding declaration", () => {
       "</Invoice>",
       `<cbc:Note>encoding="ISO-8859-1"</cbc:Note></Invoice>`,
     );
-    expect(codeOf(() => toJson(note))).toBeUndefined();
+    expect(codeOf(() => toJson(bytes(note)))).toBeUndefined();
   });
 });

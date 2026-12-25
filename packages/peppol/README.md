@@ -254,7 +254,7 @@ if (result.ok) {
 
 `toJson` takes a string or UTF-8 bytes. It reads 1.1.3 and 1.1.4 the same way. Pass `target` to record it in the report, and `id` to set the document's id.
 
-An XML declaration that names an encoding other than UTF-8 is refused with `XML_NOT_WELL_FORMED`: a string has already been decoded, and bytes are read as UTF-8.
+Bytes are read as UTF-8, so bytes whose XML declaration names another encoding are refused with `XML_NOT_WELL_FORMED`. A string has no bytes, so its declared encoding doesn't apply: it is read as given, whatever the declaration says.
 
 It is tolerant. It warns instead of failing:
 
