@@ -260,7 +260,7 @@ It is tolerant. It warns instead of failing. A warning that comes from a PINT ru
 - `W_ARITH_LINE`: a line net isn't quantity × price ÷ base quantity + charges − allowances, within 0.02 (aligned-ibrp-053).
 - `W_GST_RATE`: a standard-rated line from an Australian seller isn't at 10%.
 - `W_TAX_CATEGORY`: a line's tax category PINT A-NZ doesn't use. It's kept as `rate: "other"` with its `code`.
-- `W_TAX_NOT_GST`: a tax subtotal that isn't GST, such as WET or LCT, or one whose category isn't S, Z, E, G or O. It's kept as received in `unmapped`, out of `taxes`. The GST tax total is read wherever it sits. `totals.tax` is copied as printed, and when it is the GST rows plus these other taxes, that's not an ibr-co-14 gap.
+- `W_TAX_NOT_GST`: a tax subtotal that isn't GST, such as WET or LCT, or one whose category isn't S, Z, E, G or O. Beside a GST breakdown, it's kept as received in `unmapped`, out of `taxes`. When no GST breakdown is printed at all, the breakdown is read into `taxes` as before, and each row is warned. The GST tax total is read wherever it sits. `totals.tax` is copied as printed. When it is the GST rows plus these other taxes, that's not an ibr-co-14 gap. When the document total also includes a tax total of their own, that's not an ibr-co-15 gap.
 - `W_SELF_BILLING`: a self-billed document. It can be read but not written back.
 - `W_PLACEHOLDER_BUYER_REFERENCE`: a buyer reference of `"n/a"`, read as absent.
 - `W_PLACEHOLDER_PAYMENT_TERMS`: payment terms of `"n/a"`, read as absent.

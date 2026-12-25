@@ -600,6 +600,7 @@ describe("toJson maps the document", () => {
       expect(report.warnings).toEqual([
         {
           code: "W_TAX_NOT_GST",
+          rule: "aligned-ibrp-047-aunz",
           detail:
             "A WET subtotal in category S of 29.00 is not GST: kept as received, out of the GST taxes",
           pointer: "/taxes",
@@ -628,27 +629,69 @@ describe("toJson maps the document", () => {
       ]);
     });
 
-    test("a category PINT A-NZ doesn't use, and a tax total with none of GST, are kept as received", () => {
-      const k = INVOICE.replace(
-        /(<cac:TaxSubtotal>[\s\S]*?<cac:TaxCategory>\s*<cbc:ID>)S</,
-        "$1K<",
-      );
-      const { document, report } = toJson(k);
-      expect(document.taxes).toBeUndefined();
-      expect(document.totals?.tax).toBeUndefined();
-      expect(document.ext?.["org.peppol"]?.unmapped?.map((u) => u.path)).toEqual([
-        "/Invoice/cac:TaxTotal[1]",
-      ]);
-      expect(report.warnings).toContainEqual({
-        code: "W_TAX_NOT_GST",
-        detail:
-          "A GST subtotal in category K of 17.99 is not GST: kept as received, out of the GST taxes",
-        pointer: "/taxes",
-        path: "/Invoice/cac:TaxTotal[1]/cac:TaxSubtotal[1]",
-      });
+    test("with no GST breakdown at all, the breakdown is read as before, with a warning", () => {
+      // All category K; a VAT scheme; WET only. Each converts as it did before, and toUbl
+      // writes one tax total, inventing no GST one.
+      const cases = [
+        {
+          xml: INVOICE.replace(/<cbc:ID>S<\/cbc:ID>/g, "<cbc:ID>K</cbc:ID>"),
+          row: { category: "GST", rate: "other", code: "K" },
+          detail: "A GST subtotal in category K of 17.99 is not GST",
+          rule: undefined,
+        },
+        {
+          xml: INVOICE.replace(
+            /(<cac:TaxSubtotal>[\s\S]*?<cac:TaxScheme>\s*<cbc:ID>)GST</,
+            "$1VAT<",
+          ),
+          row: { category: "VAT", rate: "standard" },
+          detail: "A VAT subtotal in category S of 17.99 is not GST",
+          rule: "aligned-ibrp-047-aunz",
+        },
+        {
+          xml: INVOICE.replace(
+            /<cac:TaxSubtotal>[\s\S]*<\/cac:TaxSubtotal>/,
+            WET.replace(">29.00<", ">17.99<").replace(">29<", ">10<"),
+          ),
+          row: { category: "WET", rate: "standard" },
+          detail: "A WET subtotal in category S of 17.99 is not GST",
+          rule: "aligned-ibrp-047-aunz",
+        },
+      ];
+      for (const c of cases) {
+        const { document, report } = toJson(c.xml);
+        expect(document.totals?.tax).toBe("17.99");
+        expect(document.taxes).toEqual([
+          { ...c.row, percent: "10", base: "179.90", amount: "17.99" } as TaxBreakdown,
+        ]);
+        expect(document.ext?.["org.peppol"]?.unmapped).toBeUndefined();
+        expect(report.warnings.filter((w) => w.code === "W_TAX_NOT_GST")).toEqual([
+          {
+            code: "W_TAX_NOT_GST",
+            ...(c.rule === undefined ? {} : { rule: c.rule }),
+            detail: `${c.detail}: no GST breakdown is printed, so it is read as the tax breakdown`,
+            pointer: "/taxes/0",
+          },
+        ]);
+        const back = toUbl(document, { target: "pint-aunz@1.1.4" });
+        if (!back.ok) throw new Error(JSON.stringify(back.refusals));
+        expect(back.xml.match(/<cac:TaxTotal>/g)?.length).toBe(1);
+        expect(back.xml.match(/<cac:TaxSubtotal>/g)?.length).toBe(1);
+      }
       // A tax total with no breakdown, in the document currency, is still the one read.
       const bare = INVOICE.replace(/<cac:TaxSubtotal>[\s\S]*<\/cac:TaxSubtotal>/, "");
       expect(toJson(bare).document.totals?.tax).toBe("17.99");
+    });
+
+    test("a WET tax total of its own may be in the document total (ibr-co-15)", () => {
+      const withWet = edit(
+        INVOICE,
+        "<cac:TaxTotal>",
+        `<cac:TaxTotal><cbc:TaxAmount currencyID="AUD">29.00</cbc:TaxAmount>${WET}</cac:TaxTotal><cac:TaxTotal>`,
+      );
+      expect(codes(total(withWet, "226.89"))).toEqual(["W_TAX_NOT_GST"]);
+      // Neither net + GST nor net + GST + WET: still a gap.
+      expect(codes(total(withWet, "226.95"))).toContain("W_ARITH_TOTAL");
     });
   });
 
