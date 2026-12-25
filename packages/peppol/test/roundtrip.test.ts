@@ -144,12 +144,11 @@ describe("converter vectors (vectors/converter)", () => {
     const result = toUbl(vector.document, vector.options);
     expect(result.ok).toBe(vector.expect.ok);
     if (!result.ok) {
-      const got: { rule?: string; term?: string; reason: string; kind: string }[] =
-        result.refusals.map((r) => ({
-          ...(r.rule === undefined ? { term: r.term } : { rule: r.rule }),
-          reason: r.reason,
-          kind: r.kind,
-        }));
+      const got: { rule: string; reason: string; kind: string }[] = result.refusals.map((r) => ({
+        rule: r.rule,
+        reason: r.reason,
+        kind: r.kind,
+      }));
       expect(got).toEqual(vector.expect.refusals ?? []);
       for (const r of result.refusals) expect(r.pointers.length).toBeGreaterThan(0);
       return;

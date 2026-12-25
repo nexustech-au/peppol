@@ -131,13 +131,8 @@ export type RefusalReason =
 
 /** One reason toUbl refused. */
 export interface RefusalEntry {
-  /**
-   * The PINT rule id, or the business term, that fails. Unset for the
-   * library's own checks, which name the business term in `term`.
-   */
-  rule?: string;
-  /** The business term (ibt-…) of a check that is the library's own, not PINT's. */
-  term?: string;
+  /** The PINT rule id, or the business term, that fails. */
+  rule: string;
   reason: RefusalReason;
   kind: RefusalKind;
   /** JSON Pointers into the document. */
@@ -1621,7 +1616,7 @@ export function toUbl(
   // and is warned when it differs from the share rounded to the cent. The GST
   // total is tested against the sum of the rates' shares; with more than one
   // rate, each printed row against its own. The library's own derived rows are
-  // not tested. These are the library's own checks, named by business term.
+  // not tested. The refusal names the business term (ibt-110, or ibt-117).
   if (rates !== undefined) {
     const test = (
       term: string,
@@ -1633,13 +1628,12 @@ export function toUbl(
     ) => {
       const shown = format(round(share, 4));
       if (!within(gst, share, TWO_CENTS)) {
-        refusals.push({
+        refuse(
           term,
-          reason: "arithmetic",
-          kind: "invoice_invalid",
-          pointers: [pointer],
-          message: `The GST${at} is ${format(gst)}; the GST share of the GST-inclusive value${at} is ${shown}, more than 0.02 away`,
-        });
+          "arithmetic",
+          [pointer],
+          `The GST${at} is ${format(gst)}; the GST share of the GST-inclusive value${at} is ${shown}, more than 0.02 away`,
+        );
       } else if (compare(gst, worked) !== 0) {
         warn(
           "gst_share_differs",
@@ -2150,7 +2144,7 @@ export function toUbl(
     );
     const kept = refusals.filter(
       (r) =>
-        !(r.reason === "missing_term" && r.rule !== undefined && follows.has(r.rule)) &&
+        !(r.reason === "missing_term" && follows.has(r.rule)) &&
         !(gstUnknown && r.reason === "missing_tax_category"),
     );
     refusals.length = 0;

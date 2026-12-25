@@ -50,7 +50,7 @@ function refused(document: BookkeeDocument, options: ToUblOptions = TARGET): Ref
   return result;
 }
 
-const rules = (r: Refusal) => r.refusals.map((x) => `${x.rule ?? x.term}:${x.reason}`);
+const rules = (r: Refusal) => r.refusals.map((x) => `${x.rule}:${x.reason}`);
 
 describe("options", () => {
   test("the target defaults to the version mandatory on the conversion date", () => {
@@ -751,9 +751,7 @@ describe("derivations", () => {
       );
       if (typeof expected === "string") {
         if (out.ok) throw new Error("expected a refusal");
-        const refusal = out.refusals.find((x) => (x.rule ?? x.term) === expected);
-        // The share check is the library's own: it names the term, not a PINT rule.
-        if (expected === "ibt-110") expect(refusal?.rule).toBeUndefined();
+        const refusal = out.refusals.find((x) => x.rule === expected);
         expect(refusal?.reason).toBe("arithmetic");
         // The refusal gives both figures.
         if (expected === "ibr-co-15") {
@@ -954,7 +952,7 @@ describe("derivations", () => {
     // A row far from its share is refused at the row.
     const far = rows("1.30", "1.11");
     if (far.ok) throw new Error("expected a refusal");
-    expect(far.refusals.filter((x) => x.term === "ibt-117").map((x) => x.pointers)).toEqual([
+    expect(far.refusals.filter((x) => x.rule === "ibt-117").map((x) => x.pointers)).toEqual([
       ["/taxes/0/amount"],
       ["/taxes/1/amount"],
     ]);
