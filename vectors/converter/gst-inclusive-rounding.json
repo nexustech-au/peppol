@@ -2,7 +2,7 @@
   "$comment": "Converter test vector for @nexustech/au-einvoice. CC0-1.0: no rights reserved. Every party, number and address is fictitious; the ABNs are valid check-digit examples.",
   "license": "CC0-1.0",
   "name": "gst-inclusive-rounding",
-  "description": "GST-inclusive prices whose printed GST-exclusive total is a cent above the half-up nets: the cent goes to the line with the largest remainder, the breakdown is derived, and the cent the printed total differs by goes to the rounding amount.",
+  "description": "GST-inclusive prices whose printed GST-exclusive total is a cent above the total less its GST: the printed total stands, the GST is 1/11 of it, the net is the total less that GST (the line nets are spread to meet it), and no rounding amount is made.",
   "covers": [
     "ibt-106",
     "ibt-109",
@@ -122,8 +122,7 @@
       "ibt-047",
       "ibt-049",
       "ibt-106",
-      "ibt-112",
-      "ibt-114",
+      "ibt-109",
       "ibt-116",
       "ibt-117",
       "ibt-131",

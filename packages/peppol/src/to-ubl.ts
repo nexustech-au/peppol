@@ -520,6 +520,38 @@ function taxEvidence(document: BookkeeDocument): EvidenceEntry | undefined {
 }
 
 /**
+ * A GST-inclusive document whose whole total is standard-rated (every line,
+ * document allowance or charge and breakdown row S at 10%, at most one row):
+ * the GST and net that follow from its printed total. The GST is total × 1/11,
+ * carried to 5 places and rounded half away from zero to the cent; the net is
+ * the total less that GST. `gap` is how far the printed net plus the printed
+ * GST (or the worked GST, when none is printed) is from the total.
+ * `undefined` when the document is not of that kind.
+ */
+function inclusiveStandard(
+  totals: Totals,
+  printed: Totals,
+  lines: readonly Line[],
+  acs: readonly AllowanceCharge[],
+  rows: readonly TaxBreakdown[],
+): { tax: Decimal; net: Decimal; gap: Decimal } | undefined {
+  const total = dec(totals.total);
+  if (totals.prices_include_tax !== true || total === undefined || lines.length === 0)
+    return undefined;
+  const standard =
+    lines.every((l) => isS10(l.tax)) && acs.every((ac) => isS10(ac.tax)) && rows.every(isS10);
+  if (!standard || rows.length > 1) return undefined;
+  const tax = round(divide(total, ELEVEN, 5), 2);
+  const net = subtract(total, tax);
+  const printedNet = dec(printed.net);
+  const gap =
+    printedNet === undefined
+      ? ZERO_CENTS
+      : subtract(add(printedNet, dec(printed.tax) ?? tax), total);
+  return { tax, net, gap };
+}
+
+/**
  * Whether the supplier is Australian for the GST decision table: it has a
  * valid ABN. With no ABN there is no tax invoice and no GST credit.
  */
@@ -595,8 +627,10 @@ function minimalOf(
     }
   }
   // A GST label with no amount, or a page that shows no GST.
+  let unread = false;
   if (totals.tax === undefined && printedTaxes.length === 0 && !statement) {
     if (gstAmountUnread(doc)) {
+      unread = true;
       refuse(
         "ibt-110",
         "gst_amount_unread",
@@ -661,8 +695,9 @@ function minimalOf(
     printedTaxes.length === 0
   ) {
     const difference = subtract(total, net);
-    if (mixed) {
-      // Marked lines beside unmarked ones are already held: the GST stays unknown.
+    if (mixed || unread) {
+      // Already refused (held for review, or a GST label with no amount read
+      // beside it): the GST stays unknown.
     } else if (netFromLines && !statement && compare(difference, ZERO_CENTS) === 0) {
       // Line nets that add up to the total, with no GST printed: an unread GST is
       // unknown, not none. Only the layout's not_found says the page shows no GST.
@@ -850,6 +885,20 @@ function isNzSupplier(party: Party | undefined): boolean {
   return nzbnOf(party) !== undefined || party?.address?.country === "NZ";
 }
 
+/** The type codes ibr-cl-01 allows on an `Invoice` (PINT A-NZ 1.1.3 and 1.1.4). */
+const INVOICE_CODES: ReadonlySet<string> = new Set(
+  "71 80 82 84 102 218 219 331 380 382 383 386 388 393 395 480 553 575 623 780 817 870 875 876 877".split(
+    " ",
+  ),
+);
+/** The type codes ibr-cl-01 allows on a `CreditNote`. */
+const CREDIT_NOTE_CODES: ReadonlySet<string> = new Set(["81", "83", "381", "396", "532"]);
+/** Self-billed invoice (389), credit note (261) and debit note (527). */
+const SELF_BILLED_CODES: ReadonlySet<string> = new Set(["261", "389", "527"]);
+
+/** UNCL4461 credit transfer codes, which need a payment account id (ibt-084). */
+const CREDIT_TRANSFER: ReadonlySet<string> = new Set(["30", "58"]);
+
 /** A BPAY entry: code `BPAY`, or BPAY details with no code. */
 function isBpay(m: PaymentMeans): boolean {
   return m.code === "BPAY" || (m.code === undefined && m.bpay !== undefined);
@@ -972,12 +1021,33 @@ export function toUbl(
   if (doc.type === "invoice") typeCode = "380";
   else if (doc.type === "credit_note") typeCode = "381";
   else if (doc.type === "debit_note") typeCode = "383";
-  else if (doc.type === "other") typeCode = peppol?.typeCode;
+  else if (doc.type === "other") typeCode = peppol?.typeCode?.trim();
   if (typeCode === undefined && doc.type !== "purchase_order" && doc.type !== "delivery_docket") {
     missing("ibt-003", "/type", "The document type code");
   }
   const isCreditNote =
     doc.type === "credit_note" || (typeCode !== undefined && CREDIT_NOTE_TYPE_CODES.has(typeCode));
+  // ibr-cl-01: only these type codes pass, per root.
+  if (typeCode !== undefined) {
+    const code = typeCode;
+    if (SELF_BILLED_CODES.has(code)) {
+      // Already refused as self-billed (ibt-024) when the flag is set.
+      if (peppol?.selfBilling !== true)
+        refuse(
+          "ibt-003",
+          "unsupported",
+          ["/ext/org.peppol/typeCode"],
+          `Type code ${code} is self-billed; self-billed documents are received only, never written`,
+        );
+    } else if (!(isCreditNote ? CREDIT_NOTE_CODES : INVOICE_CODES).has(code)) {
+      refuse(
+        "ibr-cl-01",
+        "invalid_value",
+        ["/ext/org.peppol/typeCode"],
+        `Type code ${code} is not a PINT A-NZ ${isCreditNote ? "credit note" : "invoice"} type code`,
+      );
+    }
+  }
   if (doc.type === "credit_note" && (doc.preceding ?? []).length === 0) {
     warn(
       "W_NO_PRECEDING",
@@ -1160,6 +1230,12 @@ export function toUbl(
         [`${p}/tax`],
         `Document ${ac.kind} ${i + 1} has no tax category`,
       );
+    } else if (code !== "O" && ac.tax?.percent === undefined) {
+      missing(
+        ac.kind === "charge" ? "ibt-103" : "ibt-096",
+        `${p}/tax/percent`,
+        `Document ${ac.kind} ${i + 1}'s tax rate`,
+      );
     }
     if (ac.amount === undefined)
       missing(
@@ -1168,7 +1244,78 @@ export function toUbl(
         `Document ${ac.kind} ${i + 1}'s amount`,
       );
   });
-  const t = doc.totals ?? {};
+  const t: Totals = { ...doc.totals };
+  let printedRows: TaxBreakdown[] = doc.taxes ?? [];
+  // GST-inclusive and all at the standard rate: the printed total stands and
+  // the GST follows from it. Any balancing goes on the net, never on the GST,
+  // and no rounding amount (ibt-114) is made from it.
+  const printed = document.totals ?? {};
+  const worked = decimalsOk ? inclusiveStandard(t, printed, lines, acs, printedRows) : undefined;
+  if (worked !== undefined) {
+    const same = (value: string | undefined, d: Decimal) => {
+      const v = dec(value);
+      return v !== undefined && compare(v, d) === 0;
+    };
+    if (!within(worked.gap, ZERO_CENTS, CENT)) {
+      refuse(
+        "ibr-co-15",
+        "arithmetic",
+        ["/totals/total", "/totals/net", "/totals/tax"],
+        `The printed GST-exclusive total and GST are ${format(worked.gap)} from the GST-inclusive total ${t.total}: more than rounding`,
+      );
+    }
+    const tax = format(worked.tax);
+    const net = format(worked.net);
+    if (!same(t.tax, worked.tax)) {
+      if (printed.tax !== undefined) {
+        warn(
+          "gst_from_total",
+          `The printed GST is ${printed.tax}; 1/11 of the GST-inclusive total ${t.total} is ${tax}, which is written`,
+          "/totals/tax",
+        );
+      }
+      t.tax = tax;
+      derive({
+        ibt: "ibt-110",
+        value: tax,
+        reason: "1/11 of the GST-inclusive total, rounded half away from zero",
+        pointer: "/totals/tax",
+      });
+    }
+    if (!same(t.net, worked.net)) {
+      t.net = net;
+      derive({
+        ibt: "ibt-109",
+        value: net,
+        reason: "The GST-inclusive total less its GST",
+        pointer: "/totals/net",
+      });
+    }
+    const row = printedRows[0];
+    if (row !== undefined) {
+      const baseSame = same(row.base, worked.net);
+      const amountSame = same(row.amount, worked.tax);
+      if (!baseSame || !amountSame) {
+        printedRows = [
+          { ...row, base: baseSame ? row.base : net, amount: amountSame ? row.amount : tax },
+        ];
+        if (!baseSame)
+          derive({
+            ibt: "ibt-116",
+            value: net,
+            reason: "The GST-exclusive total",
+            pointer: "/taxes/0/base",
+          });
+        if (!amountSame)
+          derive({
+            ibt: "ibt-117",
+            value: tax,
+            reason: "The GST total",
+            pointer: "/taxes/0/amount",
+          });
+      }
+    }
+  }
   if (acs.some((ac) => ac.kind === "allowance") && t.allowances === undefined)
     missing("ibt-107", "/totals/allowances", "The sum of allowances");
   if (acs.some((ac) => ac.kind === "charge") && t.charges === undefined)
@@ -1334,13 +1481,17 @@ export function toUbl(
   });
 
   // --- Tax breakdown ----------------------------------------------------
-  let taxes: TaxBreakdown[] = doc.taxes ?? [];
+  let taxes: TaxBreakdown[] = printedRows;
   let derivedTaxAmounts = 0;
   if (taxes.length === 0) {
-    const allCategories =
-      lines.every((l) => categoryCode(l.tax) !== undefined) &&
-      acs.every((ac) => categoryCode(ac.tax) !== undefined);
-    if (!allNets || !allCategories) missing("ibg-23", "/taxes", "The tax breakdown");
+    // Every line and document allowance or charge needs a category, and a
+    // rate unless the category is O; each gap is refused above.
+    const rated = (tax: Tax | undefined) => {
+      const code = categoryCode(tax);
+      return code === "O" || (code !== undefined && tax?.percent !== undefined);
+    };
+    const allRated = lines.every((l) => rated(l.tax)) && acs.every((ac) => rated(ac.tax));
+    if (!allNets || !allRated) missing("ibg-23", "/taxes", "The tax breakdown");
     else {
       const built = breakdownOf(lines, lineNets as Decimal[], acs, dec(t.tax));
       if (built.failure !== undefined) {
@@ -1743,14 +1894,21 @@ export function toUbl(
     });
   }
 
-  // Payment means: a code, else 30 with an account; none without either.
+  // Payment means: a code, else 30 with an account; none without either. A
+  // credit transfer (30, 58), given or derived, needs the account id, ibt-084
+  // (aligned-ibrp-016, aligned-ibrp-018).
   const writtenMeans: { m: PaymentMeans; j: number }[] = [];
+  const noAccountId = (j: number) =>
+    missing("ibt-084", `/payment/means/${j}/account/id`, "The payment account identifier");
+  const hasAccountId = (m: PaymentMeans) => (m.account?.id ?? "").trim() !== "";
   (doc.payment?.means ?? []).forEach((m, j) => {
     if (isBpay(m)) {
       // A-NZ Guidance Note 02 (PINT A-NZ BIS 2.5.3): code 30, the biller code as the account.
-      if (m.bpay?.biller_code === undefined || m.bpay.crn === undefined) {
-        missing("ibt-084", `/payment/means/${j}/bpay`, "The BPAY biller code and CRN");
-      }
+      const filled = (v: string | undefined) => (v ?? "").trim() !== "";
+      if (!filled(m.bpay?.biller_code))
+        missing("ibt-084", `/payment/means/${j}/bpay/biller_code`, "The BPAY biller code");
+      if (!filled(m.bpay?.crn))
+        missing("ibt-083", `/payment/means/${j}/bpay/crn`, "The BPAY customer reference (CRN)");
       writtenMeans.push({ m, j });
       derive({
         ibt: "ibt-081",
@@ -1767,8 +1925,9 @@ export function toUbl(
           `Payment means code ${m.code} is not in UNCL 4461`,
         );
       }
+      if (CREDIT_TRANSFER.has(m.code) && !hasAccountId(m)) noAccountId(j);
       writtenMeans.push({ m, j });
-    } else if (m.account !== undefined && (m.account.id ?? "").trim() !== "") {
+    } else if (hasAccountId(m)) {
       writtenMeans.push({ m, j });
       derive({
         ibt: "ibt-081",
@@ -1777,12 +1936,8 @@ export function toUbl(
         pointer: `/payment/means/${j}/code`,
       });
     } else if (m.account !== undefined) {
-      // Code 30 needs the account id, ibt-084 (aligned-ibrp-016, aligned-ibrp-018).
-      warn(
-        "W_NOT_WRITTEN",
-        "A payment means with no code and an account with no identifier is not written",
-        `/payment/means/${j}`,
-      );
+      // An account makes it a credit transfer, 30, which needs the id.
+      noAccountId(j);
     } else {
       warn(
         "W_NOT_WRITTEN",
@@ -1823,7 +1978,9 @@ export function toUbl(
   ) {
     const follows = new Set(["ibg-25", "ibg-23", "ibt-109", "ibt-112"]);
     // With the GST unknown, no line's category can be decided either.
-    const gstUnknown = refusals.some((r) => r.reason === "totals_incomplete");
+    const gstUnknown = refusals.some(
+      (r) => r.reason === "totals_incomplete" || r.reason === "gst_amount_unread",
+    );
     const kept = refusals.filter(
       (r) =>
         !(r.reason === "missing_term" && follows.has(r.rule)) &&
@@ -1901,6 +2058,10 @@ export function toUbl(
     );
   };
 
+  const outOfScopeOnly =
+    taxes.length > 0 &&
+    taxes.every((row) => categoryCode(row) === "O") &&
+    (doc.lines ?? []).every((line) => categoryCode(line.tax) === "O");
   const party = (
     p: Party | undefined,
     ptr: string,
@@ -1944,15 +2105,29 @@ export function toUbl(
         "Only the first legal identifier is written (ibr-100)",
         `${ptr}/identifiers`,
       );
-    const branch = p?.identifiers?.find((id) => id.scheme === "AU:GST_BRANCH")?.value;
-    const taxValue =
-      p?.tax_id !== undefined &&
-      branch !== undefined &&
-      p.tax_id.scheme === "AU:ABN" &&
-      /^\d{11}$/.test(p.tax_id.value) &&
-      /^\d{3}$/.test(branch)
-        ? `${p.tax_id.value}${branch}`
-        : p?.tax_id?.value;
+    // An ABN as its 11 digits, with the GST branch (3 digits) when one is given.
+    const branch = p?.identifiers?.find((id) => id.scheme === "AU:GST_BRANCH")?.value?.trim();
+    const abn = p?.tax_id?.scheme === "AU:ABN" ? normaliseAbn(p.tax_id.value) : null;
+    const given =
+      abn === null
+        ? p?.tax_id?.value
+        : `${abn}${branch !== undefined && /^\d{3}$/.test(branch) ? branch : ""}`;
+    // A seller that charges no GST at all (every line and breakdown row O) is not
+    // GST-registered: no GST tax scheme, whether or not an ABN is given. Unless it
+    // would be the seller's only identifier (ibr-co-26 needs ibt-029, -030 or -031).
+    const omitTax =
+      ptr === "/supplier" &&
+      outOfScopeOnly &&
+      given !== undefined &&
+      (ids.length > 0 || legal !== undefined);
+    if (omitTax) {
+      warn(
+        "W_NOT_WRITTEN",
+        "Every line and tax breakdown row is outside the scope of GST: the seller's tax id is not written as a GST registration (ibt-031)",
+        "/supplier/tax_id",
+      );
+    }
+    const taxValue = omitTax ? undefined : given;
     return b.group(
       "cac:Party",
       [
