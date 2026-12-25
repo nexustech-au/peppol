@@ -554,6 +554,23 @@ export function toJson(xml: string | Uint8Array, options: ToJsonOptions = {}): T
     }) as Line;
   });
 
+  // A line's or document allowance's or charge's tax in another scheme (WET, LCT): warned, and
+  // not counted in a GST breakdown's base.
+  const notGstTax = (tax: Tax | undefined, pointer: string, what: string) => {
+    if (tax?.category !== undefined && tax.category.trim().toUpperCase() !== "GST")
+      warn(
+        "W_TAX_NOT_GST",
+        `${what} is in ${tax.category}, not GST: not counted in the GST breakdown`,
+        `${pointer}/tax/category`,
+      );
+  };
+  lines.forEach((line, i) => {
+    notGstTax(line.tax, `/lines/${i}`, `Line ${i + 1}'s tax`);
+  });
+  allowancesCharges.forEach((ac, j) => {
+    notGstTax(ac.tax, `/allowances_charges/${j}`, `Document ${ac.kind} ${j + 1}'s tax`);
+  });
+
   const sellerCountry = supplier?.address?.country;
   for (const [index, line] of lines.entries()) {
     if (line.tax?.rate === "standard" && sellerCountry === "AU") {

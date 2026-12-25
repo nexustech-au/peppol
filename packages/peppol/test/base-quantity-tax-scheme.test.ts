@@ -160,6 +160,69 @@ describe("taxes other than GST are refused (tax_not_gst)", () => {
     expect(toUbl(toJson(taxCurrency).document, TARGET).ok).toBe(true);
   });
 
+  test("the issue's example, a WET subtotal inside the GST tax total, is refused as not GST", () => {
+    const xml = edit(
+      edit(
+        edit(
+          INVOICE,
+          '<cbc:TaxAmount currencyID="AUD">17.99</cbc:TaxAmount>',
+          '<cbc:TaxAmount currencyID="AUD">46.99</cbc:TaxAmount>',
+        ),
+        "</cac:TaxSubtotal>",
+        `</cac:TaxSubtotal>${WET}`,
+      ),
+      ">197.89</cbc:TaxInclusiveAmount>",
+      ">226.89</cbc:TaxInclusiveAmount>",
+    ).replace(">197.89</cbc:PayableAmount>", ">226.89</cbc:PayableAmount>");
+    const { document: doc, report } = toJson(xml);
+    expect(report.warnings.map((w) => w.code)).toEqual(["W_TAX_NOT_GST"]);
+    expect(refused(doc).refusals).toContainEqual(
+      expect.objectContaining({
+        rule: "ibt-118",
+        reason: "tax_not_gst",
+        pointers: ["/ext/org.peppol/unmapped/0"],
+      }),
+    );
+  });
+
+  test("toJson warns on a line or document charge in another tax, and keeps it out of the GST base", () => {
+    const wetLine = INVOICE.replace(
+      /(<cac:ClassifiedTaxCategory>[\s\S]*?<cac:TaxScheme>\s*<cbc:ID>)GST</,
+      "$1WET<",
+    );
+    const { document: doc, report } = toJson(wetLine);
+    expect(doc.lines?.[0]?.tax?.category).toBe("WET");
+    expect(report.warnings).toContainEqual({
+      code: "W_TAX_NOT_GST",
+      detail: "Line 1's tax is in WET, not GST: not counted in the GST breakdown",
+      pointer: "/lines/0/tax/category",
+    });
+    // The GST row's base (179.90) now has no GST line behind it.
+    expect(report.warnings.map((w) => w.rule)).toContain("aligned-ibrp-s-08-aunz");
+    expect(refused(doc).refusals).toContainEqual(
+      expect.objectContaining({
+        rule: "ibt-151",
+        reason: "tax_not_gst",
+        pointers: ["/lines/0/tax/category"],
+      }),
+    );
+    // A GST line is unchanged.
+    expect(toJson(INVOICE).report.warnings).toEqual([]);
+
+    const charge = edit(
+      INVOICE,
+      "<cac:TaxTotal>",
+      "<cac:AllowanceCharge><cbc:ChargeIndicator>true</cbc:ChargeIndicator><cbc:AllowanceChargeReason>Freight</cbc:AllowanceChargeReason>" +
+        '<cbc:Amount currencyID="AUD">0.00</cbc:Amount><cac:TaxCategory><cbc:ID>S</cbc:ID><cbc:Percent>10</cbc:Percent>' +
+        "<cac:TaxScheme><cbc:ID>LCT</cbc:ID></cac:TaxScheme></cac:TaxCategory></cac:AllowanceCharge><cac:TaxTotal>",
+    );
+    expect(toJson(charge).report.warnings).toContainEqual({
+      code: "W_TAX_NOT_GST",
+      detail: "Document charge 1's tax is in LCT, not GST: not counted in the GST breakdown",
+      pointer: "/allowances_charges/0/tax/category",
+    });
+  });
+
   test("a line, document charge or breakdown row in another tax is refused at its category", () => {
     const doc = toJson(INVOICE).document;
     const line = doc.lines?.[0] as Line;
