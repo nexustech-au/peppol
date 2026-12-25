@@ -142,7 +142,7 @@ const line = {
 
 `toUbl` writes it as `cac:Price/cbc:BaseQuantity`, and `toJson` reads it back. The line net is then quantity × price ÷ base quantity (here 250 × 12.00 ÷ 100 = 30.00), and a derived price is the net × the base quantity ÷ the quantity. No base quantity means 1. A base quantity of zero or below is refused (ibr-087), as is a base quantity unit that isn't the line's unit (ibr-088). So is a kept `BaseQuantity` that `toJson` couldn't read as a decimal above zero. A base quantity needs a quantity.
 
-Before this version, the base quantity was a string, with its unit in `base_unit_code`. Both are now in the `base_quantity` object, as the Bookkee invoice schema has it.
+Before this version, the base quantity was a string, with its unit in `base_unit_code`. Both are now in the `base_quantity` object, as the Bookkee invoice schema has it. Documents written for 0.2.x must move to the object form. `toUbl` refuses the old string or number (`invalid_value` at `/lines/<i>/base_quantity`) and a leftover `base_unit_code` (`invalid_value` at `/lines/<i>/base_unit_code`). It never drops them.
 
 #### GST-inclusive invoices
 
@@ -266,7 +266,7 @@ It is tolerant. It warns instead of failing. A warning that comes from a PINT ru
 - `W_ARITH_LINE`: a line net isn't quantity × price ÷ base quantity + charges − allowances, within 0.02 (aligned-ibrp-053).
 - `W_GST_RATE`: a standard-rated line from an Australian seller isn't at 10%.
 - `W_TAX_CATEGORY`: a line's tax category PINT A-NZ doesn't use. It's kept as `rate: "other"` with its `code`.
-- `W_TAX_NOT_GST`: a tax subtotal that isn't GST, such as WET or LCT, or one whose category isn't S, Z, E, G or O. Beside a GST breakdown, it's kept as received in `unmapped`, out of `taxes`. When no GST breakdown is printed at all, the breakdown is read into `taxes` as before, and each row is warned. The GST tax total is read wherever it sits. `totals.tax` is copied as printed. When it is the GST rows plus these other taxes, that's not an ibr-co-14 gap. When the document total also includes a tax total of their own, that's not an ibr-co-15 gap. `toUbl` refuses such a document (`tax_not_gst`). A line or document allowance or charge whose tax is in another scheme is warned too, at its `tax/category`. It isn't counted in a GST breakdown's base.
+- `W_TAX_NOT_GST`: a tax subtotal that isn't GST, such as WET or LCT, or one whose category isn't S, Z, E, G or O. Beside a GST breakdown, it's kept as received in `unmapped`, out of `taxes`. When no GST breakdown is printed at all, the breakdown is read into `taxes` as before, and each row is warned. The GST tax total is read wherever it sits. `totals.tax` is copied as printed. When it is the GST rows plus these other taxes, that's not an ibr-co-14 gap. When the document total also includes a tax total of their own, that's not an ibr-co-15 gap. `toUbl` refuses such a document (`tax_not_gst`). A line or document allowance or charge whose tax is in another scheme is warned too, at its `tax/category`.
 - `W_SELF_BILLING`: a self-billed document. It can be read but not written back.
 - `W_PLACEHOLDER_BUYER_REFERENCE`: a buyer reference of `"n/a"`, read as absent.
 - `W_PLACEHOLDER_PAYMENT_TERMS`: payment terms of `"n/a"`, read as absent.
