@@ -92,6 +92,63 @@ describe("refusals: every reason at once, no partial output", () => {
     ]);
   });
 
+  test("type codes ibr-cl-01 rejects are refused: self-billed ones as unsupported", () => {
+    const withCode = (typeCode: string) =>
+      doc("payment", (x) => {
+        x.type = "other";
+        x.ext = { "org.peppol": { typeCode } };
+      });
+    // Self-billed invoice, credit note and debit note: received only.
+    for (const code of ["389", "261", "527"]) {
+      const r = refused(withCode(code));
+      expect(rules(r)).toEqual(["ibt-003:unsupported"]);
+      expect(r.refusals[0]?.pointers).toEqual(["/ext/org.peppol/typeCode"]);
+    }
+    // A self-billed document flagged as such is refused once, as ibt-024.
+    const flagged = withCode("389");
+    flagged.ext = { "org.peppol": { typeCode: "389", selfBilling: true } };
+    expect(rules(refused(flagged))).toEqual(["ibt-024:unsupported"]);
+    // Spaces around a code are trimmed, for the root as for the check.
+    expect(ok(withCode(" 381 ")).xml).toContain("<cbc:CreditNoteTypeCode>381<");
+    // Not a PINT A-NZ type code: an unknown code, a blank one, two codes.
+    for (const code of ["999", "", "80 82"]) {
+      expect(rules(refused(withCode(code)))).toEqual(["ibr-cl-01:invalid_value"]);
+    }
+    // Every allowed code converts, on the root it belongs to.
+    for (const code of [
+      "71",
+      "80",
+      "82",
+      "84",
+      "102",
+      "218",
+      "219",
+      "331",
+      "380",
+      "382",
+      "383",
+      "386",
+      "388",
+      "393",
+      "395",
+      "480",
+      "553",
+      "575",
+      "623",
+      "780",
+      "817",
+      "870",
+      "875",
+      "876",
+      "877",
+    ]) {
+      expect(ok(withCode(code)).xml).toContain(`<cbc:InvoiceTypeCode>${code}<`);
+    }
+    for (const code of ["81", "83", "381", "396", "532"]) {
+      expect(ok(withCode(code)).xml).toContain(`<cbc:CreditNoteTypeCode>${code}<`);
+    }
+  });
+
   test("an 'other' document keeps its type code; a credit-note code makes a CreditNote", () => {
     const d = doc("payment", (x) => {
       x.type = "other";
@@ -1217,6 +1274,32 @@ describe("minimal invoices (prose, one price, an ABN)", () => {
     expect(r.refusals.map((x) => `${x.rule}:${x.reason}:${x.kind}`)).toEqual([
       "ibt-110:gst_amount_unread:structural",
     ]);
+  });
+
+  test("a GST label with no amount beside lines that add up to the total is gst_amount_unread alone", () => {
+    const label = { fields: { "/totals/tax": { status: "label_only", source_text: "GST" } } };
+    // Lines with no category whose nets add up to the total: only gst_amount_unread,
+    // not totals_incomplete as well, and no line's category is asked for.
+    for (const total of ["179.90", "197.89"]) {
+      const r = refused({
+        ...doc("payment", (d) => {
+          delete d.taxes;
+          for (const l of d.lines ?? []) delete l.tax;
+          d.totals = { total };
+        }),
+        evidence: label,
+      });
+      expect(rules(r)).toEqual(["ibt-110:gst_amount_unread"]);
+    }
+    // Standard-rate lines: no totals_incomplete either.
+    const standard = refused({
+      ...doc("payment", (d) => {
+        delete d.taxes;
+        d.totals = { total: "197.89" };
+      }),
+      evidence: label,
+    });
+    expect(rules(standard)).toEqual(["ibt-110:gst_amount_unread"]);
   });
 
   test("payments and carried balances", () => {
