@@ -589,7 +589,8 @@ export function toJson(xml: string | Uint8Array, options: ToJsonOptions = {}): T
       }
     }
     const quantityUnit = quantityUnits[index];
-    const baseUnit = line.base_quantity?.unit;
+    // toJson writes only the object form.
+    const baseUnit = (line.base_quantity as BaseQuantity | undefined)?.unit;
     if (baseUnit !== undefined && quantityUnit !== null && baseUnit !== quantityUnit) {
       warn(
         "W_BASE_QUANTITY",
@@ -642,10 +643,8 @@ export function toJson(xml: string | Uint8Array, options: ToJsonOptions = {}): T
     const [quantity, price] = [line.quantity, line.unit_price].map((v) =>
       v === undefined ? undefined : (parseDecimal(v) ?? undefined),
     );
-    const base =
-      line.base_quantity?.value === undefined
-        ? undefined
-        : (parseDecimal(line.base_quantity.value) ?? undefined);
+    const baseValue = (line.base_quantity as BaseQuantity | undefined)?.value;
+    const base = baseValue === undefined ? undefined : (parseDecimal(baseValue) ?? undefined);
     if (net === undefined || quantity === undefined || price === undefined) return;
     // A kept (invalid) base quantity: the formula can't be applied.
     if (badBases.some((b) => b.index === i)) return;

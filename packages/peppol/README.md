@@ -142,7 +142,7 @@ const line = {
 
 `toUbl` writes it as `cac:Price/cbc:BaseQuantity`, and `toJson` reads it back. The line net is then quantity × price ÷ base quantity (here 250 × 12.00 ÷ 100 = 30.00), and a derived price is the net × the base quantity ÷ the quantity. No base quantity means 1. A base quantity of zero or below is refused (ibr-087), as is a base quantity unit that isn't the line's unit (ibr-088). So is a kept `BaseQuantity` that `toJson` couldn't read as a decimal above zero. A base quantity needs a quantity.
 
-Before this version, the base quantity was a string, with its unit in `base_unit_code`. Both are now in the `base_quantity` object, as the Bookkee invoice schema has it. Documents written for 0.2.x must move to the object form. `toUbl` refuses the old string or number (`invalid_value` at `/lines/<i>/base_quantity`) and a leftover `base_unit_code` (`invalid_value` at `/lines/<i>/base_unit_code`). It never drops them.
+`toJson` writes the object form. `toUbl` also reads the 0.2.x form, a decimal string with an optional `base_unit_code`, and writes the same `cbc:BaseQuantity`. That form is deprecated. When a line gives both `base_unit_code` and `base_quantity.unit` and they differ, `toUbl` refuses it at `/lines/<i>/base_unit_code`, as the unit is ambiguous.
 
 #### GST-inclusive invoices
 

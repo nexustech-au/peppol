@@ -348,13 +348,48 @@ function priceFor(gross: Decimal, quantity: Decimal, base: Decimal = ONE): Decim
   return price;
 }
 
-/** The base quantity as an object with a string value, or `undefined` (absent, or in another shape). */
-function baseQuantityOf(line: Line): { value: string; unit: string | undefined } | undefined {
+/** A line's base quantity read from either form, with the pointers its value and unit came from. */
+interface LineBaseQuantity {
+  value: string;
+  unit: string | undefined;
+  valuePointer: string;
+  /** Where the unit came from, or where it belongs when none is given. */
+  unitPointer: string;
+}
+
+/**
+ * The base quantity in either form: `{ value, unit? }`, or the 0.2.x decimal
+ * string with `base_unit_code`. `undefined` when absent or in neither form.
+ * `p` is the line's pointer.
+ */
+function baseQuantityOf(line: Line, p = ""): LineBaseQuantity | undefined {
   const bq: unknown = line.base_quantity;
+  const code: unknown = (line as { base_unit_code?: unknown }).base_unit_code;
+  const legacyUnit = typeof code === "string" ? code : undefined;
+  if (typeof bq === "string") {
+    return {
+      value: bq,
+      unit: legacyUnit,
+      valuePointer: `${p}/base_quantity`,
+      unitPointer: `${p}/base_unit_code`,
+    };
+  }
   if (bq === null || typeof bq !== "object") return undefined;
   const { value, unit } = bq as { value?: unknown; unit?: unknown };
   if (typeof value !== "string") return undefined;
-  return { value, unit: typeof unit === "string" ? unit : undefined };
+  if (typeof unit === "string")
+    return {
+      value,
+      unit,
+      valuePointer: `${p}/base_quantity/value`,
+      unitPointer: `${p}/base_quantity/unit`,
+    };
+  return {
+    value,
+    unit: legacyUnit,
+    valuePointer: `${p}/base_quantity/value`,
+    unitPointer: legacyUnit === undefined ? `${p}/base_quantity/unit` : `${p}/base_unit_code`,
+  };
 }
 
 /** The line's unit code (ibt-130): as given, else mapped from the unit, else EA. */
@@ -1100,9 +1135,10 @@ export function toUbl(
   };
   (doc.lines ?? []).forEach((line, i) => {
     notGst("aligned-ibrp-050-aunz", `/lines/${i}/tax`, line.tax?.category, `Line ${i + 1}'s tax`);
-    // The base quantity's shape: { value, unit? } since this version.
+    // The base quantity: { value, unit? }, or the 0.2.x decimal string with base_unit_code.
     const bq: unknown = line.base_quantity;
     const unit = (bq as { unit?: unknown } | null)?.unit;
+    const code: unknown = (line as { base_unit_code?: unknown }).base_unit_code;
     if (
       bq !== undefined &&
       (baseQuantityOf(line) === undefined || (unit !== undefined && typeof unit !== "string"))
@@ -1111,15 +1147,22 @@ export function toUbl(
         "ibt-149",
         "invalid_value",
         [`/lines/${i}/base_quantity`],
-        `Line ${i + 1}'s base_quantity must be an object { value, unit? } with string values; the string form is no longer read`,
+        `Line ${i + 1}'s base_quantity must be a decimal string or an object { value, unit? } with string values`,
       );
     }
-    if ((line as { base_unit_code?: unknown }).base_unit_code !== undefined) {
+    if (code !== undefined && typeof code !== "string") {
       refuse(
         "ibt-150",
         "invalid_value",
         [`/lines/${i}/base_unit_code`],
-        `Line ${i + 1}'s base_unit_code is no longer read: give the unit as base_quantity.unit`,
+        `Line ${i + 1}'s base_unit_code must be a unit code string`,
+      );
+    } else if (typeof code === "string" && typeof unit === "string" && code !== unit) {
+      refuse(
+        "ibt-150",
+        "invalid_value",
+        [`/lines/${i}/base_unit_code`],
+        `Line ${i + 1}'s base_unit_code ${code} and base_quantity.unit ${unit} differ: give one unit`,
       );
     }
   });
@@ -1222,7 +1265,8 @@ export function toUbl(
     checkMoney(line.net, `/lines/${i}/net`);
     checkDecimal(line.quantity, `/lines/${i}/quantity`);
     checkDecimal(line.unit_price, `/lines/${i}/unit_price`);
-    checkDecimal(baseQuantityOf(line)?.value, `/lines/${i}/base_quantity/value`);
+    const base = baseQuantityOf(line, `/lines/${i}`);
+    checkDecimal(base?.value, base?.valuePointer ?? `/lines/${i}/base_quantity`);
     checkDecimal(line.tax?.percent, `/lines/${i}/tax/percent`);
     (line.allowances_charges ?? []).forEach((ac, j) => {
       checkAc(ac, `/lines/${i}/allowances_charges/${j}`);
@@ -1301,23 +1345,24 @@ export function toUbl(
     ) {
       missing("ibt-129", `${p}/quantity`, `Line ${i + 1}'s quantity`);
     }
-    const baseQty = decimalsOk ? dec(baseQuantityOf(line)?.value) : undefined;
+    const lineBase = baseQuantityOf(line, p);
+    const baseQty = decimalsOk ? dec(lineBase?.value) : undefined;
     if (baseQty !== undefined && baseQty.units <= 0n) {
       refuse(
         "ibr-087",
         "invalid_value",
-        [`${p}/base_quantity/value`],
-        `Line ${i + 1}'s base quantity is ${baseQuantityOf(line)?.value}; it must be above zero`,
+        [lineBase?.valuePointer as string],
+        `Line ${i + 1}'s base quantity is ${lineBase?.value}; it must be above zero`,
       );
     }
-    const baseUnit = baseQuantityOf(line)?.unit;
+    const baseUnit = lineBase?.unit;
     if (baseUnit !== undefined) {
       const unitCode = unitCodeOf(line);
       if (baseUnit !== unitCode) {
         refuse(
           "ibr-088",
           "invalid_value",
-          [`${p}/base_quantity/unit`, `${p}/unit_code`],
+          [lineBase?.unitPointer as string, `${p}/unit_code`],
           `Line ${i + 1}'s base quantity unit is ${baseUnit}; its quantity unit is ${unitCode}`,
         );
       }
@@ -2520,7 +2565,7 @@ export function toUbl(
         `${p}/unit_code`,
       );
     }
-    const base = baseQuantityOf(line);
+    const base = baseQuantityOf(line, p);
     let baseUnitCode = base?.unit;
     if (base !== undefined && baseUnitCode === undefined) {
       baseUnitCode = unitCode;
@@ -2528,7 +2573,7 @@ export function toUbl(
         ibt: "ibt-150",
         value: unitCode,
         reason: "The base quantity is in the line's unit",
-        pointer: `${p}/base_quantity/unit`,
+        pointer: base.unitPointer,
       });
     }
     let name = line.item?.name;
@@ -2584,7 +2629,7 @@ export function toUbl(
         ]),
         b.group("cac:Price", [
           money("cbc:PriceAmount", linePrice[i], `${p}/unit_price`),
-          b.leaf("cbc:BaseQuantity", base?.value, `${p}/base_quantity/value`, {
+          b.leaf("cbc:BaseQuantity", base?.value, base?.valuePointer ?? `${p}/base_quantity`, {
             unitCode: base === undefined ? undefined : baseUnitCode,
           }),
         ]),

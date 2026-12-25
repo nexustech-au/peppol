@@ -141,77 +141,186 @@ describe("base quantity as {value, unit}", () => {
   });
 });
 
-describe("the string form of the base quantity is refused by name", () => {
-  const base = (change: (line: Record<string, unknown>) => void) => {
+describe("toUbl reads the 0.2.x base quantity form too", () => {
+  const line = (change: (l: Record<string, unknown>) => void) => {
     const doc = toJson(INVOICE).document;
-    change(doc.lines?.[0] as unknown as Record<string, unknown>);
-    return refused(doc).refusals;
+    const l = doc.lines?.[0] as unknown as Record<string, unknown>;
+    l.unit_price = "8995";
+    change(l);
+    return doc;
   };
-  const shape: RefusalEntry = {
-    rule: "ibt-149",
-    reason: "invalid_value",
-    kind: "structural",
-    pointers: ["/lines/0/base_quantity"],
-    message:
-      "Line 1's base_quantity must be an object { value, unit? } with string values; the string form is no longer read",
+  const xmlOf = (doc: BookkeeDocument) => {
+    const out = toUbl(doc, TARGET);
+    if (!out.ok) throw new Error(JSON.stringify(out.refusals));
+    return out;
   };
+  const written = '<cbc:BaseQuantity unitCode="EA">100</cbc:BaseQuantity>';
 
-  test("a string, with or without a price, and a number value or unit", () => {
-    // With no price: refused rather than written without its per-100 pricing.
-    expect(
-      base((l) => {
+  test("each form writes the same XML", () => {
+    const forms = [
+      (l: Record<string, unknown>) => {
+        l.base_quantity = { value: "100", unit: "EA" };
+      },
+      (l: Record<string, unknown>) => {
+        l.base_quantity = { value: "100" };
+      },
+      (l: Record<string, unknown>) => {
         l.base_quantity = "100";
-      }),
-    ).toEqual([shape]);
-    // With a price: the named refusal, not only arithmetic.
-    expect(
-      base((l) => {
+        l.base_unit_code = "EA";
+      },
+      (l: Record<string, unknown>) => {
         l.base_quantity = "100";
-        l.unit_price = "8995";
-      }),
-    ).toContainEqual(shape);
-    // Neither throws.
-    expect(
-      base((l) => {
-        l.base_quantity = { value: 100 };
-      }),
-    ).toEqual([shape]);
-    expect(
-      base((l) => {
-        l.base_quantity = { value: "1", unit: 7 };
-      }),
-    ).toEqual([shape]);
-    expect(
-      base((l) => {
-        l.base_quantity = null;
-      }),
-    ).toEqual([shape]);
-    expect(
-      base((l) => {
-        l.base_quantity = 100;
-      }),
-    ).toEqual([shape]);
+      },
+      // Units that agree, given both ways.
+      (l: Record<string, unknown>) => {
+        l.base_quantity = { value: "100", unit: "EA" };
+        l.base_unit_code = "EA";
+      },
+      // The object with the unit in base_unit_code only.
+      (l: Record<string, unknown>) => {
+        l.base_quantity = { value: "100" };
+        l.base_unit_code = "EA";
+      },
+    ];
+    const xmls = forms.map((f) => xmlOf(line(f)).xml);
+    expect(xmls[0]).toContain(written);
+    for (const xml of xmls) expect(xml).toBe(xmls[0] as string);
   });
 
-  test("base_unit_code is refused, alone or beside the object", () => {
-    const unitCode: RefusalEntry = {
+  test("the 0.2.x form round-trips to identical XML", () => {
+    const first = xmlOf(
+      line((l) => {
+        l.base_quantity = "100";
+        l.base_unit_code = "EA";
+      }),
+    );
+    expect(first.paths).toMatchObject({
+      "/Invoice/cac:InvoiceLine[1]/cac:Price[1]/cbc:BaseQuantity[1]": "/lines/0/base_quantity",
+    });
+    const read = toJson(first.xml).document;
+    expect(read.lines?.[0]?.base_quantity).toEqual({ value: "100", unit: "EA" });
+    expect(xmlOf(read).xml).toBe(first.xml);
+    // With no unit, the line's is written, derived at base_unit_code.
+    const derived = xmlOf(
+      line((l) => {
+        l.base_quantity = "100";
+      }),
+    );
+    expect(derived.report.derived).toContainEqual(
+      expect.objectContaining({ ibt: "ibt-150", value: "EA", pointer: "/lines/0/base_unit_code" }),
+    );
+  });
+
+  test("conflicting units are refused at base_unit_code; agreeing ones pass", () => {
+    const out = toUbl(
+      line((l) => {
+        l.base_quantity = { value: "100", unit: "EA" };
+        l.base_unit_code = "KGM";
+      }),
+      TARGET,
+    );
+    if (out.ok) throw new Error("expected a refusal");
+    expect(out.refusals).toContainEqual({
       rule: "ibt-150",
       reason: "invalid_value",
       kind: "structural",
       pointers: ["/lines/0/base_unit_code"],
-      message: "Line 1's base_unit_code is no longer read: give the unit as base_quantity.unit",
+      message: "Line 1's base_unit_code KGM and base_quantity.unit EA differ: give one unit",
+    });
+    // A 0.2.x unit that isn't the line's: ibr-088, at base_unit_code.
+    const other = toUbl(
+      line((l) => {
+        l.base_quantity = "100";
+        l.base_unit_code = "KGM";
+      }),
+      TARGET,
+    );
+    if (other.ok) throw new Error("expected a refusal");
+    expect(other.refusals).toContainEqual(
+      expect.objectContaining({
+        rule: "ibr-088",
+        pointers: ["/lines/0/base_unit_code", "/lines/0/unit_code"],
+      }),
+    );
+    // base_unit_code alone, with no base quantity, writes none.
+    const alone = xmlOf(
+      line((l) => {
+        l.unit_price = "89.95";
+        l.base_unit_code = "EA";
+      }),
+    );
+    expect(alone.xml).not.toContain("BaseQuantity");
+  });
+
+  test("a bad decimal is refused at its own pointer, in either form", () => {
+    const refusalsOf = (change: (l: Record<string, unknown>) => void) => {
+      const out = toUbl(line(change), TARGET);
+      if (out.ok) throw new Error("expected a refusal");
+      return out.refusals;
     };
     expect(
-      base((l) => {
-        l.base_unit_code = "EA";
+      refusalsOf((l) => {
+        l.base_quantity = "ten";
       }),
-    ).toEqual([unitCode]);
+    ).toContainEqual(
+      expect.objectContaining({ reason: "not_a_decimal", pointers: ["/lines/0/base_quantity"] }),
+    );
     expect(
-      base((l) => {
-        l.base_quantity = { value: "1", unit: "EA" };
-        l.base_unit_code = "EA";
+      refusalsOf((l) => {
+        l.base_quantity = { value: "ten" };
       }),
-    ).toEqual([unitCode]);
+    ).toContainEqual(
+      expect.objectContaining({
+        reason: "not_a_decimal",
+        pointers: ["/lines/0/base_quantity/value"],
+      }),
+    );
+    expect(
+      refusalsOf((l) => {
+        l.base_quantity = "0";
+      }),
+    ).toContainEqual(
+      expect.objectContaining({ rule: "ibr-087", pointers: ["/lines/0/base_quantity"] }),
+    );
+  });
+
+  test("a shape that is neither form is refused, and nothing throws", () => {
+    const shape: RefusalEntry = {
+      rule: "ibt-149",
+      reason: "invalid_value",
+      kind: "structural",
+      pointers: ["/lines/0/base_quantity"],
+      message:
+        "Line 1's base_quantity must be a decimal string or an object { value, unit? } with string values",
+    };
+    for (const bad of [100, null, { value: 100 }, { value: "1", unit: 7 }]) {
+      const out = toUbl(
+        line((l) => {
+          l.unit_price = "89.95";
+          l.base_quantity = bad;
+        }),
+        TARGET,
+      );
+      if (out.ok) throw new Error("expected a refusal");
+      expect(out.refusals).toEqual([shape]);
+    }
+    const code = toUbl(
+      line((l) => {
+        l.unit_price = "89.95";
+        l.base_unit_code = 7;
+      }),
+      TARGET,
+    );
+    if (code.ok) throw new Error("expected a refusal");
+    expect(code.refusals).toEqual([
+      {
+        rule: "ibt-150",
+        reason: "invalid_value",
+        kind: "structural",
+        pointers: ["/lines/0/base_unit_code"],
+        message: "Line 1's base_unit_code must be a unit code string",
+      },
+    ]);
   });
 });
 

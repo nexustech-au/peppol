@@ -151,8 +151,16 @@ export interface Line {
   /**
    * How many units the price is for (ibt-149): 12.00 per 100 screws is
    * `unit_price` "12.00", `base_quantity` `{ value: "100" }`. Absent means 1.
+   * toJson writes the object. toUbl also reads the 0.2.x form, a decimal
+   * string; that form is deprecated.
    */
-  base_quantity?: BaseQuantity;
+  base_quantity?: BaseQuantity | DecimalString;
+  /**
+   * The base quantity's unit (ibt-150) in the 0.2.x form.
+   * @deprecated Give it as `base_quantity.unit`. toUbl still reads it, and
+   * refuses a line where it and `base_quantity.unit` differ.
+   */
+  base_unit_code?: string;
   allowances_charges?: AllowanceCharge[];
   tax?: Tax;
   net?: DecimalString;
