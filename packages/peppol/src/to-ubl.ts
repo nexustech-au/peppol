@@ -976,7 +976,8 @@ function unsafeStrings(value: unknown, pointer: string, out: string[]): void {
  * the terms listed in the README, and records each in `report.derived`. It
  * refuses, with every reason at once and no partial output, when an
  * amount has too many decimals, a line has no tax category, a required term
- * is missing, or the totals don't add up within the PINT tolerances.
+ * is missing, the totals don't add up within the PINT tolerances, or
+ * category O (outside the scope of GST) is mixed with another category.
  *
  * It does not validate: run the Rust validator on the UBL. Pure: no I/O, no
  * clock, no network. Pass `target`, or `conversionDate` to pick the version
@@ -2758,12 +2759,15 @@ function sortTree(el: XmlElement, type?: string): void {
  * PINT A-NZ allows category O (outside the scope of GST) only on its own.
  * Refuse a document that mixes it with another category, naming the rules
  * the validator would fire on the UBL as written:
- * - an O line, allowance or charge with no O row in the breakdown:
- *   aligned-ibrp-o-01-aunz, and nothing else, since the other O rules need
- *   an O row;
+ * - O used anywhere, and not exactly one O row in the breakdown:
+ *   aligned-ibrp-o-01-aunz. With no O row, nothing else, since the other O
+ *   rules need one. This holds for a document wholly in O too: two O rows
+ *   fail PINT A-NZ;
  * - an O row beside another row in the breakdown: aligned-ibrp-o-11-aunz;
  * - an O row in the breakdown, and a line (o-12), document allowance (o-13)
  *   or charge (o-14) in another category: one finding for each.
+ * A kept tax subtotal (an unmapped fragment under a TaxTotal) is written
+ * back into the breakdown, so its GST categories count as rows too.
  * Nothing is moved to another category: that is the caller's decision. A
  * document wholly in O, or with no O, is not affected.
  */
@@ -2775,25 +2779,41 @@ function refuseOutOfScopeMix(
   const lines = doc.lines ?? [];
   const acs = doc.allowances_charges ?? [];
   const isO = (tax: Tax | TaxBreakdown | undefined) => categoryCode(tax) === "O";
-  const rowsO = taxes.some(isO);
+  const kept = keptGstCategories(doc);
+  const printed = doc.taxes !== undefined && taxes === doc.taxes;
+  const rowPointer = (i: number) => (printed ? `/taxes/${i}` : "/taxes");
+  const oRows = [
+    ...taxes.flatMap((row, i) => (isO(row) ? [rowPointer(i)] : [])),
+    ...kept.flatMap((row) => (row.code === "O" ? [row.pointer] : [])),
+  ];
   const why = "category O (outside the scope of GST) can't be combined with another category";
 
-  if (!rowsO) {
-    if (![...lines, ...acs].some((item) => isO(item.tax))) return;
-    if (taxes.length === 0) return;
+  // aligned-ibrp-o-01-aunz: wherever O is used, the breakdown has exactly one O row.
+  const itemsO = [...lines, ...acs].some((item) => isO(item.tax));
+  if (oRows.length >= 2) {
     refuse(
       "aligned-ibrp-o-01-aunz",
       "unsupported",
-      ["/taxes"],
-      "A line, allowance or charge is in category O, but the tax breakdown has no O row",
+      [...new Set(oRows)],
+      `The tax breakdown has ${oRows.length} O rows; a document with O has exactly one`,
     );
-    return;
+  } else if (oRows.length === 0) {
+    if (itemsO && (taxes.length > 0 || kept.length > 0))
+      refuse(
+        "aligned-ibrp-o-01-aunz",
+        "unsupported",
+        ["/taxes"],
+        "A line, allowance or charge is in category O, but the tax breakdown has no O row",
+      );
+    return; // The other O rules need an O row.
   }
 
-  const printed = doc.taxes !== undefined && taxes === doc.taxes;
-  const otherRows = taxes.flatMap((row, i) =>
-    isO(row) || categoryCode(row) === undefined ? [] : [printed ? `/taxes/${i}` : "/taxes"],
-  );
+  const otherRows = [
+    ...taxes.flatMap((row, i) =>
+      isO(row) || categoryCode(row) === undefined ? [] : [rowPointer(i)],
+    ),
+    ...kept.flatMap((row) => (row.code === "O" ? [] : [row.pointer])),
+  ];
   if (otherRows.length > 0) {
     refuse(
       "aligned-ibrp-o-11-aunz",
@@ -2822,4 +2842,44 @@ function refuseOutOfScopeMix(
       `Document ${ac.kind} ${i + 1} is in category ${code} on a document with O: ${why}`,
     );
   });
+}
+
+/**
+ * The GST tax categories of the kept tax subtotals: each
+ * `TaxSubtotal/TaxCategory` whose scheme is GST, inside an unmapped fragment
+ * under a TaxTotal, with the fragment's pointer. One that can't be read is
+ * skipped: placing it warns.
+ */
+function keptGstCategories(doc: BookkeeDocument): { code: string; pointer: string }[] {
+  const out: { code: string; pointer: string }[] = [];
+  const child = (el: XmlElement, ns: string, local: string) =>
+    el.children.find(
+      (c): c is XmlElement => c.kind === "element" && c.ns === ns && c.local === local,
+    );
+  (doc.ext?.["org.peppol"]?.unmapped ?? []).forEach((fragment, i) => {
+    if (!/\/cac:TaxTotal\[\d+\]/.test(fragment.path)) return;
+    let root: XmlElement;
+    try {
+      root = parseXml(fragment.xml);
+    } catch {
+      return;
+    }
+    const walk = (el: XmlElement) => {
+      if (el.ns === NS.cac && el.local === "TaxCategory") {
+        const id = child(el, NS.cbc, "ID");
+        const scheme = child(el, NS.cac, "TaxScheme");
+        const schemeId = scheme === undefined ? undefined : child(scheme, NS.cbc, "ID");
+        if (
+          id !== undefined &&
+          schemeId !== undefined &&
+          textOf(schemeId).trim().toUpperCase() === "GST"
+        )
+          out.push({ code: textOf(id).trim(), pointer: `/ext/org.peppol/unmapped/${i}` });
+        return;
+      }
+      for (const c of el.children) if (c.kind === "element") walk(c);
+    };
+    walk(root);
+  });
+  return out;
 }
