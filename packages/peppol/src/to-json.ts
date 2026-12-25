@@ -11,7 +11,15 @@ import {
   type TaxCategoryCode,
   unitLabel,
 } from "./codelists";
-import { compare, type Decimal, format, parseDecimal, round } from "./decimal";
+import {
+  compare,
+  type Decimal,
+  format,
+  isDecimalString,
+  parseDecimal,
+  round,
+  ZERO,
+} from "./decimal";
 
 const TEN: Decimal = { units: 10n, scale: 0 };
 
@@ -177,8 +185,10 @@ function accountScheme(branch: string | undefined, id: string): string | undefin
  *
  * Always converts when the XML parses and the root is `Invoice` or
  * `CreditNote`, whatever the rules say. Values are copied as printed
- * (trimmed) and nothing is recomputed; when the document's own totals don't
- * add up the report says so (`W_ARITH_TOTAL`). UBL with no Bookkee field is
+ * (trimmed), but an amount that isn't a plain decimal is written plainly
+ * (`W_AMOUNT_FORM`). Nothing is recomputed; when the document's own totals
+ * don't add up, even within PINT's tolerance, the report says so
+ * (`W_ARITH_TOTAL`). UBL with no Bookkee field is
  * kept under `ext."org.peppol".unmapped`, so {@link toUbl} can write it back.
  *
  * Pure: no I/O, no clock, no network. Throws {@link PeppolXmlError} when the
@@ -234,13 +244,19 @@ export function toJson(xml: string | Uint8Array, options: ToJsonOptions = {}): T
   const currency = r.get(root, cbc("DocumentCurrencyCode"));
 
   // Amounts: a currencyID equal to the document currency is mapped; another is kept.
+  // A valid xs:decimal that isn't a plain decimal ("+110.00", "110.") is written plainly.
+  const reformatted: { el: XmlElement; printed: string; value: string }[] = [];
   const money = (parent: XmlElement | undefined, step: Step): string | undefined => {
     const el = r.one(parent, step);
-    const value = r.value(el);
-    if (value !== undefined && el !== undefined) {
-      const cur = r.peekAttr(el, "currencyID");
-      if (cur === undefined || cur === currency) r.useAttr(el, "currencyID");
-    }
+    const printed = r.value(el);
+    if (printed === undefined || el === undefined) return printed;
+    const cur = r.peekAttr(el, "currencyID");
+    if (cur === undefined || cur === currency) r.useAttr(el, "currencyID");
+    if (isDecimalString(printed)) return printed;
+    const parsed = parseDecimal(printed);
+    if (parsed === null) return printed;
+    const value = format(parsed);
+    reformatted.push({ el, printed, value });
     return value;
   };
 
@@ -535,11 +551,24 @@ export function toJson(xml: string | Uint8Array, options: ToJsonOptions = {}): T
       });
     }
   });
-  for (const failure of checkArithmetic(document, nets, linesTotal)) {
+  // Any gap in a total is reported; a gap within PINT's 0.02 slack says so, as the rule still holds.
+  const failures = checkArithmetic(document, nets, linesTotal);
+  for (const failure of checkArithmetic(document, nets, linesTotal, ZERO)) {
+    const tolerated = !failures.some(
+      (f) => f.rule === failure.rule && f.pointers[0] === failure.pointers[0],
+    );
     report.warnings.push({
       code: "W_ARITH_TOTAL",
-      detail: `[${failure.rule}] ${failure.message}`,
+      detail: `[${failure.rule}] ${failure.message}${tolerated ? " (within the rule's 0.02 tolerance)" : ""}`,
       pointer: failure.pointers[0] as string,
+    });
+  }
+
+  for (const { el, printed, value } of reformatted) {
+    report.warnings.push({
+      code: "W_AMOUNT_FORM",
+      detail: `The amount "${printed}" is not a plain decimal: written as ${value}`,
+      path: pathOf(r, el),
     });
   }
 

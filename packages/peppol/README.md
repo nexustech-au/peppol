@@ -256,12 +256,13 @@ if (result.ok) {
 
 It is tolerant. It warns instead of failing:
 
-- `W_ARITH_TOTAL`: the totals don't add up.
+- `W_ARITH_TOTAL`: the totals don't add up. Any gap is reported. A gap within the 0.02 that PINT allows (ibr-co-13, ibr-co-15, ibr-co-16) is still valid, and its detail says so.
 - `W_ARITH_LINE`: a line net isn't quantity × price ÷ base quantity + charges − allowances, within 0.02 (aligned-ibrp-053).
 - `W_GST_RATE`: a standard-rated line from an Australian seller isn't at 10%.
 - `W_TAX_CATEGORY`: a tax category PINT A-NZ doesn't use. It's kept as `rate: "other"` with its `code`.
 - `W_SELF_BILLING`: a self-billed document. It can be read but not written back.
 - `W_PLACEHOLDER_BUYER_REFERENCE`: a buyer reference of `"n/a"`, read as absent.
+- `W_AMOUNT_FORM`: an amount UBL allows but that isn't a plain decimal, such as `+110.00`, `0110.00` or `110.`. It's written plainly (`110.00`, `110`), and the detail gives it as printed.
 - `W_ID_NO_SCHEME`: a seller identifier (`PartyIdentification/ID`) has no `schemeID`. It's kept as received in `unmapped`, not in `supplier.identifiers`, and `path` names it.
 
 Elements it can't map are kept in `ext["org.peppol"].unmapped`, each as a path and its XML. `toUbl` puts them back where they were. So UBL → JSON → UBL keeps every business term.

@@ -58,6 +58,8 @@ describe("toJson refuses what isn't a UBL invoice or credit note", () => {
     ).toBe("XML_DOCTYPE");
     expect(errorCode(() => toJson(INVOICE, { maxBytes: 100 }))).toBe("XML_TOO_LARGE");
     expect(errorCode(() => toJson(INVOICE, { maxDepth: 3 }))).toBe("XML_TOO_DEEP");
+    // Too many elements is a size limit, as the error code docs say.
+    expect(errorCode(() => toJson(INVOICE, { maxElements: 10 }))).toBe("XML_TOO_LARGE");
     expect(errorCode(() => toJson("<Invoice"))).toBe("XML_NOT_WELL_FORMED");
   });
 });
@@ -405,6 +407,85 @@ describe("toJson maps the document", () => {
     }
     // Every 1.1.3 and 1.1.4 AU seller example that prints its id with no scheme: one each.
     expect(warned).toBe(24);
+  });
+
+  test("a one-cent gap in a total is warned, noting it is within the rule's tolerance", () => {
+    const xml = edit(
+      edit(INVOICE, ">197.89</cbc:TaxInclusiveAmount>", ">197.90</cbc:TaxInclusiveAmount>"),
+      ">197.89</cbc:PayableAmount>",
+      ">197.90</cbc:PayableAmount>",
+    );
+    expect(toJson(xml).report.warnings).toEqual([
+      {
+        code: "W_ARITH_TOTAL",
+        detail:
+          "[ibr-co-15] /totals/total is 197.90; the formula gives 197.89 (within the rule's 0.02 tolerance)",
+        pointer: "/totals/total",
+      },
+    ]);
+    // A gap beyond the tolerance carries no such note.
+    const far = edit(
+      edit(INVOICE, ">197.89</cbc:TaxInclusiveAmount>", ">197.92</cbc:TaxInclusiveAmount>"),
+      ">197.89</cbc:PayableAmount>",
+      ">197.92</cbc:PayableAmount>",
+    );
+    expect(toJson(far).report.warnings.map((w) => w.detail)).toEqual([
+      "[ibr-co-15] /totals/total is 197.92; the formula gives 197.89",
+    ]);
+    // No gap, no warning.
+    expect(codes(INVOICE)).toEqual([]);
+  });
+
+  test("the issue's GST-inclusive example: net 9.14, GST 0.90, total 10.05", () => {
+    // The issue's totals (three lines of 3.35 including GST), set on the test invoice.
+    let xml = INVOICE.replace(/>179\.90</g, ">9.14<").replace(/>17\.99</g, ">0.90<");
+    xml = xml.replace(/>197\.89</g, ">10.05<");
+    const gap = toJson(xml).report.warnings.filter((w) => w.detail.startsWith("[ibr-co-15]"));
+    expect(gap).toEqual([
+      {
+        code: "W_ARITH_TOTAL",
+        detail:
+          "[ibr-co-15] /totals/total is 10.05; the formula gives 10.04 (within the rule's 0.02 tolerance)",
+        pointer: "/totals/total",
+      },
+    ]);
+  });
+
+  test("an amount valid in UBL but not a plain decimal is written plainly, with a warning", () => {
+    const xml = edit(
+      edit(
+        INVOICE,
+        '<cbc:PriceAmount currencyID="AUD">89.95</cbc:PriceAmount>',
+        '<cbc:PriceAmount currencyID="AUD">+89.95</cbc:PriceAmount>',
+      ),
+      '<cbc:PayableAmount currencyID="AUD">197.89</cbc:PayableAmount>',
+      '<cbc:PrepaidAmount currencyID="AUD">0.</cbc:PrepaidAmount><cbc:PayableAmount currencyID="AUD">0197.89</cbc:PayableAmount>',
+    );
+    const { document, report } = toJson(xml);
+    expect(document.lines?.[0]?.unit_price).toBe("89.95");
+    expect(document.totals?.paid).toBe("0");
+    expect(document.totals?.due).toBe("197.89");
+    expect(report.warnings).toEqual([
+      {
+        code: "W_AMOUNT_FORM",
+        detail: 'The amount "0." is not a plain decimal: written as 0',
+        path: "/Invoice/cac:LegalMonetaryTotal[1]/cbc:PrepaidAmount[1]",
+      },
+      {
+        code: "W_AMOUNT_FORM",
+        detail: 'The amount "0197.89" is not a plain decimal: written as 197.89',
+        path: "/Invoice/cac:LegalMonetaryTotal[1]/cbc:PayableAmount[1]",
+      },
+      {
+        code: "W_AMOUNT_FORM",
+        detail: 'The amount "+89.95" is not a plain decimal: written as 89.95',
+        path: "/Invoice/cac:InvoiceLine[1]/cac:Price[1]/cbc:PriceAmount[1]",
+      },
+    ]);
+    // What isn't a decimal at all is still copied as printed.
+    const bad = edit(INVOICE, ">89.95</cbc:PriceAmount>", ">about 90</cbc:PriceAmount>");
+    expect(toJson(bad).document.lines?.[0]?.unit_price).toBe("about 90");
+    expect(codes(bad)).not.toContain("W_AMOUNT_FORM");
   });
 
   test("is pure: the same input gives the same output", () => {
