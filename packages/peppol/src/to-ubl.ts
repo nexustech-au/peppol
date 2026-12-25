@@ -1955,6 +1955,10 @@ export function toUbl(
     );
   };
 
+  const outOfScopeOnly =
+    taxes.length > 0 &&
+    taxes.every((row) => categoryCode(row) === "O") &&
+    (doc.lines ?? []).every((line) => categoryCode(line.tax) === "O");
   const party = (
     p: Party | undefined,
     ptr: string,
@@ -1998,15 +2002,29 @@ export function toUbl(
         "Only the first legal identifier is written (ibr-100)",
         `${ptr}/identifiers`,
       );
-    const branch = p?.identifiers?.find((id) => id.scheme === "AU:GST_BRANCH")?.value;
-    const taxValue =
-      p?.tax_id !== undefined &&
-      branch !== undefined &&
-      p.tax_id.scheme === "AU:ABN" &&
-      /^\d{11}$/.test(p.tax_id.value) &&
-      /^\d{3}$/.test(branch)
-        ? `${p.tax_id.value}${branch}`
-        : p?.tax_id?.value;
+    // An ABN as its 11 digits, with the GST branch (3 digits) when one is given.
+    const branch = p?.identifiers?.find((id) => id.scheme === "AU:GST_BRANCH")?.value?.trim();
+    const abn = p?.tax_id?.scheme === "AU:ABN" ? normaliseAbn(p.tax_id.value) : null;
+    const given =
+      abn === null
+        ? p?.tax_id?.value
+        : `${abn}${branch !== undefined && /^\d{3}$/.test(branch) ? branch : ""}`;
+    // A seller that charges no GST at all (every line and breakdown row O) is not
+    // GST-registered: no GST tax scheme, whether or not an ABN is given. Unless it
+    // would be the seller's only identifier (ibr-co-26 needs ibt-029, -030 or -031).
+    const omitTax =
+      ptr === "/supplier" &&
+      outOfScopeOnly &&
+      given !== undefined &&
+      (ids.length > 0 || legal !== undefined);
+    if (omitTax) {
+      warn(
+        "W_NOT_WRITTEN",
+        "Every line and tax breakdown row is outside the scope of GST: the seller's tax id is not written as a GST registration (ibt-031)",
+        "/supplier/tax_id",
+      );
+    }
+    const taxValue = omitTax ? undefined : given;
     return b.group(
       "cac:Party",
       [

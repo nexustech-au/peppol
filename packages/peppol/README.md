@@ -104,6 +104,7 @@ if (result.ok) {
 | Seller address (ibt-034)              | The supplier's ABN (`0151`), else its NZBN (`0088`).                                                                |
 | Buyer address (ibt-049)               | The buyer's ABN, else `ownAbn`.                                                                                     |
 | Legal ids (ibt-030, ibt-047)          | The party's ABN, else its NZBN, else (for the buyer) `ownAbn`. PINT A-NZ requires them.                             |
+| Seller GST id (ibt-031)               | The ABN's 11 digits plus any 3-digit `AU:GST_BRANCH`. Left out when all is `O`, unless it's the only seller id.     |
 | Countries (ibt-040, ibt-055)          | The ABN (AU) or NZBN (NZ) the party is keyed by, over a printed country, with a `W_COUNTRY` warning if they differ. |
 | Buyer name (ibt-044)                  | The `ownName` option.                                                                                               |
 | Buyer reference (ibt-010)             | `"n/a"` when there is neither a buyer reference nor a purchase order. `toJson` reads `"n/a"` as absent.             |

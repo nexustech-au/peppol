@@ -819,6 +819,140 @@ describe("derivations", () => {
 });
 
 describe("what toUbl writes", () => {
+  const sellerTaxScheme = (xml: string) =>
+    /<cac:AccountingSupplierParty>[\s\S]*?<\/cac:AccountingSupplierParty>/
+      .exec(xml)?.[0]
+      .match(/<cac:PartyTaxScheme>[\s\S]*?<\/cac:PartyTaxScheme>/)?.[0];
+  const outOfScope = (change: (d: BookkeeDocument) => void = () => {}) =>
+    doc("payment", (d) => {
+      const O = { category: "GST", rate: "out_of_scope" } as const;
+      for (const l of d.lines ?? []) l.tax = O;
+      d.taxes = [{ ...O, base: "179.90", amount: "0.00" }];
+      d.totals = { lines: "179.90", net: "179.90", tax: "0.00", total: "179.90", due: "179.90" };
+      change(d);
+    });
+
+  test("the seller's GST identifier is the ABN's 11 digits, with the GST branch when given", () => {
+    const spaced = (branch?: string) =>
+      ok(
+        doc("payment", (d) => {
+          d.supplier = {
+            ...d.supplier,
+            tax_id: { scheme: "AU:ABN", value: "51 100 000 170" },
+            identifiers: branch === undefined ? [] : [{ scheme: "AU:GST_BRANCH", value: branch }],
+          };
+        }),
+      );
+    expect(sellerTaxScheme(spaced().xml)).toContain("<cbc:CompanyID>51100000170</cbc:CompanyID>");
+    expect(sellerTaxScheme(spaced("001").xml)).toContain(
+      "<cbc:CompanyID>51100000170001</cbc:CompanyID>",
+    );
+    expect(sellerTaxScheme(spaced(" 002 ").xml)).toContain(
+      "<cbc:CompanyID>51100000170002</cbc:CompanyID>",
+    );
+    // The buyer's ABN is written as its 11 digits too.
+    const buyer = ok(
+      doc("payment", (d) => {
+        d.buyer = { ...d.buyer, tax_id: { scheme: "AU:ABN", value: "99 000 000 032" } };
+      }),
+    );
+    expect(buyer.xml).toContain("<cbc:CompanyID>99000000032</cbc:CompanyID>");
+    expect(buyer.xml).not.toContain("99 000 000 032");
+    // A branch that is not 3 digits is not appended.
+    expect(sellerTaxScheme(spaced("12").xml)).toContain(
+      "<cbc:CompanyID>51100000170</cbc:CompanyID>",
+    );
+  });
+
+  test("a seller whose every line and breakdown row is O gets no GST tax scheme", () => {
+    const out = ok(
+      outOfScope((d) => {
+        d.supplier = { ...d.supplier, tax_id: { scheme: "AU:ABN", value: "51100000170" } };
+      }),
+    );
+    expect(sellerTaxScheme(out.xml)).toBeUndefined();
+    // The ABN still gives the endpoint and the legal entity identifier.
+    expect(out.xml).toContain('<cbc:EndpointID schemeID="0151">51100000170</cbc:EndpointID>');
+    expect(out.xml).toContain('<cbc:CompanyID schemeID="0151">51100000170</cbc:CompanyID>');
+    expect(out.report.warnings).toContainEqual(
+      expect.objectContaining({ code: "W_NOT_WRITTEN", pointer: "/supplier/tax_id" }),
+    );
+    // The buyer keeps its own.
+    expect(out.xml).toContain("<cbc:CompanyID>99000000032</cbc:CompanyID>");
+    // With no tax id there is nothing to leave out, and no warning.
+    const none = ok(
+      outOfScope((d) => {
+        d.supplier = {
+          ...d.supplier,
+          tax_id: undefined,
+          identifiers: [{ scheme: "AU:ABN", value: "51100000170" }],
+        };
+      }),
+    );
+    expect(sellerTaxScheme(none.xml)).toBeUndefined();
+    expect(none.report.warnings.map((w) => w.pointer)).not.toContain("/supplier/tax_id");
+    // A seller whose tax id would be its only identifier keeps it, so ibr-co-26
+    // holds (ibt-029, ibt-030 or ibt-031): an overseas seller with a foreign tax id.
+    const overseas = (identifiers: NonNullable<BookkeeDocument["supplier"]>["identifiers"]) =>
+      ok(
+        outOfScope((d) => {
+          d.supplier = {
+            name: "Example Overseas Supplier Ltd",
+            address: { country: "GB" },
+            endpoint: { scheme: "0088", value: "5060012349998" },
+            tax_id: { scheme: "TAX", value: "GB123456789" },
+            identifiers,
+          };
+        }),
+      );
+    const only = overseas([]);
+    expect(sellerTaxScheme(only.xml)).toContain("<cbc:CompanyID>GB123456789</cbc:CompanyID>");
+    expect(only.report.warnings.map((w) => w.pointer)).not.toContain("/supplier/tax_id");
+    // With a seller identifier (ibt-029) as well, it is left out.
+    const identified = overseas([{ scheme: "GLN", value: "5060012349998" }]);
+    expect(sellerTaxScheme(identified.xml)).toBeUndefined();
+    expect(identified.xml).toContain('<cbc:ID schemeID="0088">5060012349998</cbc:ID>');
+    expect(identified.report.warnings).toContainEqual(
+      expect.objectContaining({ code: "W_NOT_WRITTEN", pointer: "/supplier/tax_id" }),
+    );
+    // One line in GST scope keeps the scheme.
+    const mixed = ok(
+      doc("payment", (d) => {
+        const line = d.lines?.[0] as NonNullable<BookkeeDocument["lines"]>[number];
+        d.lines = [line, { ...line, tax: { category: "GST", rate: "out_of_scope" } }];
+        d.taxes = [
+          ...(d.taxes ?? []),
+          { category: "GST", rate: "out_of_scope", base: "179.90", amount: "0.00" },
+        ];
+        d.totals = { lines: "359.80", net: "359.80", tax: "17.99", total: "377.79", due: "377.79" };
+      }),
+    );
+    expect(sellerTaxScheme(mixed.xml)).toContain("<cbc:ID>GST</cbc:ID>");
+    // O lines beside a charge at 10% (so a breakdown row that is not O) keep it too.
+    const charged = ok(
+      outOfScope((d) => {
+        d.allowances_charges = [
+          {
+            kind: "charge",
+            reason: "Freight",
+            amount: "10.00",
+            tax: { category: "GST", rate: "standard", percent: "10" },
+          },
+        ];
+        delete d.taxes;
+        d.totals = {
+          lines: "179.90",
+          charges: "10.00",
+          net: "189.90",
+          tax: "1.00",
+          total: "190.90",
+          due: "190.90",
+        };
+      }),
+    );
+    expect(sellerTaxScheme(charged.xml)).toContain("<cbc:ID>GST</cbc:ID>");
+  });
+
   test("a credit note writes its project as a type-50 document reference and its due date in payment means", () => {
     const d = doc("credit-note-two-references", (x) => {
       x.references = { ...x.references, project: "PRJ-9" };

@@ -78,7 +78,7 @@
       "ibt-151",
       "ibt-153"
     ],
-    "warnings": []
+    "warnings": ["W_NOT_WRITTEN"]
   },
   "options": {
     "target": "pint-aunz@1.1.4"
