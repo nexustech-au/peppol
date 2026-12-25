@@ -312,15 +312,19 @@ export function toJson(xml: string | Uint8Array, options: ToJsonOptions = {}): T
     ...(f.name === undefined ? {} : { name: f.name }),
   }));
 
+  // Seller identifiers printed with no scheme: kept as received (unmapped), warned once paths are final.
+  const unschemed: XmlElement[] = [];
   const supplier = partyOf(
     r,
     r.one(r.one(root, cac("AccountingSupplierParty")), cac("Party")),
     "supplier",
+    unschemed,
   );
   const buyer = partyOf(
     r,
     r.one(r.one(root, cac("AccountingCustomerParty")), cac("Party")),
     "buyer",
+    unschemed,
   );
   const sellerAssigned = buyer?.identifiers?.find((id) => id.scheme === "seller_assigned");
   references.customer_account = sellerAssigned?.value;
@@ -539,6 +543,15 @@ export function toJson(xml: string | Uint8Array, options: ToJsonOptions = {}): T
     });
   }
 
+  for (const el of unschemed) {
+    report.warnings.push({
+      code: "W_ID_NO_SCHEME",
+      detail: "A seller identifier has no schemeID: kept as received, not as an identifier",
+      pointer: "/supplier/identifiers",
+      path: pathOf(r, el),
+    });
+  }
+
   const unmapped = collectUnmapped(r);
   if (unmapped.length > 0) ext.unmapped = unmapped;
   const peppol = tidy(ext);
@@ -593,6 +606,7 @@ function partyOf(
   r: Reader,
   el: XmlElement | undefined,
   role: "supplier" | "buyer",
+  unschemed: XmlElement[],
 ): Party | undefined {
   if (el === undefined) return undefined;
   const endpointEl = r.one(el, cbc("EndpointID"));
@@ -601,12 +615,19 @@ function partyOf(
   const identifiers: PartyIdentifier[] = [];
   for (const pi of r.all(el, cac("PartyIdentification"))) {
     const idEl = r.one(pi, cbc("ID"));
+    // A buyer's id with no scheme is the seller-assigned one (ibt-046); a seller's is kept as received.
+    if (role === "supplier" && idEl !== undefined && r.peekAttr(idEl, "schemeID") === undefined) {
+      if (textOf(idEl).trim() !== "") unschemed.push(pi);
+      continue;
+    }
     const value = r.value(idEl);
     if (value === undefined) continue;
     const scheme = r.attr(idEl, "schemeID");
-    if (scheme !== undefined) identifiers.push({ scheme: bookkeeScheme(scheme, value), value });
-    else if (role === "buyer") identifiers.push({ scheme: "seller_assigned", value });
-    else identifiers.push({ value });
+    identifiers.push(
+      scheme === undefined
+        ? { scheme: "seller_assigned", value }
+        : { scheme: bookkeeScheme(scheme, value), value },
+    );
   }
   const address = addressOf(r, r.one(el, cac("PostalAddress")));
 

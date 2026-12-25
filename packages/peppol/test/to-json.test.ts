@@ -8,7 +8,7 @@ import type { BookkeeDocument } from "../src/document";
 import { PeppolXmlError } from "../src/errors";
 import { toJson } from "../src/to-json";
 import { type ToUblResult, toUbl } from "../src/to-ubl";
-import { VECTORS } from "./helpers";
+import { HAVE_ARTEFACTS, officialExamples, VECTORS } from "./helpers";
 
 function vector(name: string): { document: BookkeeDocument; options: Record<string, unknown> } {
   return JSON.parse(readFileSync(new URL(`converter/${name}.json`, VECTORS), "utf8"));
@@ -311,6 +311,77 @@ describe("toJson maps the document", () => {
     const back = toUbl(document, { target: "pint-aunz@1.1.4" }) as ToUblResult;
     expect(back.xml).toContain('<cbc:CompanyID foo="bar">ACN 004 085 616</cbc:CompanyID>');
     expect(back.xml).toContain(">x</ns1:Extra>");
+  });
+
+  test("a seller identifier with no schemeID is kept as received, with a warning", () => {
+    const xml = edit(
+      INVOICE,
+      '<cbc:EndpointID schemeID="0151">51824753556</cbc:EndpointID>',
+      '<cbc:EndpointID schemeID="0151">51824753556</cbc:EndpointID>' +
+        "<cac:PartyIdentification><cbc:ID>SUP-0042</cbc:ID></cac:PartyIdentification>" +
+        '<cac:PartyIdentification><cbc:ID schemeID="0151">51100000170</cbc:ID></cac:PartyIdentification>',
+    );
+    const { document, report } = toJson(xml);
+    const path = "/Invoice/cac:AccountingSupplierParty[1]/cac:Party[1]/cac:PartyIdentification[1]";
+    expect(document.supplier?.identifiers?.filter((i) => i.legal !== true)).toEqual([
+      { scheme: "AU:ABN", value: "51100000170" },
+    ]);
+    const unmapped = document.ext?.["org.peppol"]?.unmapped ?? [];
+    expect(unmapped.map((u) => u.path)).toEqual([path]);
+    expect(unmapped[0]?.xml).toMatch(/^<cac:PartyIdentification [^>]*><cbc:ID>SUP-0042<\/cbc:ID>/);
+    expect(report.warnings).toEqual([
+      {
+        code: "W_ID_NO_SCHEME",
+        detail: "A seller identifier has no schemeID: kept as received, not as an identifier",
+        pointer: "/supplier/identifiers",
+        path,
+      },
+    ]);
+    expect(report.preserved_unmapped).toBe(1);
+    // toUbl writes it back unchanged, beside the mapped one.
+    const back = toUbl(document, { target: "pint-aunz@1.1.4" }) as ToUblResult;
+    expect(back.ok).toBe(true);
+    expect(back.xml).toMatch(
+      /<cac:PartyIdentification>\s*<cbc:ID>SUP-0042<\/cbc:ID>\s*<\/cac:PartyIdentification>/,
+    );
+    expect(back.xml).toContain('<cbc:ID schemeID="0151">51100000170</cbc:ID>');
+    expect(back.report.warnings.map((w) => w.code)).not.toContain("W_NOT_WRITTEN");
+    // Read again, the same terms come back. toUbl appends kept fragments after the mapped
+    // siblings, so the fragment's index among its siblings can change; the terms don't.
+    const again = toJson(back.xml).document;
+    expect(again.supplier).toEqual(document.supplier);
+    expect(again.ext?.["org.peppol"]?.unmapped?.map((u) => u.xml)).toEqual(
+      unmapped.map((u) => u.xml),
+    );
+  });
+
+  test("a buyer identifier with no schemeID is still the seller-assigned one", () => {
+    const xml = edit(
+      INVOICE,
+      /(<cac:AccountingCustomerParty>\s*<cac:Party>\s*<cbc:EndpointID[^>]*>[^<]*<\/cbc:EndpointID>)/,
+      "$1<cac:PartyIdentification><cbc:ID>CUST-7</cbc:ID></cac:PartyIdentification>",
+    );
+    const { document, report } = toJson(xml);
+    expect(document.buyer?.identifiers).toContainEqual({
+      scheme: "seller_assigned",
+      value: "CUST-7",
+    });
+    expect(document.references?.customer_account).toBe("CUST-7");
+    expect(report.warnings.map((w) => w.code)).not.toContain("W_ID_NO_SCHEME");
+  });
+
+  test.skipIf(!HAVE_ARTEFACTS)("no official example gives an identifier with no scheme", () => {
+    let warned = 0;
+    for (const example of officialExamples()) {
+      const { document, report } = toJson(example.xml);
+      for (const party of [document.supplier, document.buyer]) {
+        for (const id of party?.identifiers ?? []) {
+          if (id.legal !== true) expect(id.scheme).toBeDefined();
+        }
+      }
+      warned += report.warnings.filter((w) => w.code === "W_ID_NO_SCHEME").length;
+    }
+    expect(warned).toBeGreaterThan(0);
   });
 
   test("is pure: the same input gives the same output", () => {

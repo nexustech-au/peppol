@@ -262,6 +262,7 @@ It is tolerant. It warns instead of failing:
 - `W_TAX_CATEGORY`: a tax category PINT A-NZ doesn't use. It's kept as `rate: "other"` with its `code`.
 - `W_SELF_BILLING`: a self-billed document. It can be read but not written back.
 - `W_PLACEHOLDER_BUYER_REFERENCE`: a buyer reference of `"n/a"`, read as absent.
+- `W_ID_NO_SCHEME`: a seller identifier (`PartyIdentification/ID`) has no `schemeID`. It's kept as received in `unmapped`, not in `supplier.identifiers`, and `path` names it.
 
 Elements it can't map are kept in `ext["org.peppol"].unmapped`, each as a path and its XML. `toUbl` puts them back where they were. So UBL → JSON → UBL keeps every business term.
 
