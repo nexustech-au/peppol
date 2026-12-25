@@ -1766,7 +1766,8 @@ export function toUbl(
   (doc.payment?.means ?? []).forEach((m, j) => {
     if (isBpay(m)) {
       // A-NZ Guidance Note 02 (PINT A-NZ BIS 2.5.3): code 30, the biller code as the account.
-      if (m.bpay?.biller_code === undefined || m.bpay.crn === undefined) {
+      const filled = (v: string | undefined) => (v ?? "").trim() !== "";
+      if (!filled(m.bpay?.biller_code) || !filled(m.bpay?.crn)) {
         missing("ibt-084", `/payment/means/${j}/bpay`, "The BPAY biller code and CRN");
       }
       writtenMeans.push({ m, j });
