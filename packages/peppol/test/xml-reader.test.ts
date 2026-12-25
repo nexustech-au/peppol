@@ -91,6 +91,12 @@ describe("text input with an encoding declaration", () => {
     expect(toJson(`\ufeff${INVOICE}`).document.number).toBe("INV-1");
   });
 
+  test("a processing instruction whose name starts with xml is not the declaration", () => {
+    const pi = `<?xml-stylesheet type="text/xsl" href="x.xsl" encoding="ISO-8859-1"?>${INVOICE}`;
+    expect(codeOf(() => toJson(pi))).toBeUndefined();
+    expect(codeOf(() => parseXml(new TextEncoder().encode(pi)))).toBeUndefined();
+  });
+
   test("an encoding named later in the document, not in the declaration, is text", () => {
     const note = INVOICE.replace(
       "</Invoice>",

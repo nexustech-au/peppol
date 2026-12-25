@@ -159,7 +159,7 @@ function decodeInput(input: string | Uint8Array, maxBytes: number): string {
  * declaration is false either way.
  */
 function refuseNonUtf8Declaration(text: string): void {
-  const declared = /^<\?xml[^>]*\bencoding\s*=\s*["']([^"']+)["']/.exec(text)?.[1];
+  const declared = /^<\?xml\s[^>]*\bencoding\s*=\s*["']([^"']+)["']/.exec(text)?.[1];
   if (declared !== undefined && !/^utf-?8$/i.test(declared)) {
     fail(`XML declares encoding ${declared}; only UTF-8 is read`);
   }
