@@ -107,7 +107,7 @@ if (result.ok) {
 | Countries (ibt-040, ibt-055)          | The ABN (AU) or NZBN (NZ) the party is keyed by, over a printed country, with a `W_COUNTRY` warning if they differ. |
 | Buyer name (ibt-044)                  | The `ownName` option.                                                                                               |
 | Buyer reference (ibt-010)             | `"n/a"` when there is neither a buyer reference nor a purchase order. `toJson` reads `"n/a"` as absent.             |
-| Payment terms (ibt-020)               | `"n/a"` on an invoice with an amount due and no due date or terms.                                                  |
+| Payment terms (ibt-020)               | `"n/a"` on an invoice with an amount due and no due date or terms. `toJson` reads `"n/a"` as absent.                |
 | Payment means code (ibt-081)          | `30` (credit transfer) for an account with an id and no code.                                                       |
 | Note (ibt-022)                        | Several notes, joined with a blank line.                                                                            |
 | Line id (ibt-126)                     | The line's position.                                                                                                |
@@ -252,7 +252,7 @@ if (result.ok) {
 }
 ```
 
-`toJson` takes a string or UTF-8 bytes. It reads 1.1.3 and 1.1.4 the same way. Pass `target` to record it in the report, and `id` to set the document's id.
+`toJson` takes a string or UTF-8 bytes. It reads 1.1.3 and 1.1.4 the same way. Pass `target` to record it in the report, and `id` to set the document's id. Pass `currencies`, such as `["AUD"]`, to refuse a document stated in any other currency (`CURRENCY_NOT_ACCEPTED`).
 
 It is tolerant. It warns instead of failing:
 
@@ -262,8 +262,12 @@ It is tolerant. It warns instead of failing:
 - `W_TAX_CATEGORY`: a tax category PINT A-NZ doesn't use. It's kept as `rate: "other"` with its `code`.
 - `W_SELF_BILLING`: a self-billed document. It can be read but not written back.
 - `W_PLACEHOLDER_BUYER_REFERENCE`: a buyer reference of `"n/a"`, read as absent.
+- `W_PLACEHOLDER_PAYMENT_TERMS`: payment terms of `"n/a"`, read as absent.
+- `W_BASE_QUANTITY`: a base quantity in a unit other than the quantity's (ibr-088), or one that isn't a decimal above zero (ibr-087). The second is kept as received in `unmapped`.
 - `W_AMOUNT_FORM`: an amount UBL allows but that isn't a plain decimal, such as `+110.00`, `0110.00` or `110.`. It's written plainly (`110.00`, `110`), and the detail gives it as printed.
 - `W_ID_NO_SCHEME`: a seller identifier (`PartyIdentification/ID`) has no `schemeID`. It's kept as received in `unmapped`, not in `supplier.identifiers`, and `path` names it.
+
+A seller's valid ABN is written as its 11 digits (`"ABN 51 100 000 170"` gives `51100000170`). An ABN with a GST branch number, spaced or not, is split into the ABN and an `AU:GST_BRANCH` identifier.
 
 Elements it can't map are kept in `ext["org.peppol"].unmapped`, each as a path and its XML. `toUbl` puts them back where they were. So UBL → JSON → UBL keeps every business term.
 
@@ -355,6 +359,7 @@ isValidEndpoint("9925", "BE0123456789"); // "unknown"
 | `XML_TOO_LARGE`              | Over `maxBytes` (10 MiB) or `maxElements` (250,000).                                     |
 | `XML_TOO_DEEP`               | Nested deeper than `maxDepth` (64).                                                      |
 | `NOT_INVOICE_OR_CREDIT_NOTE` | The root isn't a UBL 2.1 `Invoice` or `CreditNote`.                                      |
+| `CURRENCY_NOT_ACCEPTED`      | The document currency isn't in the `currencies` option.                                  |
 
 ```ts
 import { PeppolXmlError, toJson } from "@nexustech/au-einvoice";

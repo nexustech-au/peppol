@@ -2,7 +2,12 @@
  * UBL → Bookkee JSON, receive-tolerant.
  *
  */
-import { isValidAbn, isValidNzGstNumber, parseGstBranchNumber } from "@nexustech/au-business";
+import {
+  isValidAbn,
+  isValidNzGstNumber,
+  normaliseAbn,
+  parseGstBranchNumber,
+} from "@nexustech/au-business";
 import { checkArithmetic, lineNetHolds, lineNetOf } from "./arithmetic";
 import { decodeBase64, sha256Hex } from "./bytes";
 import {
@@ -61,6 +66,12 @@ export interface ToJsonOptions extends XmlLimits {
   target?: Target;
   /** The Bookkee document id to write (`id`). The converter invents none. */
   id?: string;
+  /**
+   * The document currencies accepted, such as `["AUD"]`. When given, a
+   * document whose stated currency (`DocumentCurrencyCode`) is not listed is
+   * refused with `CURRENCY_NOT_ACCEPTED`. Unset accepts any currency.
+   */
+  currencies?: readonly string[];
 }
 
 /** A file embedded in the UBL (`AdditionalDocumentReference/Attachment`). */
@@ -193,7 +204,8 @@ function accountScheme(branch: string | undefined, id: string): string | undefin
  *
  * Pure: no I/O, no clock, no network. Throws {@link PeppolXmlError} when the
  * input is not well-formed, has a DOCTYPE, breaks a limit, or is not an
- * invoice or credit note.
+ * invoice or credit note, or (with the `currencies` option) when its
+ * stated currency is not one accepted.
  */
 export function toJson(xml: string | Uint8Array, options: ToJsonOptions = {}): ToJsonResult {
   const root = parseXml(xml, options);
@@ -242,6 +254,16 @@ export function toJson(xml: string | Uint8Array, options: ToJsonOptions = {}): T
     .map((n) => r.value(n))
     .filter((n) => n !== undefined);
   const currency = r.get(root, cbc("DocumentCurrencyCode"));
+  if (
+    options.currencies !== undefined &&
+    currency !== undefined &&
+    !options.currencies.includes(currency)
+  ) {
+    throw new PeppolXmlError(
+      "CURRENCY_NOT_ACCEPTED",
+      `The document currency is ${currency}, not one of ${options.currencies.join(", ") || "none"}`,
+    );
+  }
 
   // Amounts: a currencyID equal to the document currency is mapped; another is kept.
   // A valid xs:decimal that isn't a plain decimal ("+110.00", "110.") is written plainly.
@@ -394,8 +416,17 @@ export function toJson(xml: string | Uint8Array, options: ToJsonOptions = {}): T
     }
     means.push(entry);
   });
+  let terms = r.get(r.one(root, cac("PaymentTerms")), cbc("Note"));
+  if (terms === "n/a") {
+    terms = undefined;
+    warn(
+      "W_PLACEHOLDER_PAYMENT_TERMS",
+      'The payment terms (ibt-020) are "n/a", a placeholder: read as absent',
+      "/payment/terms",
+    );
+  }
   const payment = tidy({
-    terms: r.get(r.one(root, cac("PaymentTerms")), cbc("Note")),
+    terms,
     reference,
     means,
   });
@@ -434,12 +465,27 @@ export function toJson(xml: string | Uint8Array, options: ToJsonOptions = {}): T
 
   const lineStep = cac(isInvoice ? "InvoiceLine" : "CreditNoteLine");
   const quantityStep = cbc(isInvoice ? "InvoicedQuantity" : "CreditedQuantity");
-  const lines: Line[] = r.all(root, lineStep).map((el) => {
+  // A base quantity that isn't a decimal above zero (ibr-087) is kept as received, unmapped.
+  const badBases: { el: XmlElement; index: number; printed: string }[] = [];
+  // Each line's quantity unitCode as printed, whatever the quantity's text; null when there is no quantity element (ibr-088).
+  const quantityUnits: (string | undefined | null)[] = [];
+  const lines: Line[] = r.all(root, lineStep).map((el, index) => {
     const quantityEl = r.one(el, quantityStep);
+    quantityUnits[index] = quantityEl === undefined ? null : r.peekAttr(quantityEl, "unitCode");
     const quantity = r.value(quantityEl);
     const unitCode = quantity === undefined ? undefined : r.attr(quantityEl, "unitCode");
     const price = r.one(el, cac("Price"));
-    const baseEl = r.one(price, cbc("BaseQuantity"));
+    let baseEl = r.one(price, cbc("BaseQuantity"));
+    const basePrinted = baseEl === undefined ? "" : textOf(baseEl).trim();
+    const baseParsed = parseDecimal(basePrinted);
+    if (
+      baseEl !== undefined &&
+      basePrinted !== "" &&
+      (baseParsed === null || baseParsed.units <= 0n)
+    ) {
+      badBases.push({ el: baseEl, index, printed: basePrinted });
+      baseEl = undefined;
+    }
     const baseQuantity = r.value(baseEl);
     const item = r.one(el, cac("Item"));
     const standard = r.one(r.one(item, cac("StandardItemIdentification")), cbc("ID"));
@@ -485,6 +531,18 @@ export function toJson(xml: string | Uint8Array, options: ToJsonOptions = {}): T
           `/lines/${index}/tax/percent`,
         );
       }
+    }
+    const quantityUnit = quantityUnits[index];
+    if (
+      line.base_unit_code !== undefined &&
+      quantityUnit !== null &&
+      line.base_unit_code !== quantityUnit
+    ) {
+      warn(
+        "W_BASE_QUANTITY",
+        `[ibr-088] The base quantity's unit ${line.base_unit_code} is not the quantity's unit ${quantityUnit ?? "(none given)"}`,
+        `/lines/${index}/base_unit_code`,
+      );
     }
     if (line.tax?.rate === "other") {
       warn(
@@ -535,7 +593,8 @@ export function toJson(xml: string | Uint8Array, options: ToJsonOptions = {}): T
         ? undefined
         : (parseDecimal(line.base_quantity) ?? undefined);
     if (net === undefined || quantity === undefined || price === undefined) return;
-    if (line.base_quantity !== undefined && (base === undefined || base.units <= 0n)) return;
+    // A kept (invalid) base quantity: the formula can't be applied.
+    if (badBases.some((b) => b.index === i)) return;
     const terms = {
       net,
       quantity,
@@ -561,6 +620,15 @@ export function toJson(xml: string | Uint8Array, options: ToJsonOptions = {}): T
       code: "W_ARITH_TOTAL",
       detail: `[${failure.rule}] ${failure.message}${tolerated ? " (within the rule's 0.02 tolerance)" : ""}`,
       pointer: failure.pointers[0] as string,
+    });
+  }
+
+  for (const { el, index, printed } of badBases) {
+    report.warnings.push({
+      code: "W_BASE_QUANTITY",
+      detail: `[ibr-087] The base quantity "${printed}" is not a decimal above zero: kept as received`,
+      pointer: `/lines/${index}`,
+      path: pathOf(r, el),
     });
   }
 
@@ -594,16 +662,22 @@ function periodOf(r: Reader, el: XmlElement | undefined): Period | undefined {
   return tidy({ start: r.get(el, cbc("StartDate")), end: r.get(el, cbc("EndDate")) });
 }
 
+/**
+ * A party's GST id: an ABN with a GST branch number (14 digits, spaced or
+ * not) is split; a seller's valid ABN is written as its 11 digits.
+ */
 function taxIdOf(
   value: string,
   country: string | undefined,
+  role: "supplier" | "buyer",
 ): { taxId: SchemedId; branch?: string } {
-  if (/^\d{14}$/.test(value)) {
-    const branch = parseGstBranchNumber(value);
-    if (branch !== null)
-      return { taxId: { scheme: "AU:ABN", value: branch.abn }, branch: branch.branch };
+  const branch = parseGstBranchNumber(value);
+  if (branch !== null)
+    return { taxId: { scheme: "AU:ABN", value: branch.abn }, branch: branch.branch };
+  if (isValidAbn(value)) {
+    const abn = role === "supplier" ? (normaliseAbn(value) ?? value) : value;
+    return { taxId: { scheme: "AU:ABN", value: abn } };
   }
-  if (isValidAbn(value)) return { taxId: { scheme: "AU:ABN", value } };
   if (isValidNzGstNumber(value)) return { taxId: { scheme: "NZ:GST", value } };
   const scheme = country === "AU" ? "AU:ABN" : country === "NZ" ? "NZ:GST" : "TAX";
   return { taxId: { scheme, value } };
@@ -669,7 +743,7 @@ function partyOf(
   if (pts !== undefined && schemeId.toUpperCase() === "GST" && companyText !== "") {
     const company = r.get(pts, cbc("CompanyID")) as string;
     r.get(pts, cac("TaxScheme"), cbc("ID"));
-    ({ taxId, branch } = taxIdOf(company, address?.country));
+    ({ taxId, branch } = taxIdOf(company, address?.country, role));
   }
 
   const legal = r.one(el, cac("PartyLegalEntity"));

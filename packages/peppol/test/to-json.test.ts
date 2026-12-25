@@ -488,6 +488,75 @@ describe("toJson maps the document", () => {
     expect(codes(bad)).not.toContain("W_AMOUNT_FORM");
   });
 
+  test('payment terms of "n/a" are read as absent, with a warning', () => {
+    const terms = (note: string) =>
+      edit(
+        INVOICE,
+        "</cac:PaymentMeans>",
+        `</cac:PaymentMeans><cac:PaymentTerms><cbc:Note>${note}</cbc:Note></cac:PaymentTerms>`,
+      );
+    const { document, report } = toJson(terms("  n/a "));
+    expect(document.payment).not.toHaveProperty("terms");
+    expect(report.warnings).toEqual([
+      {
+        code: "W_PLACEHOLDER_PAYMENT_TERMS",
+        detail: 'The payment terms (ibt-020) are "n/a", a placeholder: read as absent',
+        pointer: "/payment/terms",
+      },
+    ]);
+    expect(toJson(terms("Net 30")).document.payment?.terms).toBe("Net 30");
+    expect(codes(terms("N/A, see contract"))).toEqual([]);
+  });
+
+  describe("the seller's GST id", () => {
+    const sellerTax = (value: string) =>
+      toJson(
+        edit(
+          INVOICE,
+          /(<cac:AccountingSupplierParty>[\s\S]*?<cac:PartyTaxScheme>\s*<cbc:CompanyID>)[^<]*/,
+          `$1${value}`,
+        ),
+      ).document.supplier;
+
+    test("a valid ABN is written as its 11 digits", () => {
+      for (const printed of ["51 100 000 170", "ABN 51100000170", "51100000170"]) {
+        expect(sellerTax(printed)?.tax_id).toEqual({ scheme: "AU:ABN", value: "51100000170" });
+      }
+      // Not a valid ABN: kept as printed.
+      expect(sellerTax("51 100 000 171")?.tax_id).toEqual({
+        scheme: "AU:ABN",
+        value: "51 100 000 171",
+      });
+    });
+
+    test("an ABN with a GST branch number is split, spaced or not", () => {
+      for (const printed of ["51100000170002", "51 100 000 170 002"]) {
+        const supplier = sellerTax(printed);
+        expect(supplier?.tax_id).toEqual({ scheme: "AU:ABN", value: "51100000170" });
+        expect(supplier?.identifiers).toContainEqual({ scheme: "AU:GST_BRANCH", value: "002" });
+      }
+    });
+  });
+
+  test("the currencies option refuses a document in another currency", () => {
+    expect(toJson(INVOICE, { currencies: ["AUD"] }).document.currency).toBe("AUD");
+    expect(toJson(INVOICE, { currencies: ["NZD", "AUD"] }).document.currency).toBe("AUD");
+    expect(errorCode(() => toJson(INVOICE, { currencies: ["NZD"] }))).toBe("CURRENCY_NOT_ACCEPTED");
+    expect(() => toJson(INVOICE, { currencies: [] })).toThrow(
+      "The document currency is AUD, not one of none",
+    );
+    // Unset accepts any currency; a document that states none is not refused.
+    const nzd = INVOICE.replaceAll('"AUD"', '"NZD"').replace(
+      "<cbc:DocumentCurrencyCode>AUD<",
+      "<cbc:DocumentCurrencyCode>NZD<",
+    );
+    expect(toJson(nzd).document.currency).toBe("NZD");
+    const none = edit(INVOICE, /<cbc:DocumentCurrencyCode>AUD<\/cbc:DocumentCurrencyCode>/, "");
+    expect(toJson(none, { currencies: ["AUD"] }).document).not.toHaveProperty("currency");
+    const blank = edit(INVOICE, "<cbc:DocumentCurrencyCode>AUD<", "<cbc:DocumentCurrencyCode> <");
+    expect(toJson(blank, { currencies: ["AUD"] }).document).not.toHaveProperty("currency");
+  });
+
   test("is pure: the same input gives the same output", () => {
     expect(JSON.stringify(toJson(INVOICE))).toBe(JSON.stringify(toJson(INVOICE)));
   });
@@ -523,9 +592,75 @@ describe("toJson: base quantity and line nets", () => {
     expect(codes(withPrice("89.97"))).toEqual(["W_ARITH_LINE"]);
   });
 
-  test("a base quantity of zero is read as printed and not used in the net check", () => {
-    const { document, report } = toJson(withPrice("8995", "0"));
-    expect(document.lines?.[0]?.base_quantity).toBe("0");
-    expect(report.warnings).toEqual([]);
+  test("a base quantity of zero or less, or not a decimal, is kept as received with a warning (ibr-087)", () => {
+    const path = "/Invoice/cac:InvoiceLine[1]/cac:Price[1]/cbc:BaseQuantity[1]";
+    for (const base of ["0", "-1", "lots"]) {
+      const { document, report } = toJson(withPrice("8995", base));
+      expect(document.lines?.[0]).not.toHaveProperty("base_quantity");
+      expect(document.lines?.[0]).not.toHaveProperty("base_unit_code");
+      expect(document.ext?.["org.peppol"]?.unmapped?.map((u) => u.path)).toEqual([path]);
+      // The net check is skipped: the formula needs a base quantity above zero.
+      expect(report.warnings).toEqual([
+        {
+          code: "W_BASE_QUANTITY",
+          detail: `[ibr-087] The base quantity "${base}" is not a decimal above zero: kept as received`,
+          pointer: "/lines/0",
+          path,
+        },
+      ]);
+      expect(document.ext?.["org.peppol"]?.unmapped?.[0]?.xml).toContain(
+        `unitCode="EA">${base}</cbc:BaseQuantity>`,
+      );
+    }
+  });
+
+  test("a base quantity in another unit than the quantity is a warning (ibr-088)", () => {
+    const xml = edit(
+      withPrice("8995", "100"),
+      '<cbc:BaseQuantity unitCode="EA">',
+      '<cbc:BaseQuantity unitCode="KGM">',
+    );
+    const { document, report } = toJson(xml);
+    expect(document.lines?.[0]?.base_unit_code).toBe("KGM");
+    expect(report.warnings).toEqual([
+      {
+        code: "W_BASE_QUANTITY",
+        detail: "[ibr-088] The base quantity's unit KGM is not the quantity's unit EA",
+        pointer: "/lines/0/base_unit_code",
+      },
+    ]);
+    // A unit on the base quantity only, with none on the quantity, also differs.
+    const noUnit = edit(
+      withPrice("8995", "100"),
+      '<cbc:InvoicedQuantity unitCode="EA">',
+      "<cbc:InvoicedQuantity>",
+    );
+    expect(toJson(noUnit).report.warnings.map((w) => w.detail)).toEqual([
+      "[ibr-088] The base quantity's unit EA is not the quantity's unit (none given)",
+    ]);
+    // No quantity element at all: the rule doesn't apply.
+    const noQuantity = INVOICE.replace(
+      /<cbc:InvoicedQuantity[^>]*>[^<]*<\/cbc:InvoicedQuantity>/,
+      "",
+    );
+    const bare = edit(
+      edit(noQuantity, ">89.95</cbc:PriceAmount>", ">8995</cbc:PriceAmount>"),
+      "</cbc:PriceAmount>",
+      '</cbc:PriceAmount><cbc:BaseQuantity unitCode="EA">100</cbc:BaseQuantity>',
+    );
+    expect(codes(bare)).not.toContain("W_BASE_QUANTITY");
+    // A quantity with its unit but no value: the units are compared all the same.
+    const empty = edit(
+      withPrice("8995", "100"),
+      /<cbc:InvoicedQuantity unitCode="EA">[^<]*</,
+      '<cbc:InvoicedQuantity unitCode="EA"><',
+    );
+    expect(codes(empty)).not.toContain("W_BASE_QUANTITY");
+    const emptyOther = edit(
+      empty,
+      '<cbc:BaseQuantity unitCode="EA">',
+      '<cbc:BaseQuantity unitCode="KGM">',
+    );
+    expect(codes(emptyOther)).toContain("W_BASE_QUANTITY");
   });
 });
