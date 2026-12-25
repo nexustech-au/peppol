@@ -300,19 +300,13 @@ function sumOfKind(items: readonly AllowanceCharge[], kind: AllowanceCharge["kin
  * Round each exact net half-up to cents, then move the cents still missing
  * (or extra) one each to the lines with the largest rounding remainders, so
  * the nets sum to `target`. `undefined` when that needs more than one cent a
- * line, unless `uncapped`: then the cents go round the lines again in the same
- * order (for GST-inclusive nets, which are derived and need only meet the
- * net); `undefined` then only when there are no lines.
+ * line.
  */
-function allocateCents(
-  exact: readonly Decimal[],
-  target: Decimal,
-  uncapped = false,
-): Decimal[] | undefined {
+function allocateCents(exact: readonly Decimal[], target: Decimal): Decimal[] | undefined {
   const nets = exact.map((e) => round(e, 2));
   const missingCents = round(subtract(target, sum(nets)), 2).units;
   const count = missingCents < 0n ? -missingCents : missingCents;
-  if (count > BigInt(nets.length) && (!uncapped || nets.length === 0)) return undefined;
+  if (count > BigInt(nets.length)) return undefined;
   const order = exact
     .map((e, i) => ({ i, remainder: subtract(e, nets[i] as Decimal) }))
     .sort(
@@ -322,7 +316,7 @@ function allocateCents(
           : compare(a.remainder, b.remainder)) || a.i - b.i,
     );
   for (let k = 0; k < Number(count); k++) {
-    const { i } = order[k % order.length] as { i: number };
+    const { i } = order[k] as { i: number };
     nets[i] =
       missingCents > 0n ? add(nets[i] as Decimal, CENT) : subtract(nets[i] as Decimal, CENT);
   }
@@ -1402,28 +1396,100 @@ export function toUbl(
   const allNets =
     lines.length > 0 && decimalsOk && exactNets.every((d): d is Decimal => d !== undefined);
   // The cents spread on the taxed lines only, whose GST-exclusive nets are
-  // derived: a line with no GST keeps the net it was given.
-  const allocateTaxed = (exact: readonly Decimal[], target: Decimal): Decimal[] | undefined => {
-    const at10 = lines.flatMap((line, i) => (categoryCode(line.tax) === "S" ? [i] : []));
+  // derived: a line with no GST keeps the net it was given. A cent a line in
+  // largest-remainder order first. Past that, within each rate only, in
+  // proportion to the exact nets, never taking a net past zero, and by at
+  // most PINT's 1.00 a rate (the room aligned-ibrp-s-08 and -051 leave). The
+  // rates' targets are the printed rows' bases, or the exact nets rounded with
+  // the cents left over on the rate with the largest G. A string is the reason
+  // the nets can't meet the net.
+  const allocateTaxed = (exact: readonly Decimal[], target: Decimal): Decimal[] | string => {
+    const taxedAt = lines.flatMap((line, i) => (categoryCode(line.tax) === "S" ? [i] : []));
     const out = exact.map((e) => round(e, 2));
-    const rest = sum(out.filter((_, i) => !at10.includes(i)));
-    const taxed = at10.map((i) => exact[i] as Decimal);
-    // Past a cent a line the cents go round the taxed lines again: the nets
-    // are derived, and PINT tests only that they meet the net. More than 0.02
-    // from the exact nets is warned.
-    const spread =
-      allocateCents(taxed, subtract(target, rest)) ??
-      allocateCents(taxed, subtract(target, rest), true);
-    if (spread === undefined) return undefined;
-    if (!within(subtract(target, rest), sum(taxed), TWO_CENTS))
-      warn(
-        "line_nets_spread",
-        `The GST-exclusive line nets at the GST rate sum to ${format(round(sum(taxed), 4))} exactly; they are spread to ${format(subtract(target, rest))} to meet the net, more than 0.02 from it`,
-        "/totals/net",
-      );
-    at10.forEach((i, k) => {
-      out[i] = spread[k] as Decimal;
+    const rest = sum(out.filter((_, i) => !taxedAt.includes(i)));
+    const taxedTarget = subtract(target, rest);
+    // A net that reaches zero or changes sign from its exact value rounded.
+    const flips = (nets: readonly Decimal[], at: readonly number[]) =>
+      nets.some((n, k) => {
+        const was = round(exact[at[k] as number] as Decimal, 2);
+        return was.units !== 0n && (n.units === 0n || n.units < 0n !== was.units < 0n);
+      });
+    const spread = allocateCents(
+      taxedAt.map((i) => exact[i] as Decimal),
+      taxedTarget,
+    );
+    if (spread !== undefined && !flips(spread, taxedAt)) {
+      taxedAt.forEach((i, k) => {
+        out[i] = spread[k] as Decimal;
+      });
+      return out;
+    }
+    if (taxedAt.length === 0)
+      return `The line nets, with no GST and given, sum to ${format(sum(out))}, not ${format(target)}`;
+    // Group the taxed lines by rate.
+    type Group = { percent: Decimal; at: number[] };
+    const groups: Group[] = [];
+    for (const i of taxedAt) {
+      const percent = dec(lines[i]?.tax?.percent) as Decimal;
+      const group = groups.find((g) => compare(g.percent, percent) === 0);
+      if (group) group.at.push(i);
+      else groups.push({ percent, at: [i] });
+    }
+    const exactOf = (g: Group) => sum(g.at.map((i) => exact[i] as Decimal));
+    const atRate = (percent: Decimal) => (tax: Tax | undefined) =>
+      categoryCode(tax) === "S" && compare(dec(tax?.percent) ?? ZERO, percent) === 0;
+    // From the printed rows, when each rate has one and they meet the target.
+    const fromRows = groups.map((g) => {
+      const row = printedRows.find((r) => atRate(g.percent)(r));
+      const base = dec(row?.base);
+      if (base === undefined) return undefined;
+      const rateAcs = acs.filter((ac) => atRate(g.percent)(ac.tax));
+      return add(subtract(base, sumOfKind(rateAcs, "charge")), sumOfKind(rateAcs, "allowance"));
     });
+    let targets: Decimal[];
+    if (
+      groups.length > 1 &&
+      fromRows.every((d): d is Decimal => d !== undefined) &&
+      compare(sum(fromRows as Decimal[]), taxedTarget) === 0
+    ) {
+      targets = fromRows as Decimal[];
+    } else {
+      targets = groups.map((g) => round(exactOf(g), 2));
+      const left = subtract(taxedTarget, sum(targets));
+      const gOf = (g: Group) =>
+        abs(inclusive?.rates.find((r) => compare(r.percent, g.percent) === 0)?.g ?? exactOf(g));
+      let k = 0;
+      groups.forEach((g, j) => {
+        if (compare(gOf(g), gOf(groups[k] as Group)) > 0) k = j;
+      });
+      targets[k] = add(targets[k] as Decimal, left);
+    }
+    for (const [j, g] of groups.entries()) {
+      const rateExact = exactOf(g);
+      const rateTarget = targets[j] as Decimal;
+      const at = ` at ${format(g.percent)}%`;
+      const inclusiveSum = sum(g.at.map((i) => dec(lines[i]?.net) as Decimal));
+      const gap = subtract(rateTarget, rateExact);
+      if (compare(abs(gap), ONE) > 0)
+        return `The GST-inclusive lines${at} sum to ${format(inclusiveSum)} (${format(round(rateExact, 4))} GST-exclusive); the net ${format(target)} needs ${format(rateTarget)} from them, ${format(round(abs(gap), 4))} away, more than PINT's 1.00`;
+      // In proportion: each exact net × target / exact sum, rounded to meet it.
+      const scaled =
+        rateExact.units === 0n
+          ? undefined
+          : g.at.map((i) => divide(multiply(exact[i] as Decimal, rateTarget), rateExact, 10));
+      const nets = scaled === undefined ? undefined : allocateCents(scaled, rateTarget);
+      if (nets === undefined || flips(nets, g.at))
+        return `The GST-inclusive lines${at} sum to ${format(inclusiveSum)} (${format(round(rateExact, 4))} GST-exclusive); spreading them to ${format(rateTarget)} would take a line net to zero or past it`;
+      if (compare(abs(gap), TWO_CENTS) > 0)
+        warn(
+          "line_nets_spread",
+          `The GST-exclusive line nets${at} sum to ${format(round(rateExact, 4))} exactly; they are spread in proportion to ${format(rateTarget)} to meet the net, more than 0.02 from it`,
+          "/totals/net",
+        );
+      g.at.forEach((i, k) => {
+        out[i] = nets[k] as Decimal;
+      });
+    }
     return out;
   };
   // The line nets were refused as unable to meet the net (ibr-co-13).
@@ -1440,15 +1506,9 @@ export function toUbl(
       if (target !== undefined) {
         const lineTarget = add(subtract(target, docCharges), docAllowances);
         const allocated = allocateTaxed(exact, lineTarget);
-        // Only with no taxed line: the given nets don't meet the net.
-        if (allocated === undefined) {
+        if (typeof allocated === "string") {
           netsRefused = true;
-          refuse(
-            "ibr-co-13",
-            "arithmetic",
-            ["/totals/net", "/lines"],
-            `The GST-exclusive line nets can't sum to ${format(lineTarget)}: their exact sum is ${format(round(sum(exact), 4))}`,
-          );
+          refuse("ibr-co-13", "arithmetic", ["/totals/net", "/lines"], allocated);
         } else lineNets = allocated;
       }
       lineNets.forEach((n, i) => {

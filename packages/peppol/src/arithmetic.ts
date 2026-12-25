@@ -181,15 +181,22 @@ export function checkArithmetic(
       }
     }
     const amount = dec(row.amount);
-    if (amount !== undefined && rowBase !== undefined) {
+    // Z, E, G and O: the GST must be zero exactly (aligned-ibrp-{z,e,g,o}-09-aunz).
+    if (amount !== undefined && code !== undefined && code !== "S") {
+      if (compare(amount, ZERO) !== 0)
+        fail(
+          `aligned-ibrp-${code.toLowerCase()}-09-aunz`,
+          [`${pointer}/amount`],
+          { units: 0n, scale: 2 },
+          row.amount as string,
+        );
+    } else if (amount !== undefined && rowBase !== undefined) {
       const percent = dec(row.percent);
-      const expected =
-        percent === undefined || compare(round(percent, 0), ZERO) === 0
-          ? ZERO
-          : round(
-              divide(multiply(abs(rowBase), percent), HUNDRED, rowBase.scale + percent.scale + 2),
-              2,
-            );
+      const rate = percent ?? ZERO;
+      const expected = round(
+        divide(multiply(abs(rowBase), rate), HUNDRED, rowBase.scale + rate.scale + 2),
+        2,
+      );
       if (!within(abs(amount), expected, ONE)) {
         fail(
           "aligned-ibrp-051-aunz",
