@@ -17,7 +17,7 @@ function base(): BookkeeDocument {
   const d = JSON.parse(readFileSync(new URL("converter/payment.json", VECTORS), "utf8"))
     .document as BookkeeDocument;
   d.supplier = { ...d.supplier, tax_id: { scheme: "AU:ABN", value: "51100000170" } };
-  d.customer = {
+  d.buyer = {
     name: "Example Buyer Pty Ltd",
     tax_id: { scheme: "AU:ABN", value: "89111111111" },
   };
