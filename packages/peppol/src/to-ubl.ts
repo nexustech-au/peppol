@@ -2755,13 +2755,17 @@ function sortTree(el: XmlElement, type?: string): void {
 }
 
 /**
- * PINT A-NZ allows category O (outside the scope of GST) only on its own: a
- * document with an O breakdown row may have no other breakdown row
- * (aligned-ibrp-o-11-aunz), and no line (o-12), document allowance (o-13) or
- * charge (o-14) in another category. Refuse a document that mixes them, with
- * one finding for the breakdown and one for each line, allowance or charge
- * that is not O. Nothing is moved to another category: that is the caller's
- * decision. A document wholly in O, or with no O, is not affected.
+ * PINT A-NZ allows category O (outside the scope of GST) only on its own.
+ * Refuse a document that mixes it with another category, naming the rules
+ * the validator would fire on the UBL as written:
+ * - an O line, allowance or charge with no O row in the breakdown:
+ *   aligned-ibrp-o-01-aunz, and nothing else, since the other O rules need
+ *   an O row;
+ * - an O row beside another row in the breakdown: aligned-ibrp-o-11-aunz;
+ * - an O row in the breakdown, and a line (o-12), document allowance (o-13)
+ *   or charge (o-14) in another category: one finding for each.
+ * Nothing is moved to another category: that is the caller's decision. A
+ * document wholly in O, or with no O, is not affected.
  */
 function refuseOutOfScopeMix(
   doc: BookkeeDocument,
@@ -2770,22 +2774,34 @@ function refuseOutOfScopeMix(
 ): void {
   const lines = doc.lines ?? [];
   const acs = doc.allowances_charges ?? [];
-  const codes = [...taxes, ...lines.map((l) => l.tax), ...acs.map((ac) => ac.tax)]
-    .map((tax) => categoryCode(tax))
-    .filter((code): code is string => code !== undefined);
-  if (!codes.includes("O") || codes.every((code) => code === "O")) return;
-
+  const isO = (tax: Tax | TaxBreakdown | undefined) => categoryCode(tax) === "O";
+  const rowsO = taxes.some(isO);
   const why = "category O (outside the scope of GST) can't be combined with another category";
+
+  if (!rowsO) {
+    if (![...lines, ...acs].some((item) => isO(item.tax))) return;
+    if (taxes.length === 0) return;
+    refuse(
+      "aligned-ibrp-o-01-aunz",
+      "unsupported",
+      ["/taxes"],
+      "A line, allowance or charge is in category O, but the tax breakdown has no O row",
+    );
+    return;
+  }
+
   const printed = doc.taxes !== undefined && taxes === doc.taxes;
-  const rows = printed
-    ? taxes.flatMap((row, i) => (categoryCode(row) === "O" ? [] : [`/taxes/${i}`]))
-    : [];
-  refuse(
-    "aligned-ibrp-o-11-aunz",
-    "unsupported",
-    rows.length > 0 ? rows : ["/taxes"],
-    `The tax breakdown mixes O with other categories: ${why}`,
+  const otherRows = taxes.flatMap((row, i) =>
+    isO(row) || categoryCode(row) === undefined ? [] : [printed ? `/taxes/${i}` : "/taxes"],
   );
+  if (otherRows.length > 0) {
+    refuse(
+      "aligned-ibrp-o-11-aunz",
+      "unsupported",
+      [...new Set(otherRows)],
+      `The tax breakdown mixes O with other categories: ${why}`,
+    );
+  }
   lines.forEach((line, i) => {
     const code = categoryCode(line.tax);
     if (code === undefined || code === "O") return;

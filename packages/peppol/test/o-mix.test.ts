@@ -150,6 +150,24 @@ describe.each(TARGETS)("O mixed with another category, $target", (options) => {
     ]);
   });
 
+  test("an O line with no O row in the printed breakdown: o-01 only", () => {
+    const d = base();
+    d.lines = [line("100.00", S10), line("50.00", O)];
+    d.taxes = [{ ...S10, base: "100.00", amount: "10.00" }];
+    d.totals = { lines: "150.00", net: "150.00", tax: "10.00", total: "160.00", due: "160.00" };
+    const r = refused(d, options);
+    expect(findings(r)).toEqual([["aligned-ibrp-o-01-aunz", ["/taxes"]]]);
+    expect(r.refusals[0]?.reason).toBe("unsupported");
+  });
+
+  test("a breakdown wholly in O beside a line in another category: o-12, no o-11", () => {
+    const d = base();
+    d.lines = [line("0.00", Z), line("50.00", O)];
+    d.taxes = [{ ...O, base: "50.00", amount: "0.00" }];
+    d.totals = { lines: "50.00", net: "50.00", tax: "0.00", total: "50.00", due: "50.00" };
+    expect(findings(refused(d, options))).toEqual([["aligned-ibrp-o-12-aunz", ["/lines/0/tax"]]]);
+  });
+
   test("the O findings are listed with the document's other refusals", () => {
     const d = threeS10AndOneO(true);
     d.totals = { ...d.totals, total: "390.00", due: "390.00" };
