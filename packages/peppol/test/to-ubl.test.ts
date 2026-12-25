@@ -602,31 +602,33 @@ describe("derivations", () => {
       ]);
     }
     // A BPAY entry needs a biller code and CRN that are not empty or blank.
-    for (const bpay of [
-      { biller_code: "", crn: "99" },
-      { biller_code: "  ", crn: "99" },
-      { biller_code: "12345", crn: "" },
-      { biller_code: "12345", crn: "  " },
-    ]) {
+    for (const [bpay, rule, pointer] of [
+      [{ biller_code: "", crn: "99" }, "ibt-084", "/payment/means/0/bpay/biller_code"],
+      [{ biller_code: "  ", crn: "99" }, "ibt-084", "/payment/means/0/bpay/biller_code"],
+      [{ biller_code: "12345", crn: "" }, "ibt-083", "/payment/means/0/bpay/crn"],
+      [{ biller_code: "12345", crn: "  " }, "ibt-083", "/payment/means/0/bpay/crn"],
+    ] as const) {
       const r = refused(doc("payment", (d) => (d.payment = { means: [{ code: "BPAY", bpay }] })));
-      expect(rules(r)).toEqual(["ibt-084:missing_term"]);
+      expect(r.refusals).toEqual([
+        expect.objectContaining({ rule, reason: "missing_term", pointers: [pointer] }),
+      ]);
     }
     // The pointer names the entry; 58 with an account id is written.
     const second = refused(
       doc("payment", (d) => {
         d.payment = {
-          means: [{ code: "58", account: { id: "DE02120300000000202051" } }, { code: "30" }],
+          means: [{ code: "58", account: { id: "XX00TEST0000000001" } }, { code: "30" }],
         };
       }),
     );
     expect(second.refusals.map((x) => x.pointers)).toEqual([["/payment/means/1/account/id"]]);
     const sepa = ok(
       doc("payment", (d) => {
-        d.payment = { means: [{ code: "58", account: { id: "DE02120300000000202051" } }] };
+        d.payment = { means: [{ code: "58", account: { id: "XX00TEST0000000001" } }] };
       }),
     );
     expect(sepa.xml).toContain("<cbc:PaymentMeansCode>58</cbc:PaymentMeansCode>");
-    expect(sepa.xml).toContain("<cbc:ID>DE02120300000000202051</cbc:ID>");
+    expect(sepa.xml).toContain("<cbc:ID>XX00TEST0000000001</cbc:ID>");
     // A code that is not a credit transfer needs no account.
     const cash = ok(doc("payment", (d) => (d.payment = { means: [{ code: "10" }] })));
     expect(cash.xml).toContain("<cbc:PaymentMeansCode>10</cbc:PaymentMeansCode>");

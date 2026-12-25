@@ -147,7 +147,7 @@ With `totals.prices_include_tax`, each line net is the GST-exclusive amount, rou
 
 #### Payment means
 
-A means with an account and no code is written as a credit transfer (`30`). A credit transfer, code `30` or `58` given or derived, needs the account `id` (ibt-084): without one, `toUbl` refuses with `missing_term`. A `BPAY` entry (`{ code: "BPAY", bpay: { biller_code, crn } }`) is written as [A-NZ Peppol Guidance Note 02](https://github.com/A-NZ-PEPPOL/Guidance-documents/blob/master/GuidanceNote02_Payment_Means_Code.md) shows: code `30`, the CRN as the payment id, the biller code as the account and `BPAY` as the branch. `toJson` reads that shape back as a `BPAY` entry. A means with no code, account or BPAY details is left out with a `W_NOT_WRITTEN` warning.
+A means with an account and no code is written as a credit transfer (`30`). A credit transfer, code `30` or `58` given or derived, needs the account `id` (ibt-084): without one, `toUbl` refuses with `missing_term`. A `BPAY` entry (`{ code: "BPAY", bpay: { biller_code, crn } }`) is written as [A-NZ Peppol Guidance Note 02](https://github.com/A-NZ-PEPPOL/Guidance-documents/blob/master/GuidanceNote02_Payment_Means_Code.md) shows: code `30`, the CRN as the payment id, the biller code as the account and `BPAY` as the branch. An empty or blank biller code (ibt-084) or CRN (ibt-083) is refused with `missing_term`. `toJson` reads that shape back as a `BPAY` entry. A means with no code, account or BPAY details is left out with a `W_NOT_WRITTEN` warning.
 
 #### Payments and carried balances
 

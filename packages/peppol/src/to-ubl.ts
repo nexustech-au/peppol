@@ -1767,9 +1767,10 @@ export function toUbl(
     if (isBpay(m)) {
       // A-NZ Guidance Note 02 (PINT A-NZ BIS 2.5.3): code 30, the biller code as the account.
       const filled = (v: string | undefined) => (v ?? "").trim() !== "";
-      if (!filled(m.bpay?.biller_code) || !filled(m.bpay?.crn)) {
-        missing("ibt-084", `/payment/means/${j}/bpay`, "The BPAY biller code and CRN");
-      }
+      if (!filled(m.bpay?.biller_code))
+        missing("ibt-084", `/payment/means/${j}/bpay/biller_code`, "The BPAY biller code");
+      if (!filled(m.bpay?.crn))
+        missing("ibt-083", `/payment/means/${j}/bpay/crn`, "The BPAY customer reference (CRN)");
       writtenMeans.push({ m, j });
       derive({
         ibt: "ibt-081",
