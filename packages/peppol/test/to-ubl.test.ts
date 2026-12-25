@@ -819,6 +819,85 @@ describe("derivations", () => {
 });
 
 describe("what toUbl writes", () => {
+  const sellerTaxScheme = (xml: string) =>
+    /<cac:AccountingSupplierParty>[\s\S]*?<\/cac:AccountingSupplierParty>/
+      .exec(xml)?.[0]
+      .match(/<cac:PartyTaxScheme>[\s\S]*?<\/cac:PartyTaxScheme>/)?.[0];
+  const outOfScope = (change: (d: BookkeeDocument) => void = () => {}) =>
+    doc("payment", (d) => {
+      const O = { category: "GST", rate: "out_of_scope" } as const;
+      for (const l of d.lines ?? []) l.tax = O;
+      d.taxes = [{ ...O, base: "179.90", amount: "0.00" }];
+      d.totals = { lines: "179.90", net: "179.90", tax: "0.00", total: "179.90", due: "179.90" };
+      change(d);
+    });
+
+  test("the seller's GST identifier is the ABN's 11 digits, with the GST branch when given", () => {
+    const spaced = (branch?: string) =>
+      ok(
+        doc("payment", (d) => {
+          d.supplier = {
+            ...d.supplier,
+            tax_id: { scheme: "AU:ABN", value: "51 100 000 170" },
+            identifiers: branch === undefined ? [] : [{ scheme: "AU:GST_BRANCH", value: branch }],
+          };
+        }),
+      );
+    expect(sellerTaxScheme(spaced().xml)).toContain("<cbc:CompanyID>51100000170</cbc:CompanyID>");
+    expect(sellerTaxScheme(spaced("001").xml)).toContain(
+      "<cbc:CompanyID>51100000170001</cbc:CompanyID>",
+    );
+    expect(sellerTaxScheme(spaced(" 002 ").xml)).toContain(
+      "<cbc:CompanyID>51100000170002</cbc:CompanyID>",
+    );
+    // A branch that is not 3 digits is not appended.
+    expect(sellerTaxScheme(spaced("12").xml)).toContain(
+      "<cbc:CompanyID>51100000170</cbc:CompanyID>",
+    );
+  });
+
+  test("a seller whose every line and breakdown row is O gets no GST tax scheme", () => {
+    const out = ok(
+      outOfScope((d) => {
+        d.supplier = { ...d.supplier, tax_id: { scheme: "AU:ABN", value: "51100000170" } };
+      }),
+    );
+    expect(sellerTaxScheme(out.xml)).toBeUndefined();
+    // The ABN still gives the endpoint and the legal entity identifier.
+    expect(out.xml).toContain('<cbc:EndpointID schemeID="0151">51100000170</cbc:EndpointID>');
+    expect(out.xml).toContain('<cbc:CompanyID schemeID="0151">51100000170</cbc:CompanyID>');
+    expect(out.report.warnings).toContainEqual(
+      expect.objectContaining({ code: "W_NOT_WRITTEN", pointer: "/supplier/tax_id" }),
+    );
+    // The buyer keeps its own.
+    expect(out.xml).toContain("<cbc:CompanyID>99000000032</cbc:CompanyID>");
+    // With no tax id there is nothing to leave out, and no warning.
+    const none = ok(
+      outOfScope((d) => {
+        d.supplier = {
+          ...d.supplier,
+          tax_id: undefined,
+          identifiers: [{ scheme: "AU:ABN", value: "51100000170" }],
+        };
+      }),
+    );
+    expect(sellerTaxScheme(none.xml)).toBeUndefined();
+    expect(none.report.warnings.map((w) => w.pointer)).not.toContain("/supplier/tax_id");
+    // One line in GST scope keeps the scheme.
+    const mixed = ok(
+      doc("payment", (d) => {
+        const line = d.lines?.[0] as NonNullable<BookkeeDocument["lines"]>[number];
+        d.lines = [line, { ...line, tax: { category: "GST", rate: "out_of_scope" } }];
+        d.taxes = [
+          ...(d.taxes ?? []),
+          { category: "GST", rate: "out_of_scope", base: "179.90", amount: "0.00" },
+        ];
+        d.totals = { lines: "359.80", net: "359.80", tax: "17.99", total: "377.79", due: "377.79" };
+      }),
+    );
+    expect(sellerTaxScheme(mixed.xml)).toContain("<cbc:ID>GST</cbc:ID>");
+  });
+
   test("a credit note writes its project as a type-50 document reference and its due date in payment means", () => {
     const d = doc("credit-note-two-references", (x) => {
       x.references = { ...x.references, project: "PRJ-9" };

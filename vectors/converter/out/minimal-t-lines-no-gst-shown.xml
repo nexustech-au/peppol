@@ -23,12 +23,6 @@ Checked the hot water unit while on site: tempering valve operating normally, re
           <cbc:IdentificationCode>AU</cbc:IdentificationCode>
         </cac:Country>
       </cac:PostalAddress>
-      <cac:PartyTaxScheme>
-        <cbc:CompanyID>99000000113</cbc:CompanyID>
-        <cac:TaxScheme>
-          <cbc:ID>GST</cbc:ID>
-        </cac:TaxScheme>
-      </cac:PartyTaxScheme>
       <cac:PartyLegalEntity>
         <cbc:RegistrationName>Gully Lane Plumbing Pty Ltd</cbc:RegistrationName>
         <cbc:CompanyID schemeID="0151">99000000113</cbc:CompanyID>
