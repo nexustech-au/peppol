@@ -581,19 +581,29 @@ describe("derivations", () => {
     const bare = ok(doc("payment", (d) => (d.payment = { means: [{}] })));
     expect(bare.report.warnings.map((w) => w.code)).toContain("W_NOT_WRITTEN");
     expect(bare.xml).not.toContain("PaymentMeans");
-    // No code 30 is derived for an account with no identifier (aligned-ibrp-016, -018).
-    for (const account of [{ branch: "000000" }, { id: "", branch: "000000" }, { id: "  " }]) {
-      const noId = ok(
-        doc("payment", (d) => {
-          d.payment = { means: [{ account: account as { id: string } }] };
+    // A credit transfer, code given (30, 58) or derived from an account, with no
+    // account identifier is refused (ibt-084; aligned-ibrp-016, -018).
+    const noIds = [{ branch: "000000" }, { id: "", branch: "000000" }, { id: "  " }];
+    const means = [
+      ...noIds.map((account) => ({ account: account as { id: string } })),
+      ...noIds.map((account) => ({ code: "30", account: account as { id: string } })),
+      ...noIds.map((account) => ({ code: "58", account: account as { id: string } })),
+      { code: "30" },
+      { code: "58" },
+    ];
+    for (const m of means) {
+      const noId = refused(doc("payment", (d) => (d.payment = { means: [m] })));
+      expect(noId.refusals).toEqual([
+        expect.objectContaining({
+          rule: "ibt-084",
+          reason: "missing_term",
+          pointers: ["/payment/means/0/account/id"],
         }),
-      );
-      expect(noId.xml).not.toContain("PaymentMeans");
-      expect(noId.report.derived.map((x) => x.ibt)).not.toContain("ibt-081");
-      expect(noId.report.warnings).toContainEqual(
-        expect.objectContaining({ code: "W_NOT_WRITTEN", pointer: "/payment/means/0" }),
-      );
+      ]);
     }
+    // A code that is not a credit transfer needs no account.
+    const cash = ok(doc("payment", (d) => (d.payment = { means: [{ code: "10" }] })));
+    expect(cash.xml).toContain("<cbc:PaymentMeansCode>10</cbc:PaymentMeansCode>");
     // With an identifier, code 30 is derived.
     const withId = ok(
       doc("payment", (d) => {

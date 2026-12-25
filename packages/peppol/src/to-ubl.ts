@@ -850,6 +850,9 @@ function isNzSupplier(party: Party | undefined): boolean {
   return nzbnOf(party) !== undefined || party?.address?.country === "NZ";
 }
 
+/** UNCL4461 credit transfer codes, which need a payment account id (ibt-084). */
+const CREDIT_TRANSFER: ReadonlySet<string> = new Set(["30", "58"]);
+
 /** A BPAY entry: code `BPAY`, or BPAY details with no code. */
 function isBpay(m: PaymentMeans): boolean {
   return m.code === "BPAY" || (m.code === undefined && m.bpay !== undefined);
@@ -1753,8 +1756,13 @@ export function toUbl(
     });
   }
 
-  // Payment means: a code, else 30 with an account; none without either.
+  // Payment means: a code, else 30 with an account; none without either. A
+  // credit transfer (30, 58), given or derived, needs the account id, ibt-084
+  // (aligned-ibrp-016, aligned-ibrp-018).
   const writtenMeans: { m: PaymentMeans; j: number }[] = [];
+  const noAccountId = (j: number) =>
+    missing("ibt-084", `/payment/means/${j}/account/id`, "The payment account identifier");
+  const hasAccountId = (m: PaymentMeans) => (m.account?.id ?? "").trim() !== "";
   (doc.payment?.means ?? []).forEach((m, j) => {
     if (isBpay(m)) {
       // A-NZ Guidance Note 02 (PINT A-NZ BIS 2.5.3): code 30, the biller code as the account.
@@ -1777,8 +1785,9 @@ export function toUbl(
           `Payment means code ${m.code} is not in UNCL 4461`,
         );
       }
+      if (CREDIT_TRANSFER.has(m.code) && !hasAccountId(m)) noAccountId(j);
       writtenMeans.push({ m, j });
-    } else if (m.account !== undefined && (m.account.id ?? "").trim() !== "") {
+    } else if (hasAccountId(m)) {
       writtenMeans.push({ m, j });
       derive({
         ibt: "ibt-081",
@@ -1787,12 +1796,8 @@ export function toUbl(
         pointer: `/payment/means/${j}/code`,
       });
     } else if (m.account !== undefined) {
-      // Code 30 needs the account id, ibt-084 (aligned-ibrp-016, aligned-ibrp-018).
-      warn(
-        "W_NOT_WRITTEN",
-        "A payment means with no code and an account with no identifier is not written",
-        `/payment/means/${j}`,
-      );
+      // An account makes it a credit transfer, 30, which needs the id.
+      noAccountId(j);
     } else {
       warn(
         "W_NOT_WRITTEN",
