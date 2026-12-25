@@ -682,11 +682,14 @@ describe("toJson maps the document", () => {
           if (back.ok) throw new Error("expected tax_not_gst");
           expect(back.refusals).toContainEqual(
             expect.objectContaining({
-              rule: "ibt-118",
+              rule: "aligned-ibrp-047-aunz",
               reason: "tax_not_gst",
               pointers: ["/taxes/0/category"],
             }),
           );
+          // Only that refusal, and toJson gave only the warning: no false aligned-ibrp-s-08-aunz.
+          expect(back.refusals.map((r) => r.reason)).toEqual(["tax_not_gst"]);
+          expect(report.warnings.map((w) => w.code)).toEqual(["W_TAX_NOT_GST"]);
           continue;
         }
         if (!back.ok) throw new Error(JSON.stringify(back.refusals));

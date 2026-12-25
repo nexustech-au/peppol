@@ -349,6 +349,15 @@ function priceFor(gross: Decimal, quantity: Decimal, base: Decimal = ONE): Decim
 }
 
 /** The line's unit code (ibt-130): as given, else mapped from the unit, else EA. */
+/** The base quantity as an object with a string value, or `undefined` (absent, or in another shape). */
+function baseQuantityOf(line: Line): { value: string; unit: string | undefined } | undefined {
+  const bq: unknown = line.base_quantity;
+  if (bq === null || typeof bq !== "object") return undefined;
+  const { value, unit } = bq as { value?: unknown; unit?: unknown };
+  if (typeof value !== "string") return undefined;
+  return { value, unit: typeof unit === "string" ? unit : undefined };
+}
+
 function unitCodeOf(line: Line): string {
   return line.unit_code ?? (line.unit === undefined ? undefined : unitCodeFor(line.unit)) ?? "EA";
 }
@@ -1079,8 +1088,9 @@ export function toUbl(
   }
 
   // --- Taxes other than GST, and kept fragments PINT A-NZ can't hold ----------------
+  // Blank or absent means GST.
   const notGst = (rule: string, pointer: string, category: string | undefined, what: string) => {
-    if (category !== undefined && category.trim().toUpperCase() !== "GST")
+    if (category !== undefined && category.trim() !== "" && category.trim().toUpperCase() !== "GST")
       refuse(
         rule,
         "tax_not_gst",
@@ -1089,18 +1099,40 @@ export function toUbl(
       );
   };
   (doc.lines ?? []).forEach((line, i) => {
-    notGst("ibt-151", `/lines/${i}/tax`, line.tax?.category, `Line ${i + 1}'s tax`);
+    notGst("aligned-ibrp-050-aunz", `/lines/${i}/tax`, line.tax?.category, `Line ${i + 1}'s tax`);
+    // The base quantity's shape: { value, unit? } since this version.
+    const bq: unknown = line.base_quantity;
+    const unit = (bq as { unit?: unknown } | null)?.unit;
+    if (
+      bq !== undefined &&
+      (baseQuantityOf(line) === undefined || (unit !== undefined && typeof unit !== "string"))
+    ) {
+      refuse(
+        "ibt-149",
+        "invalid_value",
+        [`/lines/${i}/base_quantity`],
+        `Line ${i + 1}'s base_quantity must be an object { value, unit? } with string values; the string form is no longer read`,
+      );
+    }
+    if ((line as { base_unit_code?: unknown }).base_unit_code !== undefined) {
+      refuse(
+        "ibt-150",
+        "invalid_value",
+        [`/lines/${i}/base_unit_code`],
+        `Line ${i + 1}'s base_unit_code is no longer read: give the unit as base_quantity.unit`,
+      );
+    }
   });
   (doc.allowances_charges ?? []).forEach((ac, j) => {
     notGst(
-      ac.kind === "charge" ? "ibt-102" : "ibt-095",
+      ac.kind === "charge" ? "aligned-ibrp-037-aunz" : "aligned-ibrp-032-aunz",
       `/allowances_charges/${j}/tax`,
       ac.tax?.category,
       `Document ${ac.kind} ${j + 1}'s tax`,
     );
   });
   (doc.taxes ?? []).forEach((row, k) => {
-    notGst("ibt-118", `/taxes/${k}`, row.category, `Tax breakdown ${k + 1}'s tax`);
+    notGst("aligned-ibrp-047-aunz", `/taxes/${k}`, row.category, `Tax breakdown ${k + 1}'s tax`);
   });
   (peppol?.unmapped ?? []).forEach((fragment, i) => {
     const pointer = `/ext/org.peppol/unmapped/${i}`;
@@ -1139,9 +1171,9 @@ export function toUbl(
         }
       };
       walk(el);
-      for (const scheme of schemes.filter((s) => s.toUpperCase() !== "GST")) {
+      for (const scheme of schemes.filter((s) => s !== "" && s.toUpperCase() !== "GST")) {
         refuse(
-          "ibt-118",
+          "aligned-ibrp-047-aunz",
           "tax_not_gst",
           [pointer],
           `A kept tax subtotal is ${scheme}, not GST: PINT A-NZ invoices carry GST only`,
@@ -1190,7 +1222,7 @@ export function toUbl(
     checkMoney(line.net, `/lines/${i}/net`);
     checkDecimal(line.quantity, `/lines/${i}/quantity`);
     checkDecimal(line.unit_price, `/lines/${i}/unit_price`);
-    checkDecimal(line.base_quantity?.value, `/lines/${i}/base_quantity/value`);
+    checkDecimal(baseQuantityOf(line)?.value, `/lines/${i}/base_quantity/value`);
     checkDecimal(line.tax?.percent, `/lines/${i}/tax/percent`);
     (line.allowances_charges ?? []).forEach((ac, j) => {
       checkAc(ac, `/lines/${i}/allowances_charges/${j}`);
@@ -1265,20 +1297,20 @@ export function toUbl(
     if (line.net === undefined) missing("ibt-131", `${p}/net`, `Line ${i + 1}'s net amount`);
     if (
       line.quantity === undefined &&
-      (line.unit_price !== undefined || line.base_quantity !== undefined)
+      (line.unit_price !== undefined || baseQuantityOf(line) !== undefined)
     ) {
       missing("ibt-129", `${p}/quantity`, `Line ${i + 1}'s quantity`);
     }
-    const baseQty = decimalsOk ? dec(line.base_quantity?.value) : undefined;
+    const baseQty = decimalsOk ? dec(baseQuantityOf(line)?.value) : undefined;
     if (baseQty !== undefined && baseQty.units <= 0n) {
       refuse(
         "ibr-087",
         "invalid_value",
         [`${p}/base_quantity/value`],
-        `Line ${i + 1}'s base quantity is ${line.base_quantity?.value}; it must be above zero`,
+        `Line ${i + 1}'s base quantity is ${baseQuantityOf(line)?.value}; it must be above zero`,
       );
     }
-    const baseUnit = line.base_quantity?.unit;
+    const baseUnit = baseQuantityOf(line)?.unit;
     if (baseUnit !== undefined) {
       const unitCode = unitCodeOf(line);
       if (baseUnit !== unitCode) {
@@ -1500,7 +1532,7 @@ export function toUbl(
             );
           } else if (price === undefined) price = "0.00";
         } else {
-          const derived = priceFor(gross, qtyD, dec(line.base_quantity?.value) ?? ONE);
+          const derived = priceFor(gross, qtyD, dec(baseQuantityOf(line)?.value) ?? ONE);
           const printed = dec(price);
           if (printed === undefined || compare(printed, derived) !== 0) {
             price = format(derived);
@@ -1511,7 +1543,7 @@ export function toUbl(
                 (includesTax
                   ? "GST-inclusive price: the GST-exclusive net ÷ the quantity"
                   : "No price: the net ÷ the quantity") +
-                (line.base_quantity === undefined ? "" : " × the base quantity"),
+                (baseQuantityOf(line) === undefined ? "" : " × the base quantity"),
               pointer: `${p}/unit_price`,
             });
           }
@@ -1537,7 +1569,7 @@ export function toUbl(
     }
     lineQty.push(qty);
     linePrice.push(price);
-    const [qtyD, priceD, baseD] = [dec(qty), dec(price), dec(line.base_quantity?.value)];
+    const [qtyD, priceD, baseD] = [dec(qty), dec(price), dec(baseQuantityOf(line)?.value)];
     // An amount-only line's quantity and price are worked out to meet it.
     if (
       net !== undefined &&
@@ -2488,8 +2520,9 @@ export function toUbl(
         `${p}/unit_code`,
       );
     }
-    let baseUnitCode = line.base_quantity?.unit;
-    if (line.base_quantity !== undefined && baseUnitCode === undefined) {
+    const base = baseQuantityOf(line);
+    let baseUnitCode = base?.unit;
+    if (base !== undefined && baseUnitCode === undefined) {
       baseUnitCode = unitCode;
       derive({
         ibt: "ibt-150",
@@ -2551,8 +2584,8 @@ export function toUbl(
         ]),
         b.group("cac:Price", [
           money("cbc:PriceAmount", linePrice[i], `${p}/unit_price`),
-          b.leaf("cbc:BaseQuantity", line.base_quantity?.value, `${p}/base_quantity/value`, {
-            unitCode: line.base_quantity === undefined ? undefined : baseUnitCode,
+          b.leaf("cbc:BaseQuantity", base?.value, `${p}/base_quantity/value`, {
+            unitCode: base === undefined ? undefined : baseUnitCode,
           }),
         ]),
       ],
