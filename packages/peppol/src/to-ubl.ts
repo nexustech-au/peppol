@@ -96,7 +96,7 @@ export type RefusalKind = "invoice_invalid" | "structural";
 
 /** Why a refusal was made. */
 export type RefusalReason =
-  /** A totals formula fails beyond the PINT tolerance: the invoice's own arithmetic. */
+  /** A totals formula fails as PINT A-NZ tests it: the invoice's own arithmetic. */
   | "arithmetic"
   /** An amount has more decimals than its currency allows. The converter never rounds. */
   | "too_many_decimals"
@@ -1030,7 +1030,8 @@ function unsafeStrings(value: unknown, pointer: string, out: string[]): void {
  * the terms listed in the README, and records each in `report.derived`. It
  * refuses, with every reason at once and no partial output, when an
  * amount has too many decimals, a line has no tax category, a required term
- * is missing, or the totals don't add up within the PINT tolerances.
+ * is missing, or the totals don't add up as PINT A-NZ tests them (ibr-co-10
+ * to ibr-co-16 exactly).
  *
  * It does not validate: run the Rust validator on the UBL. Pure: no I/O, no
  * clock, no network. Pass `target`, or `conversionDate` to pick the version
@@ -1073,8 +1074,9 @@ export function toUbl(
       pointers,
       message,
     });
-  const missing = (ibt: string, pointer: string, what: string) =>
-    refuse(ibt, "missing_term", [pointer], `${what} (${ibt}) is missing and can't be derived`);
+  // \`rule\`: the PINT rule that fires when the term is left out, when one does.
+  const missing = (ibt: string, pointer: string, what: string, rule = ibt) =>
+    refuse(rule, "missing_term", [pointer], `${what} (${ibt}) is missing and can't be derived`);
   const warn = (code: string, detail: string, pointer?: string) =>
     report.warnings.push(pointer === undefined ? { code, detail } : { code, detail, pointer });
   const derive = (term: DerivedTerm) => report.derived.push(term);
@@ -1114,7 +1116,7 @@ export function toUbl(
       // Already refused as self-billed (ibt-024) when the flag is set.
       if (peppol?.selfBilling !== true)
         refuse(
-          "ibt-003",
+          "ibr-cl-01",
           "unsupported",
           ["/ext/org.peppol/typeCode"],
           `Type code ${code} is self-billed; self-billed documents are received only, never written`,
@@ -1311,10 +1313,14 @@ export function toUbl(
         `Document ${ac.kind} ${i + 1} has no tax category`,
       );
     } else if (code !== "O" && ac.tax?.percent === undefined) {
+      // aligned-ibrp-{s,z,e,g}-06-aunz (allowance) or -07-aunz (charge).
       missing(
         ac.kind === "charge" ? "ibt-103" : "ibt-096",
         `${p}/tax/percent`,
         `Document ${ac.kind} ${i + 1}'s tax rate`,
+        ["S", "Z", "E", "G"].includes(code)
+          ? `aligned-ibrp-${code.toLowerCase()}-${ac.kind === "charge" ? "07" : "06"}-aunz`
+          : undefined,
       );
     }
     if (ac.amount === undefined)
@@ -1865,7 +1871,8 @@ export function toUbl(
         due: dueText,
       },
     };
-    for (const f of checkArithmetic(checked, lineNets, linesTotal) as ArithmeticFailure[]) {
+    // Exact, as the validator tests ibr-co-13, -15 and -16: no 0.02 slack.
+    for (const f of checkArithmetic(checked, lineNets, linesTotal, ZERO) as ArithmeticFailure[]) {
       // Already refused by the exact GST-inclusive check.
       if (exact.has(f.rule)) continue;
       refuse(f.rule, "arithmetic", f.pointers, f.message);
@@ -2082,14 +2089,25 @@ export function toUbl(
   // (aligned-ibrp-016, aligned-ibrp-018).
   const writtenMeans: { m: PaymentMeans; j: number }[] = [];
   const noAccountId = (j: number) =>
-    missing("ibt-084", `/payment/means/${j}/account/id`, "The payment account identifier");
+    missing(
+      "ibt-084",
+      `/payment/means/${j}/account/id`,
+      "The payment account identifier",
+      "aligned-ibrp-018",
+    );
   const hasAccountId = (m: PaymentMeans) => (m.account?.id ?? "").trim() !== "";
   (doc.payment?.means ?? []).forEach((m, j) => {
     if (isBpay(m)) {
       // A-NZ Guidance Note 02 (PINT A-NZ BIS 2.5.3): code 30, the biller code as the account.
       const filled = (v: string | undefined) => (v ?? "").trim() !== "";
       if (!filled(m.bpay?.biller_code))
-        missing("ibt-084", `/payment/means/${j}/bpay/biller_code`, "The BPAY biller code");
+        // The account is written with branch BPAY: aligned-ibrp-016.
+        missing(
+          "ibt-084",
+          `/payment/means/${j}/bpay/biller_code`,
+          "The BPAY biller code",
+          "aligned-ibrp-016",
+        );
       if (!filled(m.bpay?.crn))
         missing("ibt-083", `/payment/means/${j}/bpay/crn`, "The BPAY customer reference (CRN)");
       writtenMeans.push({ m, j });

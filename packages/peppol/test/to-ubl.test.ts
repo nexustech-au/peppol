@@ -77,6 +77,42 @@ describe("options", () => {
 });
 
 describe("refusals: every reason at once, no partial output", () => {
+  test("GST-exclusive totals are tested exactly, as the validator does: a cent off is refused", () => {
+    // payment: lines 179.90, net 179.90, GST 17.99, total 197.89, due 197.89.
+    const withTotals = (totals: Record<string, string>) =>
+      doc("payment", (d) => (d.totals = { ...d.totals, ...totals }));
+    const cases = [
+      // A total 0.01 off net + GST.
+      [
+        { total: "197.90", due: "197.90" },
+        "ibr-co-15",
+        "/totals/total is 197.90; the formula gives 197.89",
+      ],
+      // A net 0.01 off the lines (total and due follow it).
+      [
+        { net: "179.89", total: "197.88", due: "197.88" },
+        "ibr-co-13",
+        "/totals/net is 179.89; the formula gives 179.90",
+      ],
+      [
+        { net: "179.92", total: "197.91", due: "197.91" },
+        "ibr-co-13",
+        "/totals/net is 179.92; the formula gives 179.90",
+      ],
+      // An amount due 0.01 under the total.
+      [{ due: "197.88" }, "ibr-co-16", "/totals/due is 197.88; the formula gives 197.89"],
+    ] as const;
+    for (const [totals, rule, message] of cases) {
+      const r = refused(withTotals(totals));
+      expect(rules(r)).toEqual([`${rule}:arithmetic`]);
+      expect(r.refusals[0]?.message).toBe(message);
+    }
+    // ibr-co-10: the lines total a cent off the line nets.
+    expect(rules(refused(withTotals({ lines: "179.91" })))[0]).toBe("ibr-co-10:arithmetic");
+    // The figures as printed still convert.
+    expect(ok(withTotals({})).xml).toContain(">197.89</cbc:PayableAmount>");
+  });
+
   test("documents that are not PINT billing", () => {
     expect(rules(refused(doc("payment", (d) => (d.type = "purchase_order"))))).toEqual([
       "ibt-003:unsupported",
@@ -101,7 +137,8 @@ describe("refusals: every reason at once, no partial output", () => {
     // Self-billed invoice, credit note and debit note: received only.
     for (const code of ["389", "261", "527"]) {
       const r = refused(withCode(code));
-      expect(rules(r)).toEqual(["ibt-003:unsupported"]);
+      // The validator fires ibr-cl-01 on the code.
+      expect(rules(r)).toEqual(["ibr-cl-01:unsupported"]);
       expect(r.refusals[0]?.pointers).toEqual(["/ext/org.peppol/typeCode"]);
     }
     // A self-billed document flagged as such is refused once, as ibt-024.
@@ -240,7 +277,8 @@ describe("refusals: every reason at once, no partial output", () => {
       }),
     );
     expect(outOfScope.report.derived.map((x) => x.ibt)).toContain("ibg-23");
-    // A document allowance (ibt-096) and charge (ibt-103) with no rate.
+    // A document allowance (ibt-096) and charge (ibt-103) with no rate: refused
+    // with the rule the validator fires, aligned-ibrp-s-06-aunz or -s-07-aunz.
     const acs = refused(
       doc("allowances-charges", (d) => {
         delete d.taxes;
@@ -248,10 +286,28 @@ describe("refusals: every reason at once, no partial output", () => {
       }),
     );
     expect(rules(acs)).toEqual([
-      "ibt-096:missing_term",
-      "ibt-103:missing_term",
+      "aligned-ibrp-s-06-aunz:missing_term",
+      "aligned-ibrp-s-07-aunz:missing_term",
       "ibg-23:missing_term",
     ]);
+    expect(acs.refusals[0]?.message).toContain("(ibt-096)");
+    expect(acs.refusals[1]?.message).toContain("(ibt-103)");
+    for (const [rate, code] of [
+      ["free", "z"],
+      ["input_taxed", "e"],
+      ["export", "g"],
+    ] as const) {
+      const r = refused(
+        doc("allowances-charges", (d) => {
+          delete d.taxes;
+          for (const ac of d.allowances_charges ?? []) ac.tax = { category: "GST", rate };
+        }),
+      );
+      expect(rules(r).slice(0, 2)).toEqual([
+        `aligned-ibrp-${code}-06-aunz:missing_term`,
+        `aligned-ibrp-${code}-07-aunz:missing_term`,
+      ]);
+    }
     expect(acs.refusals.map((x) => x.pointers)).toEqual([
       ["/allowances_charges/0/tax/percent"],
       ["/allowances_charges/1/tax/percent"],
@@ -263,7 +319,15 @@ describe("refusals: every reason at once, no partial output", () => {
         delete d.allowances_charges?.[1]?.tax?.percent;
       }),
     );
-    expect(rules(printed)).toContain("ibt-103:missing_term");
+    expect(rules(printed)).toContain("aligned-ibrp-s-07-aunz:missing_term");
+    // A category no such rule covers keeps the term as the rule.
+    const other = refused(
+      doc("allowances-charges", (d) => {
+        const ac = d.allowances_charges?.[0];
+        if (ac) ac.tax = { category: "GST", rate: "other", code: "K" };
+      }),
+    );
+    expect(rules(other)).toContain("ibt-096:missing_term");
   });
 
   test("missing document allowance and charge terms, and totals", () => {
@@ -639,7 +703,8 @@ describe("derivations", () => {
     expect(bare.report.warnings.map((w) => w.code)).toContain("W_NOT_WRITTEN");
     expect(bare.xml).not.toContain("PaymentMeans");
     // A credit transfer, code given (30, 58) or derived from an account, with no
-    // account identifier is refused (ibt-084; aligned-ibrp-016, -018).
+    // account identifier (ibt-084) is refused with the rule the validator fires
+    // on the code, aligned-ibrp-018.
     const noIds = [{ branch: "000000" }, { id: "", branch: "000000" }, { id: "  " }];
     const means = [
       ...noIds.map((account) => ({ account: account as { id: string } })),
@@ -652,16 +717,17 @@ describe("derivations", () => {
       const noId = refused(doc("payment", (d) => (d.payment = { means: [m] })));
       expect(noId.refusals).toEqual([
         expect.objectContaining({
-          rule: "ibt-084",
+          rule: "aligned-ibrp-018",
           reason: "missing_term",
           pointers: ["/payment/means/0/account/id"],
+          message: expect.stringContaining("(ibt-084)"),
         }),
       ]);
     }
     // A BPAY entry needs a biller code and CRN that are not empty or blank.
     for (const [bpay, rule, pointer] of [
-      [{ biller_code: "", crn: "99" }, "ibt-084", "/payment/means/0/bpay/biller_code"],
-      [{ biller_code: "  ", crn: "99" }, "ibt-084", "/payment/means/0/bpay/biller_code"],
+      [{ biller_code: "", crn: "99" }, "aligned-ibrp-016", "/payment/means/0/bpay/biller_code"],
+      [{ biller_code: "  ", crn: "99" }, "aligned-ibrp-016", "/payment/means/0/bpay/biller_code"],
       [{ biller_code: "12345", crn: "" }, "ibt-083", "/payment/means/0/bpay/crn"],
       [{ biller_code: "12345", crn: "  " }, "ibt-083", "/payment/means/0/bpay/crn"],
     ] as const) {

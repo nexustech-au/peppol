@@ -148,7 +148,7 @@ With `totals.prices_include_tax`, each line net is the GST-exclusive amount, rou
 
 #### Payment means
 
-A means with an account and no code is written as a credit transfer (`30`). A credit transfer, code `30` or `58` given or derived, needs the account `id` (ibt-084): without one, `toUbl` refuses with `missing_term`. A `BPAY` entry (`{ code: "BPAY", bpay: { biller_code, crn } }`) is written as [A-NZ Peppol Guidance Note 02](https://github.com/A-NZ-PEPPOL/Guidance-documents/blob/master/GuidanceNote02_Payment_Means_Code.md) shows: code `30`, the CRN as the payment id, the biller code as the account and `BPAY` as the branch. An empty or blank biller code (ibt-084) or CRN (ibt-083) is refused with `missing_term`. `toJson` reads that shape back as a `BPAY` entry. A means with no code, account or BPAY details is left out with a `W_NOT_WRITTEN` warning.
+A means with an account and no code is written as a credit transfer (`30`). A credit transfer, code `30` or `58` given or derived, needs the account `id` (ibt-084): without one, `toUbl` refuses with `missing_term` and rule `aligned-ibrp-018`. A `BPAY` entry (`{ code: "BPAY", bpay: { biller_code, crn } }`) is written as [A-NZ Peppol Guidance Note 02](https://github.com/A-NZ-PEPPOL/Guidance-documents/blob/master/GuidanceNote02_Payment_Means_Code.md) shows: code `30`, the CRN as the payment id, the biller code as the account and `BPAY` as the branch. An empty or blank biller code (ibt-084) or CRN (ibt-083) is refused with `missing_term`, the biller code with rule `aligned-ibrp-016`. `toJson` reads that shape back as a `BPAY` entry. A means with no code, account or BPAY details is left out with a `W_NOT_WRITTEN` warning.
 
 #### Payments and carried balances
 
@@ -208,14 +208,14 @@ if (!refusal.ok) {
 }
 ```
 
-Each refusal has a `rule`, a `reason`, the JSON `pointers` it's about, and a `kind`:
+Each refusal has a `rule`, a `reason`, the JSON `pointers` it's about, and a `kind`. The `rule` is the PINT A-NZ rule the UBL would fail, such as `ibr-cl-01` for a self-billed type code or `aligned-ibrp-018` for a credit transfer with no account id; the message then names the business term. Where no rule would fire, because the term can't be written at all, the `rule` is the business term.
 
-- `invoice_invalid`: the invoice's own arithmetic is wrong, beyond the PINT tolerances. The supplier must fix it.
+- `invoice_invalid`: the invoice's own arithmetic is wrong. The totals formulas (ibr-co-10 to ibr-co-16) are tested exactly, as the validator tests them, so a cent off is refused; a line net may be up to 0.02 off (aligned-ibrp-053). The supplier must fix it.
 - `structural`: something is missing or can't be written. A line has no tax category, an amount has more decimals than the currency allows, or there is no ABN or NZBN for an electronic address.
 
 | `reason`                                                             | `kind`            | When                                                                                                                                      |
 | -------------------------------------------------------------------- | ----------------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
-| `arithmetic`                                                         | `invoice_invalid` | A totals or line net formula fails beyond the PINT tolerance: the supplier's own arithmetic.                                              |
+| `arithmetic`                                                         | `invoice_invalid` | A totals formula fails, or a line net formula beyond its 0.02: the supplier's own arithmetic.                                             |
 | `missing_term`                                                       | `structural`      | A required term is missing and can't be derived.                                                                                          |
 | `missing_tax_category`                                               | `structural`      | A line, allowance or charge has no category, and nothing on the document gives one.                                                       |
 | `gst_split_unknown`                                                  | `structural`      | The GST decision table gives no category: a GST amount that isn't 10% of the net, or "includes GST" with GST-free lines. Held for review. |
@@ -392,7 +392,7 @@ The expected results were worked out independently with exact fractions. Two set
 
 Both versions use the same specification id (`urn:peppol:pint:billing-1@aunz-1`), so the UBL `toUbl` writes is the same for both. The target matters to the validator, which runs that version's rules. The test suite converts every official 1.1.3 and 1.1.4 example, and checks that each comes back with the same business terms.
 
-Invoices and credit notes are supported. Self-billing, orders and despatch advice are not: `toUbl` refuses a self-billed type code (389, 261, 527) as `unsupported`, and any other type code that PINT A-NZ does not allow on an `Invoice` or `CreditNote` as `invalid_value` (ibr-cl-01).
+Invoices and credit notes are supported. Self-billing, orders and despatch advice are not: `toUbl` refuses a self-billed type code (389, 261, 527) as `unsupported` (ibr-cl-01), and any other type code that PINT A-NZ does not allow on an `Invoice` or `CreditNote` as `invalid_value` (ibr-cl-01).
 
 ## Sources
 

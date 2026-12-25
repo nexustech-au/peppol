@@ -182,7 +182,7 @@ export interface PaymentMeans {
   /**
    * UNCL4461 code, or `BPAY` (Bookkee's marker, with `bpay`). With an account
    * and no code, toUbl writes 30 (credit transfer); a credit transfer (30, 58)
-   * with no account id is refused (ibt-084). BPAY is written as A-NZ
+   * with no account id (ibt-084) is refused (aligned-ibrp-018). BPAY is written as A-NZ
    * Guidance Note 02 shows: code 30, the biller code as the account, branch
    * `BPAY` and the CRN as the payment id; both must be non-blank.
    */
