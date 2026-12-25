@@ -524,8 +524,9 @@ function taxEvidence(document: BookkeeDocument): EvidenceEntry | undefined {
  * document allowance or charge and breakdown row S at 10%, at most one row):
  * the GST and net that follow from its printed total. The GST is total × 1/11,
  * carried to 5 places and rounded half away from zero to the cent; the net is
- * the total less that GST. `gap` is how far the printed net plus the printed
- * GST (or the worked GST, when none is printed) is from the total.
+ * the total less that GST. `gap` is the largest distance from the total of a
+ * printed net (in the totals or the breakdown row) plus the GST printed with
+ * it (else the other printed GST, else the worked GST).
  * `undefined` when the document is not of that kind.
  */
 function inclusiveStandard(
@@ -535,7 +536,8 @@ function inclusiveStandard(
   acs: readonly AllowanceCharge[],
   rows: readonly TaxBreakdown[],
 ): { tax: Decimal; net: Decimal; gap: Decimal } | undefined {
-  const total = dec(totals.total);
+  // The total must be printed: one filled in from the net and GST is no ground.
+  const total = dec(printed.total);
   if (totals.prices_include_tax !== true || total === undefined || lines.length === 0)
     return undefined;
   const standard =
@@ -543,11 +545,17 @@ function inclusiveStandard(
   if (!standard || rows.length > 1) return undefined;
   const tax = round(divide(total, ELEVEN, 5), 2);
   const net = subtract(total, tax);
-  const printedNet = dec(printed.net);
-  const gap =
-    printedNet === undefined
-      ? ZERO_CENTS
-      : subtract(add(printedNet, dec(printed.tax) ?? tax), total);
+  // Each printed net (the totals', the breakdown row's) with the GST printed
+  // beside it, else the other printed GST, else the worked one.
+  const row = rows[0];
+  const pairs: [string, string | undefined][] = [];
+  if (printed.net !== undefined) pairs.push([printed.net, printed.tax ?? row?.amount]);
+  if (row?.base !== undefined) pairs.push([row.base, row.amount ?? printed.tax]);
+  let gap = ZERO_CENTS;
+  for (const [n, g] of pairs) {
+    const d = subtract(add(dec(n) as Decimal, dec(g) ?? tax), total);
+    if (compare(abs(d), abs(gap)) > 0) gap = d;
+  }
   return { tax, net, gap };
 }
 
@@ -1266,16 +1274,22 @@ export function toUbl(
     }
     const tax = format(worked.tax);
     const net = format(worked.net);
+    // A value filled in from the others is replaced, not listed twice.
+    const rederive = (term: DerivedTerm) => {
+      const kept = report.derived.filter((x) => x.pointer !== term.pointer);
+      report.derived.length = 0;
+      report.derived.push(...kept, term);
+    };
+    const gstWarning = (value: string, pointer: string) =>
+      warn(
+        "gst_from_total",
+        `The printed GST is ${value}; 1/11 of the GST-inclusive total ${t.total} is ${tax}, which is written`,
+        pointer,
+      );
     if (!same(t.tax, worked.tax)) {
-      if (printed.tax !== undefined) {
-        warn(
-          "gst_from_total",
-          `The printed GST is ${printed.tax}; 1/11 of the GST-inclusive total ${t.total} is ${tax}, which is written`,
-          "/totals/tax",
-        );
-      }
+      if (printed.tax !== undefined) gstWarning(printed.tax, "/totals/tax");
       t.tax = tax;
-      derive({
+      rederive({
         ibt: "ibt-110",
         value: tax,
         reason: "1/11 of the GST-inclusive total, rounded half away from zero",
@@ -1284,7 +1298,7 @@ export function toUbl(
     }
     if (!same(t.net, worked.net)) {
       t.net = net;
-      derive({
+      rederive({
         ibt: "ibt-109",
         value: net,
         reason: "The GST-inclusive total less its GST",
@@ -1299,15 +1313,16 @@ export function toUbl(
         printedRows = [
           { ...row, base: baseSame ? row.base : net, amount: amountSame ? row.amount : tax },
         ];
+        if (!amountSame && row.amount !== undefined) gstWarning(row.amount, "/taxes/0/amount");
         if (!baseSame)
-          derive({
+          rederive({
             ibt: "ibt-116",
             value: net,
             reason: "The GST-exclusive total",
             pointer: "/taxes/0/base",
           });
         if (!amountSame)
-          derive({
+          rederive({
             ibt: "ibt-117",
             value: tax,
             reason: "The GST total",

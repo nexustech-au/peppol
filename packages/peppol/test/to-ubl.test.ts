@@ -960,6 +960,55 @@ describe("derivations", () => {
     expect(values(noGst, "ibt-109")).toEqual(["9.14"]);
     expect(noGst.report.warnings.map((w) => w.code)).not.toContain("gst_from_total");
 
+    // No printed total: nothing is worked from the one filled in. The printed net
+    // and GST stand and the total is their sum, as before.
+    const noTotal = ok(
+      doc("payment", (d) => {
+        d.lines = ["3.35", "3.35", "3.34"].map((net, k) => ({
+          description: `Item ${k + 1}`,
+          quantity: "1",
+          unit_price: net,
+          net,
+          tax: S10,
+        }));
+        delete d.taxes;
+        d.totals = { prices_include_tax: true, net: "9.14", tax: "0.90", due: "10.04" };
+      }),
+    );
+    expect(values(noTotal, "ibt-110")).toEqual([]);
+    expect(values(noTotal, "ibt-112")).toEqual(["10.04"]);
+    expect(noTotal.report.warnings.map((w) => w.code)).not.toContain("gst_from_total");
+    const perLineNoTotal = inclusive("1.05", 5, { net: "4.75", tax: "0.50", due: "5.25" });
+    expect(values(perLineNoTotal, "ibt-110")).toEqual([]);
+    expect(perLineNoTotal.report.warnings.map((w) => w.code)).not.toContain("gst_from_total");
+
+    // A value filled in from the others and then replaced is listed once.
+    expect(values(noGst, "ibt-110")).toEqual(["0.91"]);
+    const gstOnly = inclusive("3.35", 3, { tax: "0.90", total: "10.05", due: "10.05" });
+    expect(values(gstOnly, "ibt-109")).toEqual(["9.14"]);
+    expect(values(gstOnly, "ibt-110")).toEqual(["0.91"]);
+
+    // A printed breakdown row counts: its GST is replaced with a warning, and its
+    // base and GST are in the gap test.
+    const withRow = (row: { base?: string; amount?: string }) =>
+      toUbl(
+        doc("payment", (d) => {
+          d.lines = lines("3.35", 3);
+          d.taxes = [{ ...S10, ...row }];
+          d.totals = { prices_include_tax: true, total: "10.05", due: "10.05" };
+        }),
+        TARGET,
+      );
+    const rowGst = withRow({ base: "9.14", amount: "0.90" });
+    expect(rowGst.ok && values(rowGst, "ibt-117")).toEqual(["0.91"]);
+    expect(rowGst.ok && rowGst.report.warnings).toContainEqual(
+      expect.objectContaining({ code: "gst_from_total", pointer: "/taxes/0/amount" }),
+    );
+    const rowFar = withRow({ base: "100.00", amount: "10.00" });
+    expect(rowFar.ok || rules(rowFar)[0]).toBe("ibr-co-15:arithmetic");
+    const rowBase = withRow({ base: "9.16" });
+    expect(rowBase.ok || rules(rowBase)[0]).toBe("ibr-co-15:arithmetic");
+
     // Figures are compared as decimals: a printed "0.9" is 0.90, and stands.
     const short = inclusive("3.30", 3, { net: "9.0", tax: "0.9", total: "9.90", due: "9.90" });
     expect(values(short, "ibt-110")).toEqual([]);
