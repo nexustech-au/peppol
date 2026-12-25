@@ -126,7 +126,7 @@ A derived price takes the fewest decimals, from 2 to 6, for which quantity × pr
 
 #### Prices for a base quantity
 
-A price can be for more than one unit: 12.00 per 100 screws. Give the line a `base_quantity` (ibt-149), and optionally its `base_unit_code` (ibt-150), which must be the line's `unit_code`:
+A price can be for more than one unit: 12.00 per 100 screws. Give the line a `base_quantity` of `{ value }` (ibt-149). It can also have a `unit` (ibt-150), which must be the line's `unit_code`; when it's left out, the line's unit is used:
 
 ```ts
 const line = {
@@ -134,13 +134,15 @@ const line = {
   quantity: "250",
   unit_code: "EA",
   unit_price: "12.00",
-  base_quantity: "100",
+  base_quantity: { value: "100" },
   net: "30.00",
   tax: { category: "GST", rate: "standard", percent: "10" },
 };
 ```
 
-`toUbl` writes it as `cac:Price/cbc:BaseQuantity`, and `toJson` reads it back. The line net is then quantity × price ÷ base quantity (here 250 × 12.00 ÷ 100 = 30.00), and a derived price is the net × the base quantity ÷ the quantity. No base quantity means 1. A base quantity of zero or below is refused (ibr-087), as is a base quantity unit that isn't the line's unit (ibr-088). A base quantity needs a quantity.
+`toUbl` writes it as `cac:Price/cbc:BaseQuantity`, and `toJson` reads it back. The line net is then quantity × price ÷ base quantity (here 250 × 12.00 ÷ 100 = 30.00), and a derived price is the net × the base quantity ÷ the quantity. No base quantity means 1. A base quantity of zero or below is refused (ibr-087), as is a base quantity unit that isn't the line's unit (ibr-088). So is a kept `BaseQuantity` that `toJson` couldn't read as a decimal above zero. A base quantity needs a quantity.
+
+Before this version, the base quantity was a string, with its unit in `base_unit_code`. Both are now in the `base_quantity` object, as the Bookkee invoice schema has it.
 
 #### GST-inclusive invoices
 
@@ -213,18 +215,19 @@ Each refusal has a `rule`, a `reason`, the JSON `pointers` it's about, and a `ki
 - `invoice_invalid`: the invoice's own arithmetic is wrong, beyond the PINT tolerances. The supplier must fix it.
 - `structural`: something is missing or can't be written. A line has no tax category, an amount has more decimals than the currency allows, or there is no ABN or NZBN for an electronic address.
 
-| `reason`                                                             | `kind`            | When                                                                                                                                      |
-| -------------------------------------------------------------------- | ----------------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
-| `arithmetic`                                                         | `invoice_invalid` | A totals or line net formula fails beyond the PINT tolerance: the supplier's own arithmetic.                                              |
-| `missing_term`                                                       | `structural`      | A required term is missing and can't be derived.                                                                                          |
-| `missing_tax_category`                                               | `structural`      | A line, allowance or charge has no category, and nothing on the document gives one.                                                       |
-| `gst_split_unknown`                                                  | `structural`      | The GST decision table gives no category: a GST amount that isn't 10% of the net, or "includes GST" with GST-free lines. Held for review. |
-| `totals_incomplete`                                                  | `structural`      | Only the total is known, with no "includes GST" statement and no evidence that the page shows no GST. A layout fault.                     |
-| `gst_amount_unread`                                                  | `structural`      | A GST label is on the page but no amount was read beside it. A layout fault.                                                              |
-| `buyer_name_missing`                                                 | `structural`      | No buyer name is printed and no `ownName` is given.                                                                                       |
-| `seller_address_missing`                                             | `structural`      | No ABN or NZBN for the seller's electronic address (ibt-034).                                                                             |
-| `buyer_address_missing`                                              | `structural`      | No ABN for the buyer's electronic address (ibt-049), and no `ownAbn`.                                                                     |
-| `too_many_decimals`, `not_a_decimal`, `invalid_value`, `unsupported` | `structural`      | A value can't be written as it is, or the document type isn't supported.                                                                  |
+| `reason`                                                             | `kind`            | When                                                                                                                                          |
+| -------------------------------------------------------------------- | ----------------- | --------------------------------------------------------------------------------------------------------------------------------------------- |
+| `arithmetic`                                                         | `invoice_invalid` | A totals or line net formula fails beyond the PINT tolerance: the supplier's own arithmetic.                                                  |
+| `missing_term`                                                       | `structural`      | A required term is missing and can't be derived.                                                                                              |
+| `missing_tax_category`                                               | `structural`      | A line, allowance or charge has no category, and nothing on the document gives one.                                                           |
+| `gst_split_unknown`                                                  | `structural`      | The GST decision table gives no category: a GST amount that isn't 10% of the net, or "includes GST" with GST-free lines. Held for review.     |
+| `totals_incomplete`                                                  | `structural`      | Only the total is known, with no "includes GST" statement and no evidence that the page shows no GST. A layout fault.                         |
+| `gst_amount_unread`                                                  | `structural`      | A GST label is on the page but no amount was read beside it. A layout fault.                                                                  |
+| `buyer_name_missing`                                                 | `structural`      | No buyer name is printed and no `ownName` is given.                                                                                           |
+| `seller_address_missing`                                             | `structural`      | No ABN or NZBN for the seller's electronic address (ibt-034).                                                                                 |
+| `buyer_address_missing`                                              | `structural`      | No ABN for the buyer's electronic address (ibt-049), and no `ownAbn`.                                                                         |
+| `too_many_decimals`, `not_a_decimal`, `invalid_value`, `unsupported` | `structural`      | A value can't be written as it is, or the document type isn't supported.                                                                      |
+| `tax_not_gst`                                                        | `structural`      | A line, allowance, charge, tax breakdown row or kept tax subtotal is in a tax other than GST, such as WET or LCT. PINT A-NZ carries GST only. |
 
 `toUbl` never rounds an amount, and gives a tax category only from the GST shown, as the GST decision table says.
 
@@ -263,7 +266,7 @@ It is tolerant. It warns instead of failing. A warning that comes from a PINT ru
 - `W_ARITH_LINE`: a line net isn't quantity × price ÷ base quantity + charges − allowances, within 0.02 (aligned-ibrp-053).
 - `W_GST_RATE`: a standard-rated line from an Australian seller isn't at 10%.
 - `W_TAX_CATEGORY`: a line's tax category PINT A-NZ doesn't use. It's kept as `rate: "other"` with its `code`.
-- `W_TAX_NOT_GST`: a tax subtotal that isn't GST, such as WET or LCT, or one whose category isn't S, Z, E, G or O. Beside a GST breakdown, it's kept as received in `unmapped`, out of `taxes`. When no GST breakdown is printed at all, the breakdown is read into `taxes` as before, and each row is warned. The GST tax total is read wherever it sits. `totals.tax` is copied as printed. When it is the GST rows plus these other taxes, that's not an ibr-co-14 gap. When the document total also includes a tax total of their own, that's not an ibr-co-15 gap.
+- `W_TAX_NOT_GST`: a tax subtotal that isn't GST, such as WET or LCT, or one whose category isn't S, Z, E, G or O. Beside a GST breakdown, it's kept as received in `unmapped`, out of `taxes`. When no GST breakdown is printed at all, the breakdown is read into `taxes` as before, and each row is warned. The GST tax total is read wherever it sits. `totals.tax` is copied as printed. When it is the GST rows plus these other taxes, that's not an ibr-co-14 gap. When the document total also includes a tax total of their own, that's not an ibr-co-15 gap. `toUbl` refuses such a document (`tax_not_gst`).
 - `W_SELF_BILLING`: a self-billed document. It can be read but not written back.
 - `W_PLACEHOLDER_BUYER_REFERENCE`: a buyer reference of `"n/a"`, read as absent.
 - `W_PLACEHOLDER_PAYMENT_TERMS`: payment terms of `"n/a"`, read as absent.

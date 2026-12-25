@@ -61,7 +61,14 @@ import { icdFor } from "./schemes";
 import { CUSTOMIZATION_ID, isTarget, PROFILE_ID, type Target, targetOn } from "./targets";
 import { UBL_ELEMENT_TYPE, UBL_ORDER } from "./ubl-order";
 import { parseXml } from "./xml/parse";
-import { NS, parseStepName, stepName, type XmlAttribute, type XmlElement } from "./xml/tree";
+import {
+  NS,
+  parseStepName,
+  stepName,
+  textOf,
+  type XmlAttribute,
+  type XmlElement,
+} from "./xml/tree";
 import { isXmlSafe, writeXml } from "./xml/write";
 
 /** Options for {@link toUbl}. */
@@ -127,7 +134,9 @@ export type RefusalReason =
   /** A value can't be written as it is. */
   | "invalid_value"
   /** The document can't be written as PINT A-NZ billing at all. */
-  | "unsupported";
+  | "unsupported"
+  /** A tax other than GST, such as WET or LCT: PINT A-NZ invoices carry GST only. */
+  | "tax_not_gst";
 
 /** One reason toUbl refused. */
 export interface RefusalEntry {
@@ -995,8 +1004,13 @@ export function toUbl(
     });
   const missing = (ibt: string, pointer: string, what: string) =>
     refuse(ibt, "missing_term", [pointer], `${what} (${ibt}) is missing and can't be derived`);
-  const warn = (code: string, detail: string, pointer?: string) =>
-    report.warnings.push(pointer === undefined ? { code, detail } : { code, detail, pointer });
+  const warn = (code: string, detail: string, pointer?: string, rule?: string) =>
+    report.warnings.push({
+      code,
+      ...(rule === undefined ? {} : { rule }),
+      detail,
+      ...(pointer === undefined ? {} : { pointer }),
+    });
   const derive = (term: DerivedTerm) => report.derived.push(term);
 
   // --- What can be written at all -----------------------------------------
@@ -1064,6 +1078,78 @@ export function toUbl(
     refuse("xml-char", "invalid_value", [pointer], "The value has a character XML can't hold");
   }
 
+  // --- Taxes other than GST, and kept fragments PINT A-NZ can't hold ----------------
+  const notGst = (rule: string, pointer: string, category: string | undefined, what: string) => {
+    if (category !== undefined && category.trim().toUpperCase() !== "GST")
+      refuse(
+        rule,
+        "tax_not_gst",
+        [`${pointer}/category`],
+        `${what} is ${category}, not GST: PINT A-NZ invoices carry GST only`,
+      );
+  };
+  (doc.lines ?? []).forEach((line, i) => {
+    notGst("ibt-151", `/lines/${i}/tax`, line.tax?.category, `Line ${i + 1}'s tax`);
+  });
+  (doc.allowances_charges ?? []).forEach((ac, j) => {
+    notGst(
+      ac.kind === "charge" ? "ibt-102" : "ibt-095",
+      `/allowances_charges/${j}/tax`,
+      ac.tax?.category,
+      `Document ${ac.kind} ${j + 1}'s tax`,
+    );
+  });
+  (doc.taxes ?? []).forEach((row, k) => {
+    notGst("ibt-118", `/taxes/${k}`, row.category, `Tax breakdown ${k + 1}'s tax`);
+  });
+  (peppol?.unmapped ?? []).forEach((fragment, i) => {
+    const pointer = `/ext/org.peppol/unmapped/${i}`;
+    let el: XmlElement;
+    try {
+      el = parseXml(fragment.xml);
+    } catch {
+      return; // Placing it warns.
+    }
+    const line =
+      /^\/(?:Invoice|CreditNote)\/cac:(?:Invoice|CreditNote)Line\[(\d+)\]\/cac:Price\[\d+\]\/cbc:BaseQuantity\[\d+\]$/.exec(
+        fragment.path,
+      );
+    if (line !== null) {
+      const printed = textOf(el).trim();
+      const value = parseDecimal(printed);
+      if (value === null || value.units <= 0n) {
+        refuse(
+          "ibr-087",
+          "invalid_value",
+          [`/lines/${Number(line[1]) - 1}`, pointer],
+          `Line ${line[1]}'s kept base quantity (ibt-149) is "${printed}"; it must be a decimal above zero`,
+        );
+      }
+    }
+    if (/\/cac:TaxTotal\[\d+\]/.test(fragment.path)) {
+      const schemes: string[] = [];
+      const walk = (node: XmlElement) => {
+        for (const c of node.children) {
+          if (c.kind !== "element") continue;
+          if (c.ns === NS.cac && c.local === "TaxScheme") {
+            for (const id of c.children)
+              if (id.kind === "element" && id.ns === NS.cbc && id.local === "ID")
+                schemes.push(textOf(id).trim());
+          } else walk(c);
+        }
+      };
+      walk(el);
+      for (const scheme of schemes.filter((s) => s.toUpperCase() !== "GST")) {
+        refuse(
+          "ibt-118",
+          "tax_not_gst",
+          [pointer],
+          `A kept tax subtotal is ${scheme}, not GST: PINT A-NZ invoices carry GST only`,
+        );
+      }
+    }
+  });
+
   // --- Decimals ---------------------------------------------------------------
   const currency = doc.currency;
   const minor = (currency === undefined ? undefined : currencyMinorUnits(currency)) ?? 2;
@@ -1104,7 +1190,7 @@ export function toUbl(
     checkMoney(line.net, `/lines/${i}/net`);
     checkDecimal(line.quantity, `/lines/${i}/quantity`);
     checkDecimal(line.unit_price, `/lines/${i}/unit_price`);
-    checkDecimal(line.base_quantity, `/lines/${i}/base_quantity`);
+    checkDecimal(line.base_quantity?.value, `/lines/${i}/base_quantity/value`);
     checkDecimal(line.tax?.percent, `/lines/${i}/tax/percent`);
     (line.allowances_charges ?? []).forEach((ac, j) => {
       checkAc(ac, `/lines/${i}/allowances_charges/${j}`);
@@ -1183,23 +1269,24 @@ export function toUbl(
     ) {
       missing("ibt-129", `${p}/quantity`, `Line ${i + 1}'s quantity`);
     }
-    const baseQty = decimalsOk ? dec(line.base_quantity) : undefined;
+    const baseQty = decimalsOk ? dec(line.base_quantity?.value) : undefined;
     if (baseQty !== undefined && baseQty.units <= 0n) {
       refuse(
         "ibr-087",
         "invalid_value",
-        [`${p}/base_quantity`],
-        `Line ${i + 1}'s base quantity is ${line.base_quantity}; it must be above zero`,
+        [`${p}/base_quantity/value`],
+        `Line ${i + 1}'s base quantity is ${line.base_quantity?.value}; it must be above zero`,
       );
     }
-    if (line.base_unit_code !== undefined) {
+    const baseUnit = line.base_quantity?.unit;
+    if (baseUnit !== undefined) {
       const unitCode = unitCodeOf(line);
-      if (line.base_unit_code !== unitCode) {
+      if (baseUnit !== unitCode) {
         refuse(
           "ibr-088",
           "invalid_value",
-          [`${p}/base_unit_code`, `${p}/unit_code`],
-          `Line ${i + 1}'s base quantity unit is ${line.base_unit_code}; its quantity unit is ${unitCode}`,
+          [`${p}/base_quantity/unit`, `${p}/unit_code`],
+          `Line ${i + 1}'s base quantity unit is ${baseUnit}; its quantity unit is ${unitCode}`,
         );
       }
     }
@@ -1413,7 +1500,7 @@ export function toUbl(
             );
           } else if (price === undefined) price = "0.00";
         } else {
-          const derived = priceFor(gross, qtyD, dec(line.base_quantity) ?? ONE);
+          const derived = priceFor(gross, qtyD, dec(line.base_quantity?.value) ?? ONE);
           const printed = dec(price);
           if (printed === undefined || compare(printed, derived) !== 0) {
             price = format(derived);
@@ -1450,7 +1537,7 @@ export function toUbl(
     }
     lineQty.push(qty);
     linePrice.push(price);
-    const [qtyD, priceD, baseD] = [dec(qty), dec(price), dec(line.base_quantity)];
+    const [qtyD, priceD, baseD] = [dec(qty), dec(price), dec(line.base_quantity?.value)];
     // An amount-only line's quantity and price are worked out to meet it.
     if (
       net !== undefined &&
@@ -2104,6 +2191,7 @@ export function toUbl(
         "W_NOT_WRITTEN",
         "Only the first legal identifier is written (ibr-100)",
         `${ptr}/identifiers`,
+        "ibr-100",
       );
     // An ABN as its 11 digits, with the GST branch (3 digits) when one is given.
     const branch = p?.identifiers?.find((id) => id.scheme === "AU:GST_BRANCH")?.value?.trim();
@@ -2400,14 +2488,14 @@ export function toUbl(
         `${p}/unit_code`,
       );
     }
-    let baseUnitCode = line.base_unit_code;
+    let baseUnitCode = line.base_quantity?.unit;
     if (line.base_quantity !== undefined && baseUnitCode === undefined) {
       baseUnitCode = unitCode;
       derive({
         ibt: "ibt-150",
         value: unitCode,
         reason: "The base quantity is in the line's unit",
-        pointer: `${p}/base_unit_code`,
+        pointer: `${p}/base_quantity/unit`,
       });
     }
     let name = line.item?.name;
@@ -2463,7 +2551,7 @@ export function toUbl(
         ]),
         b.group("cac:Price", [
           money("cbc:PriceAmount", linePrice[i], `${p}/unit_price`),
-          b.leaf("cbc:BaseQuantity", line.base_quantity, `${p}/base_quantity`, {
+          b.leaf("cbc:BaseQuantity", line.base_quantity?.value, `${p}/base_quantity/value`, {
             unitCode: line.base_quantity === undefined ? undefined : baseUnitCode,
           }),
         ]),
