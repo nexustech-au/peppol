@@ -147,6 +147,56 @@ describe("refusals: every reason at once, no partial output", () => {
     ]);
   });
 
+  test("a rated category with no rate is refused, not thrown, when the breakdown is derived", () => {
+    // Standard rate on the line, no percent, no printed breakdown (ibt-152).
+    const line = refused(
+      doc("allowances-charges", (d) => {
+        delete d.taxes;
+        delete d.lines?.[0]?.tax?.percent;
+      }),
+    );
+    expect(rules(line)).toEqual(["ibt-152:missing_term", "ibg-23:missing_term"]);
+    expect(line.refusals[0]?.pointers).toEqual(["/lines/0/tax/percent"]);
+    // The same for every category that needs a rate (E, Z, G), not O.
+    for (const rate of ["free", "input_taxed", "export"] as const) {
+      const r = refused(
+        doc("allowances-charges", (d) => {
+          delete d.taxes;
+          for (const l of d.lines ?? []) l.tax = { category: "GST", rate };
+        }),
+      );
+      expect(rules(r)).toContain("ibt-152:missing_term");
+    }
+    // Category O takes no rate: the breakdown is still derived.
+    const outOfScope = ok(
+      doc("allowances-charges", (d) => {
+        delete d.taxes;
+        for (const l of d.lines ?? []) l.tax = { category: "GST", rate: "out_of_scope" };
+        for (const ac of d.allowances_charges ?? [])
+          ac.tax = { category: "GST", rate: "out_of_scope" };
+        d.totals = { ...d.totals, tax: "0.00", total: "160.00", due: "160.00" };
+      }),
+    );
+    expect(outOfScope.report.derived.map((x) => x.ibt)).toContain("ibg-23");
+    // A document allowance (ibt-096) and charge (ibt-103) with no rate.
+    const acs = refused(
+      doc("allowances-charges", (d) => {
+        delete d.taxes;
+        for (const ac of d.allowances_charges ?? []) delete ac.tax?.percent;
+      }),
+    );
+    expect(rules(acs)).toEqual([
+      "ibt-096:missing_term",
+      "ibt-103:missing_term",
+      "ibg-23:missing_term",
+    ]);
+    expect(acs.refusals.map((x) => x.pointers)).toEqual([
+      ["/allowances_charges/0/tax/percent"],
+      ["/allowances_charges/1/tax/percent"],
+      ["/taxes"],
+    ]);
+  });
+
   test("missing document allowance and charge terms, and totals", () => {
     const r = refused(
       doc("allowances-charges", (d) => {
