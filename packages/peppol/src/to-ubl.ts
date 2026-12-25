@@ -522,67 +522,69 @@ function taxEvidence(document: BookkeeDocument): EvidenceEntry | undefined {
 /** Categories with no GST: free, input-taxed, export, out of scope. */
 const NO_GST = new Set(["Z", "E", "G", "O"]);
 
+/** One GST rate of a GST-inclusive document: G, and G × r / (1 + r). */
+interface InclusiveRate {
+  percent: Decimal;
+  /** The GST-inclusive value of the items at this rate. */
+  g: Decimal;
+  /** G × r / (1 + r), unrounded (10 places). */
+  share: Decimal;
+  /** The share carried to 5 places and rounded half away from zero to the cent. */
+  worked: Decimal;
+}
+
 /**
- * The GST and net of a GST-inclusive document with a printed total whose
- * taxed items are all GST at 10% (the others in a category with no GST).
- * The printed total and tax total are trusted most; the net is worked from
- * them. `g` is the GST-inclusive value of the items at 10% (the total, less
- * the items at other categories); the GST must be within 0.02 of g × 1/11.
- * The GST is the printed tax total, else the sum of the printed breakdown
- * rows, else the total less a printed net, else g × 1/11 carried to 5 places
- * and rounded half away from zero to the cent. `undefined` when the document
- * is not of that kind.
+ * The GST rates of a GST-inclusive document with a printed total, every
+ * line and document allowance or charge in a category, at a rate when S.
+ * With one rate, G is the total less the items with no GST; with more, G is
+ * the sum of the items at the rate (allowances and charges, GST-exclusive,
+ * grossed up). `undefined` when the document is not of that kind.
  */
-function inclusiveTotals(
+function inclusiveRates(
   totals: Totals,
   printed: Totals,
   lines: readonly Line[],
   acs: readonly AllowanceCharge[],
-  rows: readonly TaxBreakdown[],
-):
-  | { tax: Decimal; net: Decimal; oneEleventh: Decimal; from: "tax" | "rows" | "net" | "total" }
-  | undefined {
+): InclusiveRate[] | undefined {
   const total = dec(printed.total);
   if (totals.prices_include_tax !== true || total === undefined || lines.length === 0)
     return undefined;
-  const fits = (tax: Tax | undefined) => isS10(tax) || NO_GST.has(categoryCode(tax) ?? "");
-  if (!lines.every((l) => fits(l.tax)) || !acs.every((ac) => fits(ac.tax)) || !rows.every(fits))
-    return undefined;
-  if (!lines.some((l) => isS10(l.tax)) && !acs.some((ac) => isS10(ac.tax))) return undefined;
-  // g: the total less the items with no GST (GST-inclusive and exclusive alike).
-  let g = total;
-  for (const line of lines) {
-    if (isS10(line.tax)) continue;
-    const net = dec(line.net);
-    if (net === undefined) return undefined;
-    g = subtract(g, net);
+  const items = [
+    ...lines.map((l) => ({ tax: l.tax, amount: dec(l.net), sign: 1n, inclusive: true })),
+    ...acs.map((ac) => ({
+      tax: ac.tax,
+      amount: dec(ac.amount),
+      sign: ac.kind === "charge" ? 1n : -1n,
+      inclusive: false,
+    })),
+  ];
+  const byRate = new Map<string, { percent: Decimal; g: Decimal }>();
+  let noGst = ZERO;
+  for (const item of items) {
+    const code = categoryCode(item.tax);
+    if (item.amount === undefined) return undefined;
+    const signed = item.sign < 0n ? negate(item.amount) : item.amount;
+    if (code !== undefined && NO_GST.has(code)) {
+      noGst = add(noGst, signed);
+      continue;
+    }
+    const percent = dec(item.tax?.percent);
+    if (code !== "S" || percent === undefined) return undefined;
+    const key = format(round(percent, 6));
+    const entry = byRate.get(key) ?? { percent, g: ZERO };
+    const gross = item.inclusive
+      ? signed
+      : divide(multiply(signed, add(HUNDRED, percent)), HUNDRED, 10);
+    entry.g = add(entry.g, gross);
+    byRate.set(key, entry);
   }
-  for (const ac of acs) {
-    if (isS10(ac.tax)) continue;
-    const amount = dec(ac.amount);
-    if (amount === undefined) return undefined;
-    g = ac.kind === "charge" ? subtract(g, amount) : add(g, amount);
-  }
-  const oneEleventh = divide(g, ELEVEN, 10);
-  const rowAmounts = rows.map((row) => dec(row.amount));
-  const printedTax = dec(printed.tax);
-  const printedNet = dec(printed.net);
-  let tax: Decimal;
-  let from: "tax" | "rows" | "net" | "total";
-  if (printedTax !== undefined) {
-    tax = printedTax;
-    from = "tax";
-  } else if (rows.length > 0 && rowAmounts.every((a) => a !== undefined)) {
-    tax = sum(rowAmounts as Decimal[]);
-    from = "rows";
-  } else if (printedNet !== undefined) {
-    tax = subtract(total, printedNet);
-    from = "net";
-  } else {
-    tax = round(divide(g, ELEVEN, 5), 2);
-    from = "total";
-  }
-  return { tax, net: subtract(total, tax), oneEleventh, from };
+  const rates = [...byRate.values()];
+  const only = rates[0];
+  if (rates.length === 1 && only !== undefined) only.g = subtract(total, noGst);
+  return rates.map(({ percent, g }) => {
+    const share = divide(multiply(g, percent), add(HUNDRED, percent), 10);
+    return { percent, g, share, worked: round(round(share, 5), 2) };
+  });
 }
 
 /**
@@ -1280,69 +1282,42 @@ export function toUbl(
   });
   const t: Totals = { ...doc.totals };
   const printedRows: TaxBreakdown[] = doc.taxes ?? [];
-  // GST-inclusive with a printed total, the taxed items all at 10%: the printed
-  // total and tax total are trusted most, and corrected last. The net is the
-  // total less the GST, the difference spread on the 10% lines; the breakdown
-  // is rebuilt from them. No rounding amount (ibt-114) is made.
+  // GST-inclusive with a printed total: the given net, GST and total are written
+  // as given and tested, never changed. A missing GST is the total less a
+  // printed net, else the printed breakdown's sum, else G × r / (1 + r) per
+  // rate; a missing net is the total less the GST.
   const printed = document.totals ?? {};
-  const worked = decimalsOk ? inclusiveTotals(t, printed, lines, acs, printedRows) : undefined;
-  if (worked !== undefined) {
-    const same = (value: string | undefined, d: Decimal) => {
-      const v = dec(value);
-      return v !== undefined && compare(v, d) === 0;
-    };
-    // A value filled in from the others is replaced, not listed twice.
-    const rederive = (term: DerivedTerm) => {
-      const kept = report.derived.filter((x) => x.pointer !== term.pointer);
-      report.derived.length = 0;
-      report.derived.push(...kept, term);
-    };
-    const oneEleventh = format(round(worked.oneEleventh, 4));
-    if (!within(worked.tax, worked.oneEleventh, TWO_CENTS)) {
-      const pointers = {
-        tax: ["/totals/tax"],
-        rows: ["/taxes"],
-        net: ["/totals/net", "/totals/total"],
-        total: ["/totals/total"],
-      }[worked.from];
-      refuse(
-        "ibt-110",
-        "arithmetic",
-        pointers,
-        `The GST is ${format(round(worked.tax, 2))}; 1/11 of the GST-inclusive value at 10% is ${oneEleventh}, more than 0.02 away`,
-      );
-      // The rest is checked with the GST at 1/11, so only real faults follow.
-      worked.tax = round(worked.oneEleventh, 2);
-      worked.net = subtract(dec(printed.total) as Decimal, worked.tax);
-    }
-    const tax = format(round(worked.tax, 2));
-    const net = format(round(worked.net, 2));
-    if (!same(t.tax, worked.tax)) {
-      t.tax = tax;
-      rederive({
-        ibt: "ibt-110",
-        value: tax,
-        reason: {
-          tax: "The printed GST",
-          rows: "Σ printed tax breakdown amounts",
-          net: "The GST-inclusive total less the GST-exclusive total",
-          total: "1/11 of the GST-inclusive value at 10%, rounded half away from zero",
-        }[worked.from],
-        pointer: "/totals/tax",
-      });
-    }
-    if (!same(t.net, worked.net)) {
+  const rates = decimalsOk ? inclusiveRates(t, printed, lines, acs) : undefined;
+  // A value filled in from the others is listed once.
+  const rederive = (term: DerivedTerm) => {
+    const kept = report.derived.filter((x) => x.pointer !== term.pointer);
+    report.derived.length = 0;
+    report.derived.push(...kept, term);
+  };
+  if (rates !== undefined) {
+    const total = dec(printed.total) as Decimal;
+    const rowAmounts = printedRows.map((row) => dec(row.amount));
+    if (printed.tax === undefined) {
+      let tax: Decimal;
+      let reason: string;
       if (printed.net !== undefined) {
-        warn(
-          "net_from_total",
-          `The printed GST-exclusive total is ${printed.net}; the total ${printed.total} less the GST ${tax} is ${net}, which is written`,
-          "/totals/net",
-        );
+        tax = subtract(total, dec(printed.net) as Decimal);
+        reason = "The GST-inclusive total less the GST-exclusive total";
+      } else if (printedRows.length > 0 && rowAmounts.every((a) => a !== undefined)) {
+        tax = sum(rowAmounts as Decimal[]);
+        reason = "Σ tax breakdown amounts";
+      } else {
+        tax = sum(rates.map((r) => r.worked));
+        reason = "G × r / (1 + r) for each rate, rounded half away from zero";
       }
-      t.net = net;
+      t.tax = format(round(tax, 2));
+      rederive({ ibt: "ibt-110", value: t.tax, reason, pointer: "/totals/tax" });
+    }
+    if (printed.net === undefined) {
+      t.net = format(round(subtract(total, dec(t.tax) as Decimal), 2));
       rederive({
         ibt: "ibt-109",
-        value: net,
+        value: t.net,
         reason: "The GST-inclusive total less the GST",
         pointer: "/totals/net",
       });
@@ -1360,10 +1335,10 @@ export function toUbl(
   let netTotal = t.net;
   const allNets =
     lines.length > 0 && decimalsOk && exactNets.every((d): d is Decimal => d !== undefined);
-  let derivedNets = 0;
-  // The cents spread on the 10% lines only: lines at other categories keep their nets.
-  const allocateAt10 = (exact: readonly Decimal[], target: Decimal): Decimal[] | undefined => {
-    const at10 = lines.flatMap((line, i) => (isS10(line.tax) ? [i] : []));
+  // The cents spread on the taxed lines only, whose GST-exclusive nets are
+  // derived: a line with no GST keeps the net it was given.
+  const allocateTaxed = (exact: readonly Decimal[], target: Decimal): Decimal[] | undefined => {
+    const at10 = lines.flatMap((line, i) => (categoryCode(line.tax) === "S" ? [i] : []));
     const out = exact.map((e) => round(e, 2));
     const rest = sum(out.filter((_, i) => !at10.includes(i)));
     const spread = allocateCents(
@@ -1387,8 +1362,7 @@ export function toUbl(
         printedNet ?? (total !== undefined && tax !== undefined ? subtract(total, tax) : undefined);
       if (target !== undefined) {
         const lineTarget = add(subtract(target, docCharges), docAllowances);
-        const allocated =
-          worked === undefined ? allocateCents(exact, lineTarget) : allocateAt10(exact, lineTarget);
+        const allocated = allocateTaxed(exact, lineTarget);
         if (allocated === undefined) {
           refuse(
             "ibr-co-13",
@@ -1401,7 +1375,6 @@ export function toUbl(
       lineNets.forEach((n, i) => {
         const printed = dec(lines[i]?.net) as Decimal;
         if (compare(n as Decimal, printed) === 0) return;
-        derivedNets++;
         derive({
           ibt: "ibt-131",
           value: format(n as Decimal),
@@ -1530,7 +1503,6 @@ export function toUbl(
 
   // --- Tax breakdown ----------------------------------------------------
   let taxes: TaxBreakdown[] = printedRows;
-  let derivedTaxAmounts = 0;
   if (taxes.length === 0) {
     // Every line and document allowance or charge needs a category, and a
     // rate unless the category is O; each gap is refused above.
@@ -1546,7 +1518,6 @@ export function toUbl(
         refuse("ibr-co-14", "arithmetic", ["/totals/tax", "/lines"], built.failure);
       }
       taxes = built.rows;
-      derivedTaxAmounts = built.computed;
       derive({
         ibt: "ibg-23",
         value: `${taxes.length} rows`,
@@ -1584,58 +1555,37 @@ export function toUbl(
     });
   }
 
-  // With the GST-inclusive rule, a printed breakdown is checked against the one
-  // the lines and the GST give, and replaced, with a warning per row, when it
-  // differs (ibr-co-14: the rows sum to the GST).
-  if (worked !== undefined && taxes.length > 0 && allNets) {
-    const built = breakdownOf(lines, lineNets as Decimal[], acs, dec(t.tax));
-    const key = (row: TaxBreakdown) =>
-      `${categoryCode(row)}|${categoryCode(row) === "O" ? "" : format(round(dec(row.percent) ?? ZERO, 6))}`;
-    const differs = (a: string | undefined, b: string | undefined) => {
-      const x = dec(a);
-      const y = dec(b);
-      return x === undefined || y === undefined || compare(x, y) !== 0;
-    };
-    const warnings: [string, string][] = [];
-    taxes.forEach((row, i) => {
-      const written = built.rows.find((w) => key(w) === key(row));
-      if (written === undefined) {
-        warnings.push([
-          `Printed tax breakdown row ${i + 1} (${categoryCode(row)}) has no line in its category, and is not written`,
-          `/taxes/${i}`,
-        ]);
-      } else if (differs(row.base, written.base) || differs(row.amount, written.amount)) {
-        warnings.push([
-          `Printed tax breakdown row ${i + 1} (${categoryCode(row)}) is ${row.base ?? "–"} / ${row.amount ?? "–"}; ${written.base} / ${written.amount} is written`,
-          `/taxes/${i}`,
-        ]);
-      }
-    });
-    const missingRows = built.rows.filter((w) => !taxes.some((row) => key(row) === key(w)));
-    if (warnings.length > 0 || missingRows.length > 0) {
-      for (const [detail, pointer] of warnings) warn("breakdown_from_totals", detail, pointer);
-      for (const w of missingRows) {
+  // GST-inclusive: for each rate, the GST must be within 0.02 of G × r / (1 + r),
+  // and is warned when it differs from that share rounded to the cent.
+  if (rates !== undefined) {
+    const one = rates.length === 1;
+    for (const rate of rates) {
+      const index = taxes.findIndex(
+        (row) => categoryCode(row) === "S" && compare(dec(row.percent) ?? ZERO, rate.percent) === 0,
+      );
+      const gst = one ? dec(t.tax) : dec(taxes[index]?.amount);
+      if (gst === undefined) continue;
+      const pointer = one
+        ? printed.tax !== undefined
+          ? "/totals/tax"
+          : "/totals/net"
+        : `/taxes/${index}/amount`;
+      const share = format(round(rate.share, 4));
+      const at = `${format(rate.percent)}%`;
+      if (!within(gst, rate.share, TWO_CENTS)) {
+        refuse(
+          one ? "ibt-110" : "ibt-117",
+          "arithmetic",
+          [pointer],
+          `The GST at ${at} is ${format(gst)}; the GST share of the GST-inclusive value at ${at} is ${share}, more than 0.02 away`,
+        );
+      } else if (compare(gst, rate.worked) !== 0) {
         warn(
-          "breakdown_from_totals",
-          `No tax breakdown row is printed for category ${categoryCode(w)}; ${w.base} / ${w.amount} is written`,
-          "/taxes",
+          "gst_share_differs",
+          `The GST at ${at} is ${format(gst)}; the GST share of the GST-inclusive value at ${at} is ${share} (${format(rate.worked)} to the cent): check the rounding`,
+          pointer,
         );
       }
-      taxes = built.rows;
-      taxes.forEach((row, g) => {
-        derive({
-          ibt: "ibt-116",
-          value: row.base as string,
-          reason: "Tax breakdown: Σ line nets in the category and rate",
-          pointer: `/taxes/${g}/base`,
-        });
-        derive({
-          ibt: "ibt-117",
-          value: row.amount as string,
-          reason: built.reasons[g] as string,
-          pointer: `/taxes/${g}/amount`,
-        });
-      });
     }
   }
 
@@ -1670,34 +1620,39 @@ export function toUbl(
       pointer: "/totals/tax",
     });
   }
-  let totalText = t.total;
-  let roundingText = t.rounding;
+  const totalText = t.total;
+  const roundingText = t.rounding;
   const netD = dec(netTotal);
   const taxD = dec(taxTotal);
+  // GST-inclusive: the given figures are written as given. The total must be
+  // exactly the net plus the GST (ibr-co-15), and
+  // the breakdown rows must sum to the GST exactly (ibr-co-14). No rounding
+  // amount is ever made: only a printed one is written.
+  const exact = new Set<string>();
   if (includesTax && netD !== undefined && taxD !== undefined && decimalsOk) {
-    const derived112 = add(netD, taxD);
-    const printed = dec(t.total);
-    const slack: Decimal = { units: 5n * BigInt(derivedNets + derivedTaxAmounts), scale: 3 };
-    const difference = printed === undefined ? ZERO : subtract(printed, derived112);
-    if (
-      printed === undefined ||
-      (compare(difference, ZERO) !== 0 && within(difference, ZERO, slack))
-    ) {
-      totalText = format(round(derived112, 2));
-      derive({
-        ibt: "ibt-112",
-        value: totalText,
-        reason: "GST-exclusive total + GST",
-        pointer: "/totals/total",
-      });
-      if (printed !== undefined) {
-        roundingText = format(round(add(dec(t.rounding) ?? ZERO, difference), 2));
-        derive({
-          ibt: "ibt-114",
-          value: roundingText,
-          reason: "The printed total less the derived total: Bookkee's own rounding",
-          pointer: "/totals/rounding",
-        });
+    const sumOfBoth = add(netD, taxD);
+    const printedTotal = dec(t.total);
+    // A missing total was derived earlier as the net plus the GST.
+    if (printedTotal !== undefined && compare(sumOfBoth, printedTotal) !== 0) {
+      exact.add("ibr-co-15");
+      refuse(
+        "ibr-co-15",
+        "arithmetic",
+        ["/totals/total", "/totals/net", "/totals/tax"],
+        `The GST-exclusive total ${netTotal} + the GST ${taxTotal} is ${format(sumOfBoth)}, not the total ${t.total}`,
+      );
+    }
+    const amounts = taxes.map((row) => dec(row.amount));
+    if (taxes.length > 0 && amounts.every((a) => a !== undefined)) {
+      const rows = sum(amounts as Decimal[]);
+      if (compare(rows, taxD) !== 0) {
+        exact.add("ibr-co-14");
+        refuse(
+          "ibr-co-14",
+          "arithmetic",
+          ["/totals/tax", "/taxes"],
+          `The tax breakdown rows sum to ${format(rows)}, not the GST ${taxTotal}`,
+        );
       }
     }
   }
@@ -1788,6 +1743,8 @@ export function toUbl(
       },
     };
     for (const f of checkArithmetic(checked, lineNets, linesTotal) as ArithmeticFailure[]) {
+      // Already refused by the exact GST-inclusive check.
+      if (exact.has(f.rule)) continue;
       refuse(f.rule, "arithmetic", f.pointers, f.message);
     }
   }
