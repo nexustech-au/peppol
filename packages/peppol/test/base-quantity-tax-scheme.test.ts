@@ -355,6 +355,28 @@ describe("taxes other than GST are refused (tax_not_gst)", () => {
     expect(toUbl(toJson(taxCurrency).document, TARGET).ok).toBe(true);
   });
 
+  test("a WET withholding tax total toJson kept is refused", () => {
+    const xml = edit(
+      INVOICE,
+      "<cac:TaxTotal>",
+      `<cac:WithholdingTaxTotal><cbc:TaxAmount currencyID="AUD">29.00</cbc:TaxAmount>${WET}</cac:WithholdingTaxTotal><cac:TaxTotal>`,
+    );
+    const { document: doc, report } = toJson(xml);
+    expect(doc.ext?.["org.peppol"]?.unmapped?.map((u) => u.path)).toEqual([
+      "/Invoice/cac:WithholdingTaxTotal[1]",
+    ]);
+    expect(report.warnings).toEqual([]);
+    expect(refused(doc).refusals).toEqual([
+      {
+        rule: "aligned-ibrp-047-aunz",
+        reason: "tax_not_gst",
+        kind: "structural",
+        pointers: ["/ext/org.peppol/unmapped/0"],
+        message: "A kept tax subtotal is WET, not GST: PINT A-NZ invoices carry GST only",
+      },
+    ]);
+  });
+
   test("the issue's example, a WET subtotal inside the GST tax total, is refused as not GST", () => {
     const xml = edit(
       edit(
@@ -492,6 +514,17 @@ describe("taxes other than GST are refused (tax_not_gst)", () => {
       },
       // A whole subtotal past the last row: its parent, TaxTotal[1], is written.
       { path: "/Invoice/cac:TaxTotal[1]/cac:TaxSubtotal[9]", xml: subtotal, written: true },
+      // A withholding tax total, as toJson keeps it from received XML; its contents aren't written.
+      {
+        path: "/Invoice/cac:WithholdingTaxTotal[1]",
+        xml: (scheme: string) => total(scheme).replace(/cac:TaxTotal/g, "cac:WithholdingTaxTotal"),
+        written: true,
+      },
+      {
+        path: "/Invoice/cac:WithholdingTaxTotal[1]/cac:TaxSubtotal[1]",
+        xml: subtotal,
+        written: false,
+      },
     ];
     for (const { path, xml, written } of cases) {
       const gst = withFragment(path, xml("GST"));

@@ -2131,7 +2131,8 @@ export function toUbl(
     refusals.length = 0;
     refusals.push(...kept);
   }
-  // aligned-ibrp-047-aunz: a kept tax total or subtotal that is written carries GST only.
+  // aligned-ibrp-047-aunz: a kept tax total, withholding tax total or subtotal that is written
+  // carries GST only.
   // Here, the ones whose parent is always in the output; the rest once placed.
   const keptRoot = isCreditNote ? "CreditNote" : "Invoice";
   const keptLines = (doc.lines ?? []).length;
@@ -2702,8 +2703,9 @@ function keptAlwaysWritten(path: string, root: string, lines: number): boolean {
 }
 
 /**
- * `tax_not_gst` for each kept element under a TaxTotal that `written`
- * selects and that holds a TaxScheme that isn't GST (blank included).
+ * `tax_not_gst` for each kept element under a TaxTotal or a
+ * WithholdingTaxTotal that `written` selects and that holds a TaxScheme
+ * that isn't GST (blank included).
  */
 function keptNotGst(
   fragments: readonly UnmappedFragment[],
@@ -2713,7 +2715,7 @@ function keptNotGst(
   fragments.forEach((fragment, i) => {
     if (
       fragment.path.includes("/@") ||
-      !/\/cac:TaxTotal\[\d+\]/.test(fragment.path) ||
+      !/\/cac:(?:Withholding)?TaxTotal\[\d+\]/.test(fragment.path) ||
       !written(fragment.path, i)
     )
       return;
