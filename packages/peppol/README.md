@@ -107,7 +107,7 @@ if (result.ok) {
 | Countries (ibt-040, ibt-055)          | The ABN (AU) or NZBN (NZ) the party is keyed by, over a printed country, with a `W_COUNTRY` warning if they differ. |
 | Buyer name (ibt-044)                  | The `ownName` option.                                                                                               |
 | Buyer reference (ibt-010)             | `"n/a"` when there is neither a buyer reference nor a purchase order. `toJson` reads `"n/a"` as absent.             |
-| Payment terms (ibt-020)               | `"n/a"` on an invoice with an amount due and no due date or terms.                                                  |
+| Payment terms (ibt-020)               | `"n/a"` on an invoice with an amount due and no due date or terms. `toJson` reads `"n/a"` as absent.                |
 | Payment means code (ibt-081)          | `30` (credit transfer) for an account with an id and no code.                                                       |
 | Note (ibt-022)                        | Several notes, joined with a blank line.                                                                            |
 | Line id (ibt-126)                     | The line's position.                                                                                                |

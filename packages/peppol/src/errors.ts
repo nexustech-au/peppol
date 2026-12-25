@@ -15,7 +15,8 @@ export type PeppolXmlErrorCode =
 
 /**
  * Thrown by {@link toJson} (and the XML parser) when the input can't be read
- * as a UBL invoice or credit note. `code` says why.
+ * as a UBL invoice or credit note, or is in a currency the `currencies`
+ * option doesn't accept. `code` says why.
  */
 export class PeppolXmlError extends Error {
   override name = "PeppolXmlError";

@@ -204,7 +204,8 @@ function accountScheme(branch: string | undefined, id: string): string | undefin
  *
  * Pure: no I/O, no clock, no network. Throws {@link PeppolXmlError} when the
  * input is not well-formed, has a DOCTYPE, breaks a limit, or is not an
- * invoice or credit note.
+ * invoice or credit note, or (with the `currencies` option) when its
+ * stated currency is not one accepted.
  */
 export function toJson(xml: string | Uint8Array, options: ToJsonOptions = {}): ToJsonResult {
   const root = parseXml(xml, options);
@@ -528,14 +529,10 @@ export function toJson(xml: string | Uint8Array, options: ToJsonOptions = {}): T
         );
       }
     }
-    if (
-      line.base_unit_code !== undefined &&
-      line.unit_code !== undefined &&
-      line.base_unit_code !== line.unit_code
-    ) {
+    if (line.base_unit_code !== undefined && line.base_unit_code !== line.unit_code) {
       warn(
         "W_BASE_QUANTITY",
-        `[ibr-088] The base quantity's unit ${line.base_unit_code} is not the quantity's unit ${line.unit_code}`,
+        `[ibr-088] The base quantity's unit ${line.base_unit_code} is not the quantity's unit ${line.unit_code ?? "(none given)"}`,
         `/lines/${index}/base_unit_code`,
       );
     }

@@ -553,6 +553,8 @@ describe("toJson maps the document", () => {
     expect(toJson(nzd).document.currency).toBe("NZD");
     const none = edit(INVOICE, /<cbc:DocumentCurrencyCode>AUD<\/cbc:DocumentCurrencyCode>/, "");
     expect(toJson(none, { currencies: ["AUD"] }).document).not.toHaveProperty("currency");
+    const blank = edit(INVOICE, "<cbc:DocumentCurrencyCode>AUD<", "<cbc:DocumentCurrencyCode> <");
+    expect(toJson(blank, { currencies: ["AUD"] }).document).not.toHaveProperty("currency");
   });
 
   test("is pure: the same input gives the same output", () => {
@@ -626,6 +628,15 @@ describe("toJson: base quantity and line nets", () => {
         detail: "[ibr-088] The base quantity's unit KGM is not the quantity's unit EA",
         pointer: "/lines/0/base_unit_code",
       },
+    ]);
+    // A unit on the base quantity only, with none on the quantity, also differs.
+    const noUnit = edit(
+      withPrice("8995", "100"),
+      '<cbc:InvoicedQuantity unitCode="EA">',
+      "<cbc:InvoicedQuantity>",
+    );
+    expect(toJson(noUnit).report.warnings.map((w) => w.detail)).toEqual([
+      "[ibr-088] The base quantity's unit EA is not the quantity's unit (none given)",
     ]);
   });
 });
