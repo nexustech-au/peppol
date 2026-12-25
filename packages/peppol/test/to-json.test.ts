@@ -436,6 +436,21 @@ describe("toJson maps the document", () => {
     expect(codes(INVOICE)).toEqual([]);
   });
 
+  test("the issue's GST-inclusive example: net 9.14, GST 0.90, total 10.05", () => {
+    // The issue's totals (three lines of 3.35 including GST), set on the test invoice.
+    let xml = INVOICE.replace(/>179\.90</g, ">9.14<").replace(/>17\.99</g, ">0.90<");
+    xml = xml.replace(/>197\.89</g, ">10.05<");
+    const gap = toJson(xml).report.warnings.filter((w) => w.detail.startsWith("[ibr-co-15]"));
+    expect(gap).toEqual([
+      {
+        code: "W_ARITH_TOTAL",
+        detail:
+          "[ibr-co-15] /totals/total is 10.05; the formula gives 10.04 (within the rule's 0.02 tolerance)",
+        pointer: "/totals/total",
+      },
+    ]);
+  });
+
   test("an amount valid in UBL but not a plain decimal is written plainly, with a warning", () => {
     const xml = edit(
       edit(
