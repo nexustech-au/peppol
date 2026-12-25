@@ -445,6 +445,7 @@ describe("toJson maps the document", () => {
     expect(gap).toEqual([
       {
         code: "W_ARITH_TOTAL",
+        rule: "ibr-co-15",
         detail:
           "[ibr-co-15] /totals/total is 10.05; the formula gives 10.04 (within the rule's 0.02 tolerance)",
         pointer: "/totals/total",
