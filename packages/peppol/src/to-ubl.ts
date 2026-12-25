@@ -348,7 +348,6 @@ function priceFor(gross: Decimal, quantity: Decimal, base: Decimal = ONE): Decim
   return price;
 }
 
-/** The line's unit code (ibt-130): as given, else mapped from the unit, else EA. */
 /** The base quantity as an object with a string value, or `undefined` (absent, or in another shape). */
 function baseQuantityOf(line: Line): { value: string; unit: string | undefined } | undefined {
   const bq: unknown = line.base_quantity;
@@ -358,6 +357,7 @@ function baseQuantityOf(line: Line): { value: string; unit: string | undefined }
   return { value, unit: typeof unit === "string" ? unit : undefined };
 }
 
+/** The line's unit code (ibt-130): as given, else mapped from the unit, else EA. */
 function unitCodeOf(line: Line): string {
   return line.unit_code ?? (line.unit === undefined ? undefined : unitCodeFor(line.unit)) ?? "EA";
 }
@@ -1096,14 +1096,14 @@ export function toUbl(
   }
 
   // --- Taxes other than GST, and kept fragments PINT A-NZ can't hold ----------------
-  // Blank or absent means GST.
+  // Absent means GST; blank is refused, like any scheme that isn't GST.
   const notGst = (rule: string, pointer: string, category: string | undefined, what: string) => {
-    if (category !== undefined && category.trim() !== "" && category.trim().toUpperCase() !== "GST")
+    if (category !== undefined && category.trim().toUpperCase() !== "GST")
       refuse(
         rule,
         "tax_not_gst",
         [`${pointer}/category`],
-        `${what} is ${category}, not GST: PINT A-NZ invoices carry GST only`,
+        `${what} is ${category.trim() === "" ? "blank" : category}, not GST: PINT A-NZ invoices carry GST only`,
       );
   };
   (doc.lines ?? []).forEach((line, i) => {
@@ -1179,12 +1179,12 @@ export function toUbl(
         }
       };
       walk(el);
-      for (const scheme of schemes.filter((s) => s !== "" && s.toUpperCase() !== "GST")) {
+      for (const scheme of schemes.filter((s) => s.toUpperCase() !== "GST")) {
         refuse(
           "aligned-ibrp-047-aunz",
           "tax_not_gst",
           [pointer],
-          `A kept tax subtotal is ${scheme}, not GST: PINT A-NZ invoices carry GST only`,
+          `A kept tax subtotal is ${scheme === "" ? "blank" : scheme}, not GST: PINT A-NZ invoices carry GST only`,
         );
       }
     }

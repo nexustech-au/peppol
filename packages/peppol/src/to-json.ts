@@ -555,10 +555,8 @@ export function toJson(xml: string | Uint8Array, options: ToJsonOptions = {}): T
   });
 
   // A line's or document allowance's or charge's tax in another scheme (WET, LCT): warned.
-  // Blank means GST, as an absent scheme does.
   const notGstTax = (tax: Tax | undefined, pointer: string, what: string, rule: string) => {
-    const scheme = tax?.category?.trim() ?? "";
-    if (scheme !== "" && scheme.toUpperCase() !== "GST")
+    if (tax?.category !== undefined && tax.category.trim().toUpperCase() !== "GST")
       warn(
         "W_TAX_NOT_GST",
         `${what} is in ${tax?.category}, not GST: PINT A-NZ invoices carry GST only`,

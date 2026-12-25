@@ -359,13 +359,45 @@ describe("taxes other than GST are refused (tax_not_gst)", () => {
     );
   });
 
-  test("GST, in any case, or a blank scheme, is not refused", () => {
-    for (const category of ["GST", "gst", " Gst ", ""]) {
+  test("GST, in any case, is not refused", () => {
+    for (const category of ["GST", "gst", " Gst "]) {
       const doc = toJson(INVOICE).document;
       const line = doc.lines?.[0] as Line;
       line.tax = { ...line.tax, category };
-      const out = toUbl(doc, TARGET);
-      expect(out.ok ? [] : out.refusals.filter((r) => r.reason === "tax_not_gst")).toEqual([]);
+      expect(toUbl(doc, TARGET).ok).toBe(true);
+    }
+  });
+
+  test("a blank scheme on a line or a charge is refused", () => {
+    for (const category of ["", "  "]) {
+      const doc = toJson(INVOICE).document;
+      const line = doc.lines?.[0] as Line;
+      line.tax = { ...line.tax, category };
+      doc.allowances_charges = [
+        {
+          kind: "charge",
+          amount: "0.00",
+          reason: "Freight",
+          tax: { category, rate: "standard", percent: "10" },
+        },
+      ];
+      const notGst = refused(doc).refusals.filter((r) => r.reason === "tax_not_gst");
+      expect(notGst).toEqual([
+        {
+          rule: "aligned-ibrp-050-aunz",
+          reason: "tax_not_gst",
+          kind: "structural",
+          pointers: ["/lines/0/tax/category"],
+          message: "Line 1's tax is blank, not GST: PINT A-NZ invoices carry GST only",
+        },
+        {
+          rule: "aligned-ibrp-037-aunz",
+          reason: "tax_not_gst",
+          kind: "structural",
+          pointers: ["/allowances_charges/0/tax/category"],
+          message: "Document charge 1's tax is blank, not GST: PINT A-NZ invoices carry GST only",
+        },
+      ]);
     }
   });
 });
