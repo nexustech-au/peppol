@@ -1160,6 +1160,12 @@ export function toUbl(
         [`${p}/tax`],
         `Document ${ac.kind} ${i + 1} has no tax category`,
       );
+    } else if (code !== "O" && ac.tax?.percent === undefined) {
+      missing(
+        ac.kind === "charge" ? "ibt-103" : "ibt-096",
+        `${p}/tax/percent`,
+        `Document ${ac.kind} ${i + 1}'s tax rate`,
+      );
     }
     if (ac.amount === undefined)
       missing(
@@ -1337,10 +1343,14 @@ export function toUbl(
   let taxes: TaxBreakdown[] = doc.taxes ?? [];
   let derivedTaxAmounts = 0;
   if (taxes.length === 0) {
-    const allCategories =
-      lines.every((l) => categoryCode(l.tax) !== undefined) &&
-      acs.every((ac) => categoryCode(ac.tax) !== undefined);
-    if (!allNets || !allCategories) missing("ibg-23", "/taxes", "The tax breakdown");
+    // Every line and document allowance or charge needs a category, and a
+    // rate unless the category is O; each gap is refused above.
+    const rated = (tax: Tax | undefined) => {
+      const code = categoryCode(tax);
+      return code === "O" || (code !== undefined && tax?.percent !== undefined);
+    };
+    const allRated = lines.every((l) => rated(l.tax)) && acs.every((ac) => rated(ac.tax));
+    if (!allNets || !allRated) missing("ibg-23", "/taxes", "The tax breakdown");
     else {
       const built = breakdownOf(lines, lineNets as Decimal[], acs, dec(t.tax));
       if (built.failure !== undefined) {
