@@ -31,6 +31,7 @@ import {
   parseParticipantId,
   participantId,
 } from "../src/participant";
+import { pintCodeLists } from "../src/pint-code-lists";
 import { bookkeeScheme, icdFor } from "../src/schemes";
 import { isTarget, PINT_AUNZ_1_1_4_MANDATORY, TARGETS, targetOn } from "../src/targets";
 import { parseXml } from "../src/xml/parse";
@@ -136,6 +137,42 @@ function genericodeIds(path: URL): Set<string> {
   return out;
 }
 
+describe("the PINT A-NZ code lists are the one source of codes", () => {
+  const union = (list: keyof ReturnType<typeof pintCodeLists>) =>
+    new Set(TARGETS.flatMap((t) => [...pintCodeLists(t)[list]]));
+  test.each([
+    ["currency", ISO4217],
+    ["country", ISO3166],
+    ["allowanceReason", UNCL5189],
+    ["chargeReason", UNCL7161],
+    ["paymentMeans", UNCL4461],
+    ["unit", REC20],
+    ["eas", EAS],
+  ] as const)(
+    "%s: has is PINT's list at either target, and every label is for a code on it",
+    (key, list) => {
+      const pint = union(key);
+      expect([...pint].filter((code) => !list.has(code))).toEqual([]);
+      expect(list.codes.filter((c) => !pint.has(c.code))).toEqual([]);
+      expect(list.has("Q99")).toBe(false);
+      // A complete list labels every code.
+      if (list.complete) expect(list.codes.length).toBe(pint.size);
+    },
+  );
+  test("ICD is PINT's list at either target", () => {
+    expect([...ICD].sort()).toEqual([...union("icd")].sort());
+  });
+  test("the codes added from PINT's lists, and 69 dropped", () => {
+    expect(ISO4217.label("CNH")).toBe("Renminbi (offshore)");
+    expect(currencyMinorUnits("CNH")).toBe(2);
+    expect(UNCL7161.label("PRV")).toBe("Price variation");
+    expect(UNCL4461.has("69")).toBe(false);
+    for (const code of ["98", "Z01", "Z08"]) expect(UNCL4461.label(code)).toBeDefined();
+    expect(EAS.label("9960")).toBe("Taiwan Unified Business Number (UBN)");
+    expect(pintCodeLists("pint-aunz@1.1.3").eas.has("9960")).toBe(false);
+  });
+});
+
 const PAIRS: [string, (typeof CODE_LISTS)[number], string[]][] = [
   ["UNCL5189.gc", UNCL5189, []],
   ["UNCL7161.gc", UNCL7161, []],
@@ -156,8 +193,9 @@ describe.skipIf(!existsSync(new URL("pint-aunz@1.1.4/trn-invoice/codelist/", ART
         const official = genericodeIds(
           new URL(`pint-aunz@${version}/trn-invoice/codelist/${file}`, ARTEFACTS),
         );
-        // The 1.1.3 lists are older than the public lists these were written from.
-        const newer = version === "1.1.3" ? ["69", "XXX"] : [];
+        // 1.1.3's genericode lists lack XXX, which its rules accept, and 9960,
+        // which 1.1.4 adds to the electronic address schemes.
+        const newer = version === "1.1.3" ? ["XXX", "9960"] : [];
         const extra = list.codes
           .map((c) => c.code)
           .filter((c) => !official.has(c) && !allowed.includes(c) && !newer.includes(c));

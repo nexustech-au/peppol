@@ -1,13 +1,16 @@
 /**
  * Code lists used by PINT A-NZ invoices and credit notes, as typed constants
- * with a lookup. Each list names its public source and the version its codes
- * and labels were taken from. Lists marked `complete: false` hold only the
- * codes this package needs or that are common on Australian and New Zealand
- * invoices; a code outside them may still be valid.
+ * with a lookup. Each list names its public source and the version its labels
+ * were taken from.
  *
- * The lists are written from the publishers' own lists, not from OpenPeppol's
- * validation artefacts.
+ * For a list PINT A-NZ checks codes against (currencies, countries, allowance
+ * and charge reasons, payment means, units, electronic address schemes and
+ * ICD schemes), `has` is that list, from `pint-code-lists.ts`, at either
+ * target: there is one copy of the codes. `codes` gives each its label; a
+ * list marked `complete: false` labels only some of the codes `has` accepts.
  */
+import { type PintCodeLists, pintCodeLists } from "./pint-code-lists";
+import { TARGETS } from "./targets";
 
 /** One code and its label. */
 export interface Code {
@@ -42,13 +45,26 @@ interface Meta {
   complete: boolean;
 }
 
-function codeList(meta: Meta, entries: readonly (readonly [string, string])[]): CodeList {
+/** A PINT A-NZ code list, at either target (each target's list is a subset of 1.1.4's). */
+function pint(list: keyof PintCodeLists): ReadonlySet<string> {
+  return new Set(TARGETS.flatMap((target) => [...pintCodeLists(target)[list]]));
+}
+
+/**
+ * A code list. With `accepts`, `has` is that set (a PINT A-NZ list), and every
+ * labelled code is in it (a test checks).
+ */
+function codeList(
+  meta: Meta,
+  entries: readonly (readonly [string, string])[],
+  accepts?: ReadonlySet<string>,
+): CodeList {
   const labels = new Map(entries);
   const codes = Object.freeze(entries.map(([code, label]) => Object.freeze({ code, label })));
   return Object.freeze({
     ...meta,
     codes,
-    has: (code: string) => labels.has(code),
+    has: (code: string) => (accepts ?? labels).has(code),
     label: (code: string) => labels.get(code),
   });
 }
@@ -200,6 +216,7 @@ const CURRENCY_ENTRIES: readonly (readonly [string, string, number | null])[] = 
   ["CHW", "WIR Franc", 2],
   ["CLF", "Unidad de Fomento", 4],
   ["CLP", "Chilean Peso", 0],
+  ["CNH", "Renminbi (offshore)", 2],
   ["CNY", "Yuan Renminbi", 2],
   ["COP", "Colombian Peso", 2],
   ["COU", "Unidad de Valor Real", 2],
@@ -360,6 +377,7 @@ export const ISO4217: CodeList = codeList(
     complete: true,
   },
   CURRENCY_ENTRIES.map(([code, label]) => [code, label] as const),
+  pint("currency"),
 );
 
 const MINOR_UNITS = new Map(CURRENCY_ENTRIES.map(([code, , minor]) => [code, minor]));
@@ -384,8 +402,8 @@ export const EAS: CodeList = codeList(
     name: "Electronic Address Scheme (EAS)",
     source:
       "European Commission, CEF eDelivery EAS code list, https://ec.europa.eu/digital-building-blocks/sites/display/DIGITAL/Registry+of+supporting+artefacts+to+implement+EN16931",
-    version: "Version 13 (2024); codes withdrawn before then are left out",
-    complete: false,
+    version: "As PINT A-NZ 1.1.3 and 1.1.4 list them (1.1.4 adds 9960)",
+    complete: true,
   },
   [
     ["0002", "System Information et Repertoire des Entreprise et des Etablissements: SIRENE"],
@@ -404,6 +422,12 @@ export const EAS: CodeList = codeList(
     ["0135", "SIA Object Identifiers"],
     ["0142", "SECETI Object Identifiers"],
     ["0151", "Australian Business Number (ABN) Scheme"],
+    ["0154", "Identification number of economic subjects (ICO)"],
+    [
+      "0158",
+      "Identification number of economic subject (ICO) Act on State Statistics of 29 November 2001, § 27",
+    ],
+    ["0177", "Odette International Limited"],
     ["0183", "Swiss Unique Business Identification Number (UIDB)"],
     ["0184", "DIGSTORG"],
     ["0188", "Corporate Number of The Social Security and Tax Number System"],
@@ -427,6 +451,16 @@ export const EAS: CodeList = codeList(
     ["0213", "Finnish Organization Value Add Tax Identifier"],
     ["0215", "Net service ID"],
     ["0216", "OVTcode"],
+    ["0218", "Unified registration number (Latvia)"],
+    ["0221", "The registered number of the qualified invoice issuer (Japan)"],
+    ["0230", "National e-Invoicing Framework (Malaysia)"],
+    ["0235", "UAE Tax Identification Number (TIN)"],
+    ["0240", "Register of legal persons (in French, Répertoire des personnes morales)"],
+    ["0242", "OpenPeppol Service Provider Identification Scheme (SPIS)"],
+    ["0244", "Tax Identification (Tax ID), Nigeria"],
+    ["0245", "Tax identification number (DIČ, Slovakia)"],
+    ["0246", "German Electronic Business Address"],
+    ["0248", "Oman Value Added Tax Identification Number (VATIN)"],
     ["9910", "Hungary VAT number"],
     ["9913", "Business Registers Network"],
     ["9914", "Österreichische Umsatzsteuer-Identifikationsnummer"],
@@ -468,7 +502,9 @@ export const EAS: CodeList = codeList(
     ["9953", "Holy See (Vatican City State) VAT number"],
     ["9957", "French VAT number"],
     ["9959", "Employer Identification Number (EIN, USA)"],
+    ["9960", "Taiwan Unified Business Number (UBN)"],
   ],
+  pint("eas"),
 );
 
 // ---------------------------------------------------------------------------
@@ -480,8 +516,9 @@ export const UNCL4461: CodeList = codeList(
   {
     id: "UNCL4461",
     name: "Payment means code",
-    source: "UN/CEFACT UNTDID 4461, https://service.unece.org/trade/untdid/d16b/tred/tred4461.htm",
-    version: "D.16B",
+    source:
+      "UN/CEFACT UNTDID 4461, https://service.unece.org/trade/untdid/d16b/tred/tred4461.htm, as PINT A-NZ lists it, with PINT's Z01 to Z08, https://docs.peppol.eu/poac/aunz/pint-aunz/trn-invoice/codelist/UNCL4461/",
+    version: "D.16B, as PINT A-NZ 1.1.3 and 1.1.4 list it",
     complete: true,
   },
   [
@@ -556,7 +593,6 @@ export const UNCL4461: CodeList = codeList(
     ["66", "Promissory note signed by a third party"],
     ["67", "Promissory note signed by a third party and endorsed by a bank"],
     ["68", "Online payment service"],
-    ["69", "Transfer Advice"],
     ["70", "Bill drawn by the creditor on the debtor"],
     ["74", "Bill drawn by the creditor on a bank"],
     ["75", "Bill drawn by the creditor, endorsed by another bank"],
@@ -570,8 +606,18 @@ export const UNCL4461: CodeList = codeList(
     ["95", "Free format giro"],
     ["96", "Requested method for payment was not used"],
     ["97", "Clearing between partners"],
+    ["98", "JP, Electronically Recorded Monetary Claims"],
+    ["Z01", "GIRO (Singapore, Malaysa)"],
+    ["Z02", "PayNow Corporate (Singapore)"],
+    ["Z03", "DuitNow (Malaysia)"],
+    ["Z04", "FPX (Malaysia)"],
+    ["Z05", "JomPay (Malaysia)"],
+    ["Z06", "MyDebit (Malaysia)"],
+    ["Z07", "RENTAS (Malaysia)"],
+    ["Z08", "Telegraphic Transfer (TT, Malaysia)"],
     ["ZZZ", "Mutually defined"],
   ],
+  pint("paymentMeans"),
 );
 
 // ---------------------------------------------------------------------------
@@ -608,6 +654,7 @@ export const UNCL5189: CodeList = codeList(
     ["104", "Standard"],
     ["105", "Yearly turnover"],
   ],
+  pint("allowanceReason"),
 );
 
 /** UNTDID 7161 special service codes, used as charge reasons. */
@@ -615,9 +662,10 @@ export const UNCL7161: CodeList = codeList(
   {
     id: "UNCL7161",
     name: "Special service description code (charges)",
-    source: "UN/CEFACT UNTDID 7161, https://service.unece.org/trade/untdid/d16b/tred/tred7161.htm",
-    version: "D.16B",
-    complete: false,
+    source:
+      "UN/CEFACT UNTDID 7161, https://service.unece.org/trade/untdid/d16b/tred/tred7161.htm, as EN 16931 code lists values v17b list it",
+    version: "D.16B, with PRV",
+    complete: true,
   },
   [
     ["AA", "Advertising"],
@@ -770,6 +818,7 @@ export const UNCL7161: CodeList = codeList(
     ["PAA", "Phosphatizing (steel treatment)"],
     ["PC", "Packing"],
     ["PL", "Palletizing"],
+    ["PRV", "Price variation"],
     ["RAB", "Repacking"],
     ["RAC", "Repair"],
     ["RAD", "Returnable container"],
@@ -798,6 +847,7 @@ export const UNCL7161: CodeList = codeList(
     ["YY", "Split pick-up"],
     ["ZZZ", "Mutually defined"],
   ],
+  pint("chargeReason"),
 );
 
 // ---------------------------------------------------------------------------
@@ -854,6 +904,7 @@ export const REC20: CodeList = codeList(
     ["XPX", "Pallet"],
     ["XRO", "Roll"],
   ],
+  pint("unit"),
 );
 
 /**
@@ -1241,6 +1292,7 @@ export const ISO3166: CodeList = codeList(
     ["ZM", "Zambia"],
     ["ZW", "Zimbabwe"],
   ],
+  pint("country"),
 );
 
 // ---------------------------------------------------------------------------
@@ -1252,13 +1304,7 @@ export const ISO3166: CodeList = codeList(
  * as an item's standard id (ibt-157, ibr-cl-21), may be given in. Codes only:
  * the issuers' names are in the registry.
  */
-export const ICD: ReadonlySet<string> = new Set(
-  // 0002 to 0251, as the registry allocates them: 0092, 0103, 0181 and 0182
-  // are not among them.
-  Array.from({ length: 250 }, (_, i) => String(i + 2).padStart(4, "0")).filter(
-    (code) => !["0092", "0103", "0181", "0182"].includes(code),
-  ),
-);
+export const ICD: ReadonlySet<string> = pint("icd");
 
 /** Every code list in this module. */
 export const CODE_LISTS: readonly CodeList[] = [

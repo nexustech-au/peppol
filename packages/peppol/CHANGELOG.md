@@ -8,6 +8,12 @@ Changes since 0.2.1.
 
 `toUbl` reads the Bookkee JSON 0.3 document, checks the figures it is given and refuses what PINT A-NZ would refuse. It no longer completes, repairs or estimates a figure (issues [#12](https://github.com/nexustech-au/peppol/issues/12), [#41](https://github.com/nexustech-au/peppol/issues/41), [#42](https://github.com/nexustech-au/peppol/issues/42) and [#43](https://github.com/nexustech-au/peppol/issues/43)).
 
+- **The code lists are PINT A-NZ's.** Each exported list PINT A-NZ checks codes against takes its codes from PINT A-NZ's own lists, at either target, so there is one copy of them. These are `ISO4217`, `ISO3166`, `UNCL5189`, `UNCL7161`, `UNCL4461`, `REC20` and `EAS`, and `ICD`. `has` accepts exactly the codes PINT A-NZ accepts, and `codes` gives the labels. A list is `complete: false` when it labels only some of them, which is now only `REC20`.
+  - `ISO4217` adds `CNH` (Renminbi, offshore; 2 decimals).
+  - `UNCL4461` drops `69` and adds `98` and PINT's `Z01` to `Z08`.
+  - `UNCL7161` adds `PRV` (price variation), and is complete.
+  - `EAS` adds `0154`, `0158`, `0177`, `0218`, `0221`, `0230`, `0235`, `0240`, `0242`, `0244`, `0245`, `0246`, `0248` and `9960` (1.1.4), and is complete. `participantId` and `parseParticipantId` accept these schemes.
+  - `REC20.has` accepts every unit code PINT A-NZ lists, not only the labelled common ones; `unitLabel` gives the code itself for one with no label, as before. The warning `W_UNIT_CODE` (a listed unit code with no label here) is removed: such a code is written as given, with no warning.
 - **The document is version 0.3.** `bookkee` must be `"0.3"`, and is read first: a document with none, or another, is refused under the rule `bookkee` (`missing_term`, `unsupported`, or `invalid_value` when it isn't a string), and nothing else in it is read, whatever its shape. `toJson` writes 0.3.
 - **Removed keys are refused, not ignored** (`invalid_value`, at the key): the document-level `bookkeeping` (rule `type`), `lines[].item` (`ibg-31`), an item's or row's own `category`, `rate` or `percent` (its tax category term), and `totals.prices_include_tax` (`ibg-22`). So are the removed options `ownAbn`, `ownName` and `id` (rule `options`, with no pointer, one refusal each). Unknown options are ignored.
 - **Blank strings.** A blank or spaces-only number, issue or due date, party name, buyer reference, purchase order, line name or payment terms is read as left out, and refused where it is needed. A blank tax code, row code or code id is refused at it (`missing_term`).

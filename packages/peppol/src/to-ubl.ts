@@ -18,13 +18,7 @@ import {
   type ResolvedTax,
   taxOfCode,
 } from "./arithmetic";
-import {
-  CREDIT_NOTE_TYPE_CODES,
-  currencyMinorUnits,
-  ISO3166,
-  REC20,
-  unitCodeFor,
-} from "./codelists";
+import { CREDIT_NOTE_TYPE_CODES, currencyMinorUnits, ISO3166, unitCodeFor } from "./codelists";
 import {
   abs,
   add,
@@ -4077,12 +4071,6 @@ export function toUbl(
           mapped === undefined ? "No unit code: default EA" : `Mapped from the unit "${line.unit}"`,
         pointer: `${p}/unit_code`,
       });
-    } else if (!REC20.has(unitCode)) {
-      warn(
-        "W_UNIT_CODE",
-        `Unit code ${unitCode} is not one this package knows; written as given`,
-        `${p}/unit_code`,
-      );
     }
     let baseUnitCode = line.base_quantity?.unit_code;
     if (line.base_quantity !== undefined && baseUnitCode === undefined) {

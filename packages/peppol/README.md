@@ -313,7 +313,6 @@ if (result.ok) {
 - `W_NOT_WRITTEN`: a field with no place in PINT A-NZ, or one left out for a reason the detail gives, such as the seller's GST registration on an all-O document.
 - `W_NO_PRECEDING`: a credit note with no preceding invoice reference (BG-3).
 - `W_ADDRESS_LINES`: more than three address lines; the rest are joined into the address line.
-- `W_UNIT_CODE`: a unit code on PINT A-NZ's list that this package has no name for, written as given. One off the list is refused (`ibr-cl-23`).
 - `W_UNMAPPED_NOT_PLACED`: an element or attribute kept from `toJson` that has no place in the output, or isn't well-formed.
 
 ## Read UBL: toJson

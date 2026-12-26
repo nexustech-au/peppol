@@ -1900,10 +1900,10 @@ describe("derivations", () => {
   });
 
   test("the unit code from a printed unit, else EA, and a code this package doesn't know is kept", () => {
-    // On PINT A-NZ's list, with no label here: written, with a warning.
+    // On PINT A-NZ's list, with no label here: written as given.
     const out = ok(doc("payment", (d) => ((d.lines?.[0] as Line).unit_code = "10")));
     expect(out.xml).toContain('unitCode="10"');
-    expect(out.report.warnings.map((w) => w.code)).toEqual(["W_UNIT_CODE"]);
+    expect(out.report.warnings).toEqual([]);
     // Off the list: refused, as ibr-cl-23 would.
     expect(
       refusalsOf(refused(doc("payment", (d) => ((d.lines?.[0] as Line).unit_code = "Q99")))),
