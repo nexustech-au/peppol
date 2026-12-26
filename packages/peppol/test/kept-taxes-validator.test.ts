@@ -31,6 +31,7 @@ const RULES = new Set([
   "ibr-087",
   "aligned-ibrp-s-08-aunz",
   "aligned-ibrp-z-08-aunz",
+  "aligned-ibrp-021",
 ]);
 
 function written(name: string): string {
@@ -336,6 +337,40 @@ describe.skipIf(!READY)(
           }
         },
       );
+    });
+
+    test("a tax breakdown in another currency's tax total: toJson warns of the rule it fires", () => {
+      const total = /<cac:TaxTotal>[\s\S]*?<\/cac:TaxTotal>/.exec(PAYMENT)?.[0] as string;
+      const usd = total.replaceAll('currencyID="AUD"', 'currencyID="USD"');
+      const taxCurrency = (xml: string) =>
+        edit(
+          xml,
+          "</cbc:DocumentCurrencyCode>",
+          "</cbc:DocumentCurrencyCode><cbc:TaxCurrencyCode>USD</cbc:TaxCurrencyCode>",
+        );
+      for (const xml of [
+        taxCurrency(edit(PAYMENT, total, total + usd)),
+        taxCurrency(edit(PAYMENT, total, usd + total)),
+        edit(PAYMENT, total, usd + total),
+      ]) {
+        const warned = toJson(xml).report.warnings.filter((w) => w.code === "W_CURRENCY");
+        expect(warned.map((w) => w.rule)).toEqual(["aligned-ibrp-021"]);
+        for (const target of TARGETS)
+          expect({ target, fired: validate(xml, target).fired }).toMatchObject({
+            target,
+            fired: expect.arrayContaining(["aligned-ibrp-021"]),
+          });
+      }
+      // The tax total alone in the other currency, as PINT A-NZ has it: passes, and no warning.
+      const alone = taxCurrency(
+        edit(
+          PAYMENT,
+          total,
+          total + usd.replace(/<cac:TaxSubtotal>[\s\S]*<\/cac:TaxSubtotal>\s*/, ""),
+        ),
+      );
+      expect(toJson(alone).report.warnings.map((w) => w.code)).not.toContain("W_CURRENCY");
+      for (const target of TARGETS) expect(validate(alone, target).ok).toBe(true);
     });
 
     test("a base quantity that isn't a decimal fails the schema first: refused as ibt-149", () => {

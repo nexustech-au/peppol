@@ -246,6 +246,56 @@ describe("toJson maps the document", () => {
     expect(back.xml).toContain('<cbc:PayableAmount currencyID="NZD">197.89</cbc:PayableAmount>');
   });
 
+  describe("a tax total in another currency", () => {
+    const total = /<cac:TaxTotal>[\s\S]*?<\/cac:TaxTotal>/.exec(INVOICE)?.[0] as string;
+    const inUsd = (tt: string) => tt.replaceAll('currencyID="AUD"', 'currencyID="USD"');
+    const withTaxCurrency = (xml: string) =>
+      edit(
+        xml,
+        "</cbc:DocumentCurrencyCode>",
+        "</cbc:DocumentCurrencyCode><cbc:TaxCurrencyCode>USD</cbc:TaxCurrencyCode>",
+      );
+    const alone = inUsd(total.replace(/<cac:TaxSubtotal>[\s\S]*<\/cac:TaxSubtotal>\s*/, ""));
+    const base = toJson(INVOICE).document;
+
+    test("with a GST breakdown, before or after the document currency's: not read, and warned", () => {
+      for (const xml of [
+        withTaxCurrency(edit(INVOICE, total, inUsd(total) + total)),
+        withTaxCurrency(edit(INVOICE, total, total + inUsd(total))),
+        edit(INVOICE, total, inUsd(total) + total),
+      ]) {
+        const { document, report } = toJson(xml);
+        expect(document.taxes).toEqual(base.taxes);
+        expect(document.totals?.tax).toBe(base.totals?.tax);
+        expect(report.warnings.filter((w) => w.code === "W_CURRENCY")).toEqual([
+          {
+            code: "W_CURRENCY",
+            rule: "aligned-ibrp-021",
+            detail:
+              "[aligned-ibrp-021] A tax total in USD has a tax breakdown: it is kept as received, and only the AUD one is read",
+          },
+        ]);
+        expect(report.warnings.map((w) => w.code)).not.toContain("W_TAX_NOT_GST");
+        expect(
+          document.ext?.["org.peppol"]?.unmapped?.some((u) => u.xml.includes('currencyID="USD"')),
+        ).toBe(true);
+      }
+    });
+
+    test("as the tax total alone, as PINT A-NZ has it: no warning", () => {
+      const { document, report } = toJson(withTaxCurrency(edit(INVOICE, total, total + alone)));
+      expect(document.taxes).toEqual(base.taxes);
+      expect(report.warnings.map((w) => w.code)).not.toContain("W_CURRENCY");
+    });
+
+    test("with no tax total in the document currency: no breakdown is read", () => {
+      const { document, report } = toJson(edit(INVOICE, total, inUsd(total)));
+      expect(document.taxes).toBeUndefined();
+      expect(document.totals?.tax).toBeUndefined();
+      expect(report.warnings.map((w) => w.code)).toContain("W_CURRENCY");
+    });
+  });
+
   test("warnings: GST rate, tax category, arithmetic, charge indicator, differing payment ids", () => {
     expect(
       codes(edit(INVOICE, /<cbc:Percent>10<\/cbc:Percent>/g, "<cbc:Percent>15</cbc:Percent>")),

@@ -549,8 +549,8 @@ export function toJson(xml: string | Uint8Array, options: ToJsonOptions = {}): T
       return tidy<AllowanceCharge>({ ...base, tax: itemTaxOf(codes, raw) }) as AllowanceCharge;
     });
 
-  // Tax total: the GST one is mapped, wherever it sits: the first with a GST breakdown,
-  // else the first in the document currency (one with no breakdown first). Others are kept.
+  // Tax total: the GST one is mapped, among those in the document currency: the first
+  // with a GST breakdown, else the first with no breakdown, else the first. Others are kept.
   // A subtotal of another tax (WET, LCT, or a category PINT A-NZ doesn't use) is kept
   // as received, out of the GST taxes, with a warning.
   const taxTotals = r.all(root, cac("TaxTotal"));
@@ -560,14 +560,26 @@ export function toJson(xml: string | Uint8Array, options: ToJsonOptions = {}): T
     return cur === undefined || cur === currency;
   });
   const taxTotal =
-    taxTotals.find((tt) => subtotals(tt).some(isGstSubtotal)) ??
+    inCurrency.find((tt) => subtotals(tt).some(isGstSubtotal)) ??
     inCurrency.find((tt) => subtotals(tt).length === 0) ??
     inCurrency[0];
   // With no GST breakdown printed at all, the mapped total's subtotals are read as before
   // (each warned); other taxes are split out only from beside a GST breakdown.
   const splitOthers = taxTotal !== undefined && subtotals(taxTotal).some(isGstSubtotal);
   const otherTaxes: { el: XmlElement; amount: Decimal | undefined; inMapped: boolean }[] = [];
+  // A breakdown in another currency's tax total is kept as received, not read: PINT A-NZ
+  // allows one tax total with a breakdown, and the other currency's is the tax total alone.
   for (const tt of taxTotals) {
+    if (inCurrency.includes(tt) || subtotals(tt).length === 0) continue;
+    const cur = r.peekAttr(r.one(tt, cbc("TaxAmount")), "currencyID") as string;
+    warn(
+      "W_CURRENCY",
+      `[aligned-ibrp-021] A tax total in ${cur} has a tax breakdown: it is kept as received, and only the ${currency ?? "document currency"} one is read`,
+      undefined,
+      "aligned-ibrp-021",
+    );
+  }
+  for (const tt of inCurrency) {
     for (const st of subtotals(tt)) {
       if (isGstSubtotal(st) || (tt === taxTotal && !splitOthers)) continue;
       const amount = parseDecimal(textOf(r.one(st, cbc("TaxAmount")) ?? st)) ?? undefined;
