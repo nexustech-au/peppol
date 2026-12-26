@@ -54,7 +54,7 @@ import {
 } from "./document";
 import { PeppolXmlError } from "./errors";
 import { type ConversionReport, type DerivedTerm, newReport } from "./report";
-import { bookkeeScheme } from "./schemes";
+import { bookkeeScheme, identifierRule } from "./schemes";
 import { CUSTOMIZATION_ID, type Target } from "./targets";
 import { parseXml, type XmlLimits } from "./xml/parse";
 import { NS, stepName, textOf, type XmlElement } from "./xml/tree";
@@ -836,6 +836,26 @@ export function toJson(xml: string | Uint8Array, options: ToJsonOptions = {}): T
     });
   }
 
+  // An ABN or GLN (an NZBN is one) that fails its check, where PINT tests it: an
+  // electronic address, a party identifier or a company id, by its schemeID.
+  const checkIds = (el: XmlElement, parent: XmlElement | undefined) => {
+    const tested =
+      el.ns === NS.cbc &&
+      (el.local === "EndpointID" ||
+        el.local === "CompanyID" ||
+        (el.local === "ID" && parent?.ns === NS.cac && parent.local === "PartyIdentification"));
+    const icd = tested ? r.peekAttr(el, "schemeID") : undefined;
+    const rule = icd === undefined ? undefined : identifierRule(icd, textOf(el));
+    if (rule !== undefined)
+      report.warnings.push({
+        code: "W_IDENTIFIER",
+        rule,
+        detail: `[${rule}] ${el.local} ${textOf(el)} (schemeID ${icd}) isn't a valid ${rule === "ibr-120" ? "ABN: 11 digits" : "GLN: digits"} with its check digit; it is read as given`,
+        path: pathOf(r, el),
+      });
+    for (const c of el.children) if (c.kind === "element") checkIds(c, el);
+  };
+  checkIds(root, undefined);
   const unmapped = collectUnmapped(r);
   if (unmapped.length > 0) ext.unmapped = unmapped;
   const peppol = tidy(ext);

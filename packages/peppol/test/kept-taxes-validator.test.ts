@@ -33,6 +33,8 @@ const RULES = new Set([
   "aligned-ibrp-z-08-aunz",
   "aligned-ibrp-021",
   "ibr-126",
+  "ibr-068",
+  "ibr-120",
 ]);
 
 function written(name: string): string {
@@ -398,6 +400,53 @@ describe.skipIf(!READY)(
             target,
             fired: expect.arrayContaining(["ibr-126"]),
           });
+      }
+    });
+
+    test("an ABN or GLN that fails its check reads alike in both countries, warned under the rule that fires", () => {
+      const sellerId = (icd: string, value: string) =>
+        edit(
+          PAYMENT,
+          /(<cac:AccountingSupplierParty>\s*<cac:Party>\s*<cbc:EndpointID[^>]*>[^<]*<\/cbc:EndpointID>)/,
+          `$1<cac:PartyIdentification><cbc:ID schemeID="${icd}">${value}</cbc:ID></cac:PartyIdentification>`,
+        );
+      const cases = [
+        // [UBL, the scheme read, the rule warned and fired (or none)]
+        [
+          edit(
+            PAYMENT,
+            '<cbc:EndpointID schemeID="0151">51824753556',
+            '<cbc:EndpointID schemeID="0151">51824753557',
+          ),
+          undefined,
+          "ibr-120",
+        ],
+        [
+          edit(
+            PAYMENT,
+            '<cbc:CompanyID schemeID="0151">99000000032',
+            '<cbc:CompanyID schemeID="0151">99 000 000 032',
+          ),
+          undefined,
+          "ibr-120",
+        ],
+        [sellerId("0151", "51824753557"), "AU:ABN", "ibr-120"],
+        [sellerId("0088", "9429000000001"), "NZ:NZBN", "ibr-068"],
+        [sellerId("0088", "9429000000000"), "NZ:NZBN", undefined],
+        [sellerId("0088", "4012345000009"), "GLN", undefined],
+        [sellerId("0088", "4012345000000"), "GLN", "ibr-068"],
+      ] as const;
+      for (const [xml, scheme, rule] of cases) {
+        const { document, report } = toJson(xml);
+        if (scheme !== undefined) expect(document.supplier?.identifiers?.[0]?.scheme).toBe(scheme);
+        const warned = report.warnings.filter((w) => w.code === "W_IDENTIFIER").map((w) => w.rule);
+        expect(warned).toEqual(rule === undefined ? [] : [rule]);
+        for (const target of TARGETS) {
+          const fired = validate(xml, target).fired.filter(
+            (r) => r === "ibr-068" || r === "ibr-120",
+          );
+          expect({ target, fired }).toEqual({ target, fired: rule === undefined ? [] : [rule] });
+        }
       }
     });
 
