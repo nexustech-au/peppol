@@ -34,6 +34,8 @@ const ONE: Decimal = { units: 1n, scale: 0 };
 const HUNDRED: Decimal = { units: 100n, scale: 0 };
 
 /** The PINT category code of a tax, or `undefined`. */
+const EXACT_CATEGORIES: ReadonlySet<string> = new Set(["Z", "E", "G", "O"]);
+
 export function categoryCode(tax: Tax | undefined): string | undefined {
   if (tax === undefined) return undefined;
   if (tax.rate === "other" || tax.rate === undefined) return tax.code;
@@ -157,6 +159,9 @@ export function checkArithmetic(
 
   taxes.forEach((row, index) => {
     const code = categoryCode(row);
+    // PINT A-NZ's exact categories: z-, e-, g- and o-08 and -09. Every other
+    // code (S, and codes PINT A-NZ doesn't use, such as K) takes S's rules.
+    const exact = code !== undefined && EXACT_CATEGORIES.has(code);
     const rowBase = dec(row.base);
     const pointer = `/taxes/${index}`;
     if (code !== undefined && rowBase !== undefined && allNets) {
@@ -171,9 +176,9 @@ export function checkArithmetic(
         sumOf(docAcs, "charge"),
       );
       // Only aligned-ibrp-s-08 allows 1.00; z-, e-, g- and o-08 are exact.
-      if (!within(rowBase, expected, code === "S" ? ONE : ZERO)) {
+      if (!within(rowBase, expected, exact ? ZERO : ONE)) {
         fail(
-          `aligned-ibrp-${code.toLowerCase()}-08-aunz`,
+          exact ? `aligned-ibrp-${code.toLowerCase()}-08-aunz` : "aligned-ibrp-s-08-aunz",
           [`${pointer}/base`, "/lines"],
           expected,
           row.base as string,
@@ -182,7 +187,7 @@ export function checkArithmetic(
     }
     const amount = dec(row.amount);
     // Z, E, G and O: the GST must be zero exactly (aligned-ibrp-{z,e,g,o}-09-aunz).
-    if (amount !== undefined && code !== undefined && code !== "S") {
+    if (amount !== undefined && exact && code !== undefined) {
       if (compare(amount, ZERO) !== 0)
         fail(
           `aligned-ibrp-${code.toLowerCase()}-09-aunz`,

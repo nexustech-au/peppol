@@ -150,6 +150,25 @@ describe("refusals: every reason at once, no partial output", () => {
     expect(rowTax("multi-rate", 1, "0.01", "10.01", "175.01").refusals[0]?.message).toBe(
       "/taxes/1/amount is 0.01; the formula gives 0.00",
     );
+    // A code PINT A-NZ has no exact rules for, such as K, keeps S's rules: its
+    // GST is tested against base × rate, never under a rule named for the code.
+    const asK = (adjust?: (d: BookkeeDocument) => void) =>
+      doc("payment", (d) => {
+        const k = { category: "GST", rate: "other", code: "K", percent: "10" } as const;
+        for (const line of d.lines ?? []) line.tax = { ...k };
+        for (const row of d.taxes ?? []) Object.assign(row, k);
+        adjust?.(d);
+      });
+    const k = ok(asK());
+    expect(k.xml).toContain("<cbc:ID>K</cbc:ID>");
+    expect(k.xml).toMatch(/<cac:TaxSubtotal>[\s\S]*>17\.99<\/cbc:TaxAmount>/);
+    const kBase = refused(
+      asK((d) => {
+        const row = d.taxes?.[0];
+        if (row) row.base = "181.00";
+      }),
+    );
+    expect(rules(kBase)).toEqual(["aligned-ibrp-s-08-aunz:arithmetic"]);
     // ibr-co-10: the lines total a cent off the line nets.
     expect(rules(refused(withTotals({ lines: "179.91" })))[0]).toBe("ibr-co-10:arithmetic");
     // The figures as printed still convert.
