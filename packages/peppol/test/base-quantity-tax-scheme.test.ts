@@ -1,7 +1,7 @@
 /**
  * The base quantity as `{value, unit}` on both sides, toUbl's refusal of a
- * kept base quantity PINT can't hold (ibr-087) and of taxes other than GST,
- * and `rule` on toUbl's warnings.
+ * kept base quantity PINT can't hold (ibr-087), of taxes other than GST and
+ * of tax categories PINT A-NZ doesn't use, and `rule` on toUbl's warnings.
  */
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
@@ -691,6 +691,60 @@ describe("taxes other than GST are refused (tax_not_gst)", () => {
         },
       ]);
     }
+  });
+});
+
+describe("a tax category PINT A-NZ doesn't use is refused (aligned-ibrp-cl-01-aunz)", () => {
+  const other = { category: "GST", rate: "other", code: "K", percent: "10" } as const;
+
+  test("on a line, a document charge or allowance and a breakdown row, at its code", () => {
+    const doc = toJson(INVOICE).document;
+    const line = doc.lines?.[0] as Line;
+    line.tax = { ...other };
+    doc.taxes = doc.taxes?.map((row) => ({ ...row, rate: "other", code: "AE" }));
+    doc.allowances_charges = [
+      { kind: "charge", amount: "0.00", reason: "Freight", tax: { ...other } },
+      // No rate at all: the code is still the category.
+      {
+        kind: "allowance",
+        amount: "0.00",
+        reason: "Discount",
+        tax: { category: "GST", code: "L" },
+      },
+    ];
+    const cl = refused(doc).refusals.filter((r) => r.rule === "aligned-ibrp-cl-01-aunz");
+    expect(cl.map((r) => [r.reason, r.pointers, r.message])).toEqual([
+      [
+        "invalid_value",
+        ["/lines/0/tax/code"],
+        "Line 1's tax category K is not one PINT A-NZ uses (S, Z, E, G or O)",
+      ],
+      [
+        "invalid_value",
+        ["/allowances_charges/0/tax/code"],
+        "Document charge 1's tax category K is not one PINT A-NZ uses (S, Z, E, G or O)",
+      ],
+      [
+        "invalid_value",
+        ["/allowances_charges/1/tax/code"],
+        "Document allowance 2's tax category L is not one PINT A-NZ uses (S, Z, E, G or O)",
+      ],
+      [
+        "invalid_value",
+        ["/taxes/0/code"],
+        "Tax breakdown 1's category AE is not one PINT A-NZ uses (S, Z, E, G or O)",
+      ],
+    ]);
+  });
+
+  test("a code PINT A-NZ uses, given with rate other, is written as given", () => {
+    const doc = toJson(INVOICE).document;
+    const line = doc.lines?.[0] as Line;
+    line.tax = { ...other, code: "S" };
+    doc.taxes = doc.taxes?.map((row) => ({ ...row, rate: "other", code: "S" }));
+    const out = toUbl(doc, TARGET) as ToUblResult;
+    expect(out.ok).toBe(true);
+    expect(out.xml).toBe(INVOICE);
   });
 });
 

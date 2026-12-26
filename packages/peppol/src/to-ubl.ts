@@ -16,6 +16,7 @@ import {
   currencyMinorUnits,
   REC20,
   UNCL4461,
+  UNCL5305,
   unitCodeFor,
 } from "./codelists";
 import {
@@ -1321,6 +1322,13 @@ export function toUbl(
           ? `Line ${i + 1} has no tax category, and the GST shown gives none (held for review)`
           : `Line ${i + 1} has no tax category, and nothing on the document gives one`,
       );
+    } else if (!UNCL5305.has(code)) {
+      refuse(
+        "aligned-ibrp-cl-01-aunz",
+        "invalid_value",
+        [`${p}/tax/code`],
+        `Line ${i + 1}'s tax category ${code} is not one PINT A-NZ uses (S, Z, E, G or O)`,
+      );
     } else if (code !== "O" && line.tax?.percent === undefined) {
       missing("ibt-152", `${p}/tax/percent`, `Line ${i + 1}'s tax rate`);
     }
@@ -1379,6 +1387,13 @@ export function toUbl(
         "missing_tax_category",
         [`${p}/tax`],
         `Document ${ac.kind} ${i + 1} has no tax category`,
+      );
+    } else if (!UNCL5305.has(code)) {
+      refuse(
+        "aligned-ibrp-cl-01-aunz",
+        "invalid_value",
+        [`${p}/tax/code`],
+        `Document ${ac.kind} ${i + 1}'s tax category ${code} is not one PINT A-NZ uses (S, Z, E, G or O)`,
       );
     } else if (code !== "O" && ac.tax?.percent === undefined) {
       missing(
@@ -1672,12 +1687,20 @@ export function toUbl(
     }
   } else {
     taxes.forEach((row, i) => {
-      if (categoryCode(row) === undefined)
+      const code = categoryCode(row);
+      if (code === undefined)
         refuse(
           "aligned-ibrp-047-aunz",
           "missing_tax_category",
           [`/taxes/${i}`],
           `Tax breakdown ${i + 1} has no category`,
+        );
+      else if (!UNCL5305.has(code))
+        refuse(
+          "aligned-ibrp-cl-01-aunz",
+          "invalid_value",
+          [`/taxes/${i}/code`],
+          `Tax breakdown ${i + 1}'s category ${code} is not one PINT A-NZ uses (S, Z, E, G or O)`,
         );
       if (row.base === undefined)
         missing("ibt-116", `/taxes/${i}/base`, "The category taxable amount");

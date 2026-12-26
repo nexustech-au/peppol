@@ -618,15 +618,15 @@ describe("toJson maps the document", () => {
     });
 
     test("with no GST breakdown at all, the breakdown is read as before, with a warning", () => {
-      // All category K; a VAT scheme; WET only. Each converts as it did before. toUbl writes
-      // the K one back with one tax total, inventing no GST one, and refuses VAT and WET.
+      // All category K; a VAT scheme; WET only. Each converts as it did before. toUbl refuses
+      // all three: K is not a category PINT A-NZ uses, and VAT and WET are not GST.
       const cases = [
         {
           xml: INVOICE.replace(/<cbc:ID>S<\/cbc:ID>/g, "<cbc:ID>K</cbc:ID>"),
           row: { category: "GST", rate: "other", code: "K" },
           detail: "A GST subtotal in category K of 17.99 is not GST",
           rule: undefined,
-          refused: false,
+          refused: "K",
         },
         {
           xml: INVOICE.replace(
@@ -636,7 +636,7 @@ describe("toJson maps the document", () => {
           row: { category: "VAT", rate: "standard" },
           detail: "A VAT subtotal in category S of 17.99 is not GST",
           rule: "aligned-ibrp-047-aunz",
-          refused: true,
+          refused: "not_gst",
         },
         {
           xml: INVOICE.replace(
@@ -646,7 +646,7 @@ describe("toJson maps the document", () => {
           row: { category: "WET", rate: "standard" },
           detail: "A WET subtotal in category S of 17.99 is not GST",
           rule: "aligned-ibrp-047-aunz",
-          refused: true,
+          refused: "not_gst",
         },
       ];
       for (const c of cases) {
@@ -665,24 +665,38 @@ describe("toJson maps the document", () => {
           },
         ]);
         const back = toUbl(document, { target: "pint-aunz@1.1.4" });
-        if (c.refused) {
-          // A tax other than GST is refused by name (#15 point 3).
-          if (back.ok) throw new Error("expected tax_not_gst");
-          expect(back.refusals).toContainEqual(
-            expect.objectContaining({
-              rule: "aligned-ibrp-047-aunz",
-              reason: "tax_not_gst",
-              pointers: ["/taxes/0/category"],
-            }),
-          );
-          // Only that refusal, and toJson gave only the warning: no false aligned-ibrp-s-08-aunz.
-          expect(back.refusals.map((r) => r.reason)).toEqual(["tax_not_gst"]);
-          expect(report.warnings.map((w) => w.code)).toEqual(["W_TAX_NOT_GST"]);
+        if (c.refused === "K") {
+          // A category PINT A-NZ doesn't use fails aligned-ibrp-cl-01-aunz: refused where it
+          // is given, on the line and the breakdown row.
+          if (back.ok) throw new Error("expected invalid_value");
+          expect(back.refusals.map((r) => [r.rule, r.reason, r.pointers, r.message])).toEqual([
+            [
+              "aligned-ibrp-cl-01-aunz",
+              "invalid_value",
+              ["/lines/0/tax/code"],
+              "Line 1's tax category K is not one PINT A-NZ uses (S, Z, E, G or O)",
+            ],
+            [
+              "aligned-ibrp-cl-01-aunz",
+              "invalid_value",
+              ["/taxes/0/code"],
+              "Tax breakdown 1's category K is not one PINT A-NZ uses (S, Z, E, G or O)",
+            ],
+          ]);
           continue;
         }
-        if (!back.ok) throw new Error(JSON.stringify(back.refusals));
-        expect(back.xml.match(/<cac:TaxTotal>/g)?.length).toBe(1);
-        expect(back.xml.match(/<cac:TaxSubtotal>/g)?.length).toBe(1);
+        // A tax other than GST is refused by name (#15 point 3).
+        if (back.ok) throw new Error("expected tax_not_gst");
+        expect(back.refusals).toContainEqual(
+          expect.objectContaining({
+            rule: "aligned-ibrp-047-aunz",
+            reason: "tax_not_gst",
+            pointers: ["/taxes/0/category"],
+          }),
+        );
+        // Only that refusal, and toJson gave only the warning: no false aligned-ibrp-s-08-aunz.
+        expect(back.refusals.map((r) => r.reason)).toEqual(["tax_not_gst"]);
+        expect(report.warnings.map((w) => w.code)).toEqual(["W_TAX_NOT_GST"]);
       }
       // A tax total with no breakdown, in the document currency, is still the one read.
       const bare = INVOICE.replace(/<cac:TaxSubtotal>[\s\S]*<\/cac:TaxSubtotal>/, "");
