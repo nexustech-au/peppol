@@ -584,23 +584,16 @@ describe("toJson maps the document", () => {
     });
   });
 
-  test("the currencies option refuses a document in another currency", () => {
-    expect(toJson(INVOICE, { currencies: ["AUD"] }).document.currency).toBe("AUD");
-    expect(toJson(INVOICE, { currencies: ["NZD", "AUD"] }).document.currency).toBe("AUD");
-    expect(errorCode(() => toJson(INVOICE, { currencies: ["NZD"] }))).toBe("CURRENCY_NOT_ACCEPTED");
-    expect(() => toJson(INVOICE, { currencies: [] })).toThrow(
-      "The document currency is AUD, not one of none",
-    );
-    // Unset accepts any currency; a document that states none is not refused.
+  test("any document currency is read as stated", () => {
     const nzd = INVOICE.replaceAll('"AUD"', '"NZD"').replace(
       "<cbc:DocumentCurrencyCode>AUD<",
       "<cbc:DocumentCurrencyCode>NZD<",
     );
     expect(toJson(nzd).document.currency).toBe("NZD");
+    // An option the converter doesn't take changes nothing.
+    expect(toJson(INVOICE, { currencies: ["NZD"] } as never).document.currency).toBe("AUD");
     const none = edit(INVOICE, /<cbc:DocumentCurrencyCode>AUD<\/cbc:DocumentCurrencyCode>/, "");
-    expect(toJson(none, { currencies: ["AUD"] }).document).not.toHaveProperty("currency");
-    const blank = edit(INVOICE, "<cbc:DocumentCurrencyCode>AUD<", "<cbc:DocumentCurrencyCode> <");
-    expect(toJson(blank, { currencies: ["AUD"] }).document).not.toHaveProperty("currency");
+    expect(toJson(none).document).not.toHaveProperty("currency");
   });
 
   describe("taxes other than GST", () => {

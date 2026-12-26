@@ -332,7 +332,7 @@ if (result.ok) {
 }
 ```
 
-`toJson` takes a string or UTF-8 bytes. It reads 1.1.3 and 1.1.4 the same way. Pass `target` to record it in the report, and `id` to set the document's id. Pass `currencies`, such as `["AUD"]`, to refuse a document stated in any other currency (`CURRENCY_NOT_ACCEPTED`).
+`toJson` takes a string or UTF-8 bytes. It reads 1.1.3 and 1.1.4 the same way. Pass `target` to record it in the report, and `id` to set the document's id. Any document currency is read, as stated.
 
 Bytes are read as UTF-8, so bytes whose XML declaration names another encoding are refused with `XML_NOT_WELL_FORMED`. A string has no bytes, so its declared encoding doesn't apply: it is read as given, whatever the declaration says.
 
@@ -468,7 +468,6 @@ isValidEndpoint("9925", "BE0123456789"); // "unknown"
 | `XML_TOO_LARGE`              | Over `maxBytes` (10 MiB) or `maxElements` (250,000).                                     |
 | `XML_TOO_DEEP`               | Nested deeper than `maxDepth` (64).                                                      |
 | `NOT_INVOICE_OR_CREDIT_NOTE` | The root isn't a UBL 2.1 `Invoice` or `CreditNote`.                                      |
-| `CURRENCY_NOT_ACCEPTED`      | The document currency isn't in the `currencies` option.                                  |
 
 ```ts
 import { PeppolXmlError, toJson } from "@nexustech/au-einvoice";

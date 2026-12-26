@@ -73,12 +73,6 @@ export interface ToJsonOptions extends XmlLimits {
   target?: Target;
   /** The Bookkee document id to write (`id`). The converter invents none. */
   id?: string;
-  /**
-   * The document currencies accepted, such as `["AUD"]`. When given, a
-   * document whose stated currency (`DocumentCurrencyCode`) is not listed is
-   * refused with `CURRENCY_NOT_ACCEPTED`. Unset accepts any currency.
-   */
-  currencies?: readonly string[];
 }
 
 /** A file embedded in the UBL (`AdditionalDocumentReference/Attachment`). */
@@ -213,8 +207,7 @@ function accountScheme(branch: string | undefined, id: string): string | undefin
  *
  * Pure: no I/O, no clock, no network. Throws {@link PeppolXmlError} when the
  * input is not well-formed, has a DOCTYPE, breaks a limit, or is not an
- * invoice or credit note, or (with the `currencies` option) when its
- * stated currency is not one accepted.
+ * invoice or credit note.
  */
 export function toJson(xml: string | Uint8Array, options: ToJsonOptions = {}): ToJsonResult {
   const root = parseXml(xml, options);
@@ -268,17 +261,6 @@ export function toJson(xml: string | Uint8Array, options: ToJsonOptions = {}): T
     .map((n) => r.value(n))
     .filter((n) => n !== undefined);
   const currency = r.get(root, cbc("DocumentCurrencyCode"));
-  if (
-    options.currencies !== undefined &&
-    currency !== undefined &&
-    !options.currencies.includes(currency)
-  ) {
-    throw new PeppolXmlError(
-      "CURRENCY_NOT_ACCEPTED",
-      `The document currency is ${currency}, not one of ${options.currencies.join(", ") || "none"}`,
-    );
-  }
-
   // Amounts: a currencyID equal to the document currency is mapped; another is kept.
   // A valid xs:decimal that isn't a plain decimal ("+110.00", "110.") is written plainly.
   const reformatted: { el: XmlElement; printed: string; value: string }[] = [];
