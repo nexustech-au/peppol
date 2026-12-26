@@ -431,20 +431,20 @@ EAS.has("0151"); // true
 
 Each list has `id`, `name`, `source`, `version`, `complete`, `codes`, `has(code)` and `label(code)`. For a list PINT A-NZ checks codes against (`ISO4217`, `ISO3166`, `UNCL5189`, `UNCL7161`, `UNCL4461`, `REC20` and `EAS`), `has` accepts exactly the codes PINT A-NZ accepts at either target, 1.1.3 or 1.1.4: a code only 1.1.4 lists, such as the address scheme `9960`, is accepted. `toUbl` refuses a code under the target's own list. `codes` gives the labels; when `complete` is false (`REC20`, which labels 38 common units of the 2,162 PINT A-NZ lists), `has` accepts codes that have no label, and `unitLabel` gives such a code as itself. `unitCodeFor` maps printed text to a code by the labelled codes and its aliases only, so a printed word such as `KGS` reads as kilograms (`KGM`), not as the code `KGS`.
 
-| List                      | Holds                                     | Source                          |
-| ------------------------- | ----------------------------------------- | ------------------------------- |
-| `UNCL1001`                | Invoice and credit note type codes        | UN/EDIFACT UNTDID 1001          |
-| `UNCL5305`                | Tax categories S, Z, E, G and O           | UN/EDIFACT UNTDID 5305          |
-| `ISO4217`                 | Currencies, with `currencyMinorUnits`     | ISO 4217                        |
-| `EAS`                     | Electronic address schemes                | CEF EAS code list               |
-| `UNCL4461`                | Payment means                             | UN/EDIFACT UNTDID 4461          |
-| `UNCL5189` and `UNCL7161` | Allowance and charge reasons              | UN/EDIFACT UNTDID               |
-| `REC20`                   | Units, with `unitCodeFor` and `unitLabel` | UNECE Recommendations 20 and 21 |
-| `ISO3166`                 | Countries (ISO 3166-1 alpha-2, 1A, XI)    | ISO 3166                        |
+| List                      | Holds                                     | Source                                                                                             |
+| ------------------------- | ----------------------------------------- | -------------------------------------------------------------------------------------------------- |
+| `UNCL1001`                | Invoice and credit note type codes        | UN/EDIFACT UNTDID 1001                                                                             |
+| `UNCL5305`                | Tax categories S, Z, E, G and O           | UN/EDIFACT UNTDID 5305                                                                             |
+| `ISO4217`                 | Currencies, with `currencyMinorUnits`     | ISO 4217                                                                                           |
+| `EAS`                     | Electronic address schemes                | European Commission, Electronic Address Scheme code list                                           |
+| `UNCL4461`                | Payment means                             | UN/EDIFACT UNTDID 4461, with Z01 to Z08 from the PINT A-NZ specification's UNCL4461 code list page |
+| `UNCL5189` and `UNCL7161` | Allowance and charge reasons              | UN/EDIFACT UNTDID                                                                                  |
+| `REC20`                   | Units, with `unitCodeFor` and `unitLabel` | UNECE Recommendations 20 and 21                                                                    |
+| `ISO3166`                 | Countries (ISO 3166-1 alpha-2, 1A, XI)    | ISO 3166                                                                                           |
 
 `ICD` is the set of ISO 6523 ICD codes PINT A-NZ accepts for a scheme (ibr-cl-10, -11, -21 and -26) at either target, such as `0160` for a GTIN.
 
-The lists and their labels are written from these public sources: none is copied from OpenPeppol's validation files. The codes are kept once, in PINT A-NZ's lists for each target (`pint-code-lists.ts`, written from the same public sources), and a test checks each against the lists the validator's rules use.
+The lists and their labels are written from these public sources: none is copied from OpenPeppol's validation artefacts. The codes are the ones PINT A-NZ accepts at each target, kept once (`pint-code-lists.ts`, written from the same public sources), and a test checks each against the lists the validator's rules use.
 
 ## Participant ids
 
