@@ -62,7 +62,10 @@ Changes since 0.2.1.
   - a BPAY entry with a blank biller code (`aligned-ibrp-016`), naming ibt-084.
   - a party's electronic address with no `value` (`missing_term`, ibt-034 or ibt-049), which 0.2.1 wrote and which failed `ibr-081`.
   - a code that isn't on the list PINT A-NZ checks it against at the target: the currency (`ibr-cl-04`, `-03`), a country (`ibr-cl-14`), an allowance or charge reason code (`ibr-cl-19`, `-20`), a unit code (`ibr-cl-23`), an electronic address scheme (`ibr-cl-25`), and an identifier, legal registration or delivery location scheme (`ibr-cl-10`, `-11`, `-26`). The lists are in `src/pint-code-lists.ts`, from the publishers' lists, with each one's source and version; 1.1.4 adds the address scheme 9960 and the identifier schemes 0249, 0250 and 0251. A code with outer XML whitespace passes, as the rules read it;
-  - a date the UBL schema can't read, such as `2026-02-30` or `27/12/2026`, at its business term;
+  - a date the UBL schema can't read, such as `2026-02-30`, `27/12/2026` or year `0000`, at its business term, and one it reads that isn't exactly `YYYY-MM-DD` (spaces around it, a time zone, a five-digit year) under `ibr-073`;
+  - a period that ends before it starts (`ibr-029`, a line's `ibr-030`), and a line's period outside the document's (`ibr-085`, `ibr-086`);
+  - at 1.1.4, a currency with spaces around it, which is written as given (`ibr-sr-65`);
+  - a value in the wrong format for its scheme, at an electronic address, identifier or legal registration: `0007` (`ibr-127`), `0192` (`ibr-069`), `0184` (`ibr-070`), `0208` (`ibr-113`), `0201` (`ibr-114`), `0210` and `9907` (`ibr-115`), `0211` and `9906` (`ibr-116`);
   - an allowance or charge with no reason and no reason code: `ibr-033` (document allowance), `ibr-038` (document charge, with `ibr-044` at 1.1.3), `ibr-042` (line allowance), `ibr-044` (line charge);
   - a value that is only spaces, where it would be written as an empty element (`ibr-079`), at its pointer;
   - an ABN or GLN given under its code, `0151` or `0088`, as an address or identifier, that isn't valid or isn't its digits (`ibr-120`, `ibr-068`), as the `AU:ABN`, `NZ:NZBN` and `GLN` forms are;

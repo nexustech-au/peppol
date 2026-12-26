@@ -33,6 +33,11 @@ function refused(document: BookkeeDocument, options = T114): Refusal {
 const refusalsOf = (r: Refusal) => r.refusals.map((x) => [x.rule, x.reason, x.pointers]);
 const at = (name: string, change: (d: BookkeeDocument) => void, options = T114) =>
   refusalsOf(refused(doc(name, change), options));
+/** The refusals, or none when it is written. */
+const outcome = (name: string, change: (d: BookkeeDocument) => void, options = T114) => {
+  const result = toUbl(doc(name, change), options);
+  return result.ok ? [] : refusalsOf(result);
+};
 // biome-ignore lint/suspicious/noExplicitAny: a test reaches into the document freely.
 type Any = any;
 
@@ -63,7 +68,17 @@ describe("codes on PINT A-NZ's lists", () => {
       ["ibr-cl-23", "invalid_value", ["/lines/0/unit_code"]],
     ]);
     // Outer XML whitespace passes, as the rules read the code.
-    expect(ok(doc("payment", (d) => (d.currency = " AUD "))).ok).toBe(true);
+    // With spaces around it: 1.1.3 reads it, 1.1.4 finds no tax total in it (ibr-sr-65).
+    expect(
+      ok(
+        doc("payment", (d) => (d.currency = " AUD ")),
+        T113,
+      ).ok,
+    ).toBe(true);
+    for (const currency of [" AUD ", "AUD\n"])
+      expect(at("payment", (d) => (d.currency = currency))).toEqual([
+        ["ibr-sr-65", "invalid_value", ["/currency"]],
+      ]);
   });
 
   test("payment means: PINT A-NZ's list, with Z01 to Z08", () => {
@@ -139,13 +154,29 @@ describe("dates the UBL schema reads", () => {
         (d.lines as Any)[0].period = { start: "2026-06-31" };
       }),
     ).toEqual([["ibt-134", "invalid_value", ["/lines/0/period/start"]]]);
-    // A leap day, and a time zone, are dates.
+    // A leap day is a date; 1900's isn't, and year 0000 isn't one the schema reads.
     expect(ok(doc("payment", (d) => (d.issue_date = "2028-02-29"))).ok).toBe(true);
-    expect(ok(doc("payment", (d) => (d.issue_date = "2026-11-27+10:00"))).ok).toBe(true);
-    expect(ok(doc("payment", (d) => (d.issue_date = "2000-02-29Z"))).ok).toBe(true);
-    expect(at("payment", (d) => (d.issue_date = "1900-02-29"))).toEqual([
-      ["ibt-002", "invalid_value", ["/issue_date"]],
-    ]);
+    for (const bad of ["1900-02-29", "0000-11-28", "-0000-11-28"])
+      expect(at("payment", (d) => (d.issue_date = bad))).toEqual([
+        ["ibt-002", "invalid_value", ["/issue_date"]],
+      ]);
+    // One the schema reads that isn't its ten characters fails ibr-073: spaces
+    // or a newline around it, a time zone, or a year of other than four digits.
+    for (const date of [
+      " 2026-12-01 ",
+      "2026-12-01\n",
+      "2026-11-27+10:00",
+      "2000-02-29Z",
+      "12026-11-28",
+      "-2026-11-28",
+    ]) {
+      expect(at("payment", (d) => (d.issue_date = date))).toEqual([
+        ["ibr-073", "invalid_value", ["/issue_date"]],
+      ]);
+      expect(at("lines-and-items", (d) => ((d.lines as Any)[0].period = { end: date }))).toEqual([
+        ["ibr-073", "invalid_value", ["/lines/0/period/end"]],
+      ]);
+    }
   });
 });
 
@@ -388,5 +419,104 @@ describe("kept fragments the rules test", () => {
           ([rule]) => rule === "aligned-ibrp-021",
         ),
       ).toHaveLength(1);
+  });
+});
+
+describe("periods", () => {
+  test("a period ends on or after its start, and a line's lies within the document's", () => {
+    expect(at("payment", (d) => (d.period = { start: "2026-12-31", end: "2026-12-01" }))).toEqual([
+      ["ibr-029", "invalid_value", ["/period/start", "/period/end"]],
+    ]);
+    expect(
+      at(
+        "payment",
+        (d) => ((d.lines as Any)[0].period = { start: "2026-12-31", end: "2026-12-01" }),
+      ),
+    ).toEqual([["ibr-030", "invalid_value", ["/lines/0/period/start", "/lines/0/period/end"]]]);
+    const within = (line: Any) =>
+      outcome("payment", (d) => {
+        d.period = { start: "2026-12-01", end: "2026-12-31" };
+        (d.lines as Any)[0].period = line;
+      });
+    expect(within({ start: "2026-11-30" })).toEqual([
+      ["ibr-085", "invalid_value", ["/lines/0/period/start", "/period/start"]],
+    ]);
+    expect(within({ end: "2027-01-01" })).toEqual([
+      ["ibr-086", "invalid_value", ["/lines/0/period/end", "/period/end"]],
+    ]);
+    // A one-day period, a line's the same as the document's, and a line's
+    // with no document period to lie within, pass.
+    expect(within({ start: "2026-12-01", end: "2026-12-31" })).toEqual([]);
+    expect(
+      outcome("payment", (d) => (d.period = { start: "2026-12-01", end: "2026-12-01" })),
+    ).toEqual([]);
+    expect(
+      outcome("payment", (d) => {
+        d.period = { end: "2026-12-31" };
+        (d.lines as Any)[0].period = { start: "2027-02-01" };
+      }),
+    ).toEqual([]);
+    // A date already refused isn't compared.
+    expect(at("payment", (d) => (d.period = { start: "2026-12-31", end: "2026-02-30" }))).toEqual([
+      ["ibt-074", "invalid_value", ["/period/end"]],
+    ]);
+  });
+});
+
+describe("identifier formats", () => {
+  const withId = (scheme: string, value: string, options = T114) =>
+    outcome(
+      "payment",
+      (d) => {
+        d.buyer = { ...(d.buyer as Any), identifiers: [{ scheme, value }] };
+      },
+      options,
+    );
+  const atEndpoint = (scheme: string, value: string) =>
+    outcome("payment", (d) => {
+      d.buyer = { ...(d.buyer as Any), endpoint: { scheme, value } };
+    });
+  test("each scheme's value in its format, or refused under the rule that fires", () => {
+    const cases: [string, string, string, string][] = [
+      ["0007", "1234567890", "123456789", "ibr-127"],
+      ["0192", "123456785", "123456789", "ibr-069"],
+      ["0184", "DK12345678", " DK12345678", "ibr-070"],
+      ["0208", "0123456749", "0123456748", "ibr-113"],
+      ["0201", "ABC123", "ABC12!", "ibr-114"],
+      ["0210", "RSSMRA85T10A562S", "1234567890a", "ibr-115"],
+      ["0211", "IT12345678903", "IT12345678901", "ibr-116"],
+    ];
+    for (const [scheme, good, bad, rule] of cases) {
+      expect([scheme, withId(scheme, good)]).toEqual([scheme, []]);
+      expect([scheme, withId(scheme, bad)]).toEqual([
+        scheme,
+        [[rule, "invalid_value", ["/buyer/identifiers/0/value"]]],
+      ]);
+    }
+    expect(atEndpoint("0007", "x")).toEqual([
+      ["ibr-127", "invalid_value", ["/buyer/endpoint/value"]],
+    ]);
+    // 9906 and 9907, the Italian addresses, are tested as 0211 and 0210 are;
+    // neither is on PINT A-NZ's EAS list.
+    expect(atEndpoint("9907", "x")).toEqual([
+      ["ibr-115", "invalid_value", ["/buyer/endpoint/value"]],
+      ["ibr-cl-25", "invalid_value", ["/buyer/endpoint/scheme"]],
+    ]);
+    expect(atEndpoint("9906", "IT12345678901")).toEqual([
+      ["ibr-116", "invalid_value", ["/buyer/endpoint/value"]],
+      ["ibr-cl-25", "invalid_value", ["/buyer/endpoint/scheme"]],
+    ]);
+    // 0208 at 1.1.4 also needs its first digit to be 0 or 1.
+    expect(withId("0208", "2123456749")).toEqual([
+      ["ibr-113", "invalid_value", ["/buyer/identifiers/0/value"]],
+    ]);
+    expect(withId("0208", "2123456791", T113)).toEqual([]);
+    expect(withId("0208", "2123456791")).toEqual([
+      ["ibr-113", "invalid_value", ["/buyer/identifiers/0/value"]],
+    ]);
+    // Others: 0211 checks only one that starts IT; a fiscal code of eleven is an integer.
+    expect(withId("0211", "DE123")).toEqual([]);
+    expect(withId("0210", "12345678901")).toEqual([]);
+    expect(withId("0007", " 1234567890 ")).toEqual([]);
   });
 });

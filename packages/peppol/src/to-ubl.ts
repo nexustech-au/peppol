@@ -58,6 +58,7 @@ import {
   type Wallet,
 } from "./document";
 import { PeppolXmlError } from "./errors";
+import { identifierFormatRule } from "./identifier-formats";
 import {
   groupsOf,
   type Item,
@@ -80,12 +81,14 @@ import { CUSTOMIZATION_ID, isTarget, PROFILE_ID, type Target, targetOn } from ".
 import { UBL_ELEMENT_TYPE, UBL_ORDER } from "./ubl-order";
 import { parseXml } from "./xml/parse";
 import {
+  childrenNamed,
   NS,
   parseStepName,
   stepName,
   textOf,
   type XmlAttribute,
   type XmlElement,
+  xmlTrim,
 } from "./xml/tree";
 import { isXmlSafe, writeXml } from "./xml/write";
 
@@ -767,11 +770,6 @@ export interface Field {
 const field = (term: string, shape: Shape): Field => ({ term, shape });
 /** The PINT A-NZ tax categories (aligned-ibrp-cl-01-aunz). */
 const PINT_CATEGORIES: ReadonlySet<string> = new Set(["S", "Z", "E", "G", "O"]);
-
-/** A string with outer XML whitespace (space, tab, CR, LF) trimmed, as XPath's normalize-space does at the ends. */
-function xmlTrim(value: string): string {
-  return value.replace(/^[ \t\n\r]+|[ \t\n\r]+$/g, "");
-}
 
 const text = (term: string) => field(term, "string");
 const needed = (term: string): Field => ({ term, shape: "string", required: true });
@@ -2823,6 +2821,21 @@ export function toUbl(
         offList(rules, pointer, what, code);
     };
     check(lists.currency, doc.currency, ["ibr-cl-04", "ibr-cl-03"], "/currency", "The currency");
+    // The currency is written as given, so with spaces around it each amount's
+    // currencyID has them too. 1.1.4 counts the tax totals in the document
+    // currency with the code trimmed (ibr-sr-65), so none has it there.
+    if (
+      target !== "pint-aunz@1.1.3" &&
+      typeof doc.currency === "string" &&
+      doc.currency !== xmlTrim(doc.currency) &&
+      !refusedAt("/currency")
+    )
+      refuse(
+        "ibr-sr-65",
+        "invalid_value",
+        ["/currency"],
+        `The currency ${JSON.stringify(doc.currency)} has spaces around it: PINT A-NZ 1.1.4 then finds no tax total in it`,
+      );
     for (const [party, ptr] of [
       [doc.supplier, "/supplier"],
       [doc.buyer, "/buyer"],
@@ -2881,12 +2894,15 @@ export function toUbl(
       reasons(line.allowances_charges, `/lines/${i}/allowances_charges`, true);
       check(lists.unit, line.unit_code, ["ibr-cl-23"], `/lines/${i}/unit_code`, "The unit code");
     });
-    // xs:date: a year, month and day that exist, and an optional time zone.
+    // xs:date, as the schema reads it: XML whitespace aside, a year (four
+    // digits, not 0000, or more with no leading zero, and an optional minus),
+    // a month and a day that exist, and an optional time zone.
     const isDate = (value: string) => {
-      const m = /^(\d{4})-(\d{2})-(\d{2})(?:Z|[+-](?:0\d|1[0-3]):[0-5]\d|[+-]14:00)?$/.exec(
-        xmlTrim(value),
-      );
-      if (m === null) return false;
+      const m =
+        /^(-?(?:[1-9]\d{4,}|\d{4}))-(\d{2})-(\d{2})(?:Z|[+-](?:0\d|1[0-3]):[0-5]\d|[+-]14:00)?$/.exec(
+          xmlTrim(value),
+        );
+      if (m === null || /^-?0000$/.test(m[1] as string)) return false;
       const [y, mo, d] = [Number(m[1]), Number(m[2]), Number(m[3])];
       const days = [
         31,
@@ -2921,13 +2937,64 @@ export function toUbl(
       ]),
     ];
     for (const [value, pointer, ibt] of dates)
-      if (typeof value === "string" && !isDate(value) && !refusedAt(pointer))
+      if (typeof value !== "string" || refusedAt(pointer)) continue;
+      else if (!isDate(value))
         refuse(
           ibt,
           "invalid_value",
           [pointer],
           `${JSON.stringify(value)} (${ibt}) isn't a date the UBL schema reads: give YYYY-MM-DD`,
         );
+      // One the schema reads, PINT takes only as its ten characters (ibr-073):
+      // no spaces around it, no time zone and a four-digit year.
+      else if (!/^\d{4}-\d{2}-\d{2}$/.test(value))
+        refuse(
+          "ibr-073",
+          "invalid_value",
+          [pointer],
+          `${JSON.stringify(value)} (${ibt}) is a date, but PINT A-NZ takes it only as YYYY-MM-DD: no spaces, no time zone`,
+        );
+    // A period ends on or after its start (ibr-029, a line's ibr-030), and a
+    // line's lies within the document's (ibr-085, ibr-086). Dates that passed
+    // above are YYYY-MM-DD, so they compare as text.
+    const good = (value: unknown, pointer: string): value is string =>
+      typeof value === "string" &&
+      /^\d{4}-\d{2}-\d{2}$/.test(value) &&
+      isDate(value) &&
+      !refusedAt(pointer);
+    const order = (start: unknown, end: unknown, at: string, rule: string, what: string) => {
+      if (good(start, `${at}/start`) && good(end, `${at}/end`) && end < start)
+        refuse(
+          rule,
+          "invalid_value",
+          [`${at}/start`, `${at}/end`],
+          `${what} ends (${end}) before it starts (${start})`,
+        );
+    };
+    order(doc.period?.start, doc.period?.end, "/period", "ibr-029", "The invoicing period");
+    (doc.lines ?? []).forEach((line, i) => {
+      const at = `/lines/${i}/period`;
+      order(line?.period?.start, line?.period?.end, at, "ibr-030", `Line ${i + 1}'s period`);
+      const [start, end] = [line?.period?.start, line?.period?.end];
+      if (
+        good(start, `${at}/start`) &&
+        good(doc.period?.start, "/period/start") &&
+        start < doc.period.start
+      )
+        refuse(
+          "ibr-085",
+          "invalid_value",
+          [`${at}/start`, "/period/start"],
+          `Line ${i + 1}'s period starts (${start}) before the invoicing period (${doc.period.start})`,
+        );
+      if (good(end, `${at}/end`) && good(doc.period?.end, "/period/end") && end > doc.period.end)
+        refuse(
+          "ibr-086",
+          "invalid_value",
+          [`${at}/end`, "/period/end"],
+          `Line ${i + 1}'s period ends (${end}) after the invoicing period (${doc.period.end})`,
+        );
+    });
   }
 
   // --- Electronic addresses, legal ids and countries -------
@@ -2981,7 +3048,18 @@ export function toUbl(
       const icd = icdFor(id.scheme);
       const abn = icd === SCHEME_ABN;
       const gln = !nzbn && icd === SCHEME_GLN;
-      if (!abn && !nzbn && !gln) continue;
+      if (!abn && !nzbn && !gln) {
+        // Another scheme whose values PINT tests: the rule its format fails.
+        const rule = icd === null ? undefined : identifierFormatRule(icd, id.value, target);
+        if (rule !== undefined)
+          refuse(
+            rule,
+            "invalid_value",
+            [at],
+            `${JSON.stringify(id.value)} (${ibt}) isn't in the format PINT A-NZ takes for scheme ${icd}`,
+          );
+        continue;
+      }
       const glnDigits = id.value.replace(/[\s.-]/g, "");
       const digits = abn
         ? normaliseAbn(id.value)
@@ -4232,13 +4310,6 @@ function docAcCategories(
 /** Whether a 1-based UBL index names one of `count` items given. */
 function inRange(n: number, count: number): boolean {
   return Number.isInteger(n) && n >= 1 && n <= count;
-}
-
-/** The element's children named `local` in `ns`. */
-function childrenNamed(el: XmlElement | undefined, ns: string, local: string): XmlElement[] {
-  return (el?.children ?? []).filter(
-    (c): c is XmlElement => c.kind === "element" && c.ns === ns && c.local === local,
-  );
 }
 
 /**

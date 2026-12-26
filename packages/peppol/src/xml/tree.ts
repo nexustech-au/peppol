@@ -35,6 +35,18 @@ export interface XmlText {
 /** A child of an element. */
 export type XmlNode = XmlElement | XmlText;
 
+/** A string with outer XML whitespace (space, tab, CR, LF) trimmed, as XPath's normalize-space does at the ends. */
+export function xmlTrim(value: string): string {
+  return value.replace(/^[ \t\n\r]+|[ \t\n\r]+$/g, "");
+}
+
+/** The element's children named `local` in `ns`. */
+export function childrenNamed(el: XmlElement | undefined, ns: string, local: string): XmlElement[] {
+  return (el?.children ?? []).filter(
+    (c): c is XmlElement => c.kind === "element" && c.ns === ns && c.local === local,
+  );
+}
+
 /** Make an element. */
 export function element(
   ns: string,
