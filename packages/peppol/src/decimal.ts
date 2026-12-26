@@ -24,9 +24,12 @@ export function isDecimalString(value: string): boolean {
   return DECIMAL_PATTERN.test(value);
 }
 
-/** Parse an xs:decimal string. Returns `null` when it isn't one. */
+/**
+ * Parse an xs:decimal string, outer XML whitespace (space, tab, CR, LF) aside, as
+ * the schema reads one. Returns `null` when it isn't one.
+ */
 export function parseDecimal(value: string): Decimal | null {
-  const text = value.trim();
+  const text = value.replace(/^[ \t\n\r]+|[ \t\n\r]+$/g, "");
   if (!DECIMAL_PATTERN.test(text)) return null;
   const negative = text.startsWith("-");
   const unsigned = text.replace(/^[+-]/, "");

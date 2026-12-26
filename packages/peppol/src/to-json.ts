@@ -146,6 +146,13 @@ class Reader {
     return text;
   }
 
+  /** {@link get} for a code or a decimal: outer XML whitespace trimmed, and nothing else. */
+  code(parent: XmlElement | undefined, ...path: Step[]): string | undefined {
+    let el = parent;
+    for (const step of path) el = this.one(el, step);
+    return this.value(el === parent ? undefined : el, "xml");
+  }
+
   get(parent: XmlElement | undefined, ...path: Step[]): string | undefined {
     let el = parent;
     for (const step of path) el = this.one(el, step);
@@ -234,7 +241,7 @@ export function toJson(xml: string | Uint8Array, options: ToJsonOptions = {}): T
   const number = r.get(root, cbc("ID"));
   const issueDate = r.get(root, cbc("IssueDate"));
   let dueDate = isInvoice ? r.get(root, cbc("DueDate")) : undefined;
-  const typeCode = r.get(root, cbc(isInvoice ? "InvoiceTypeCode" : "CreditNoteTypeCode"));
+  const typeCode = r.code(root, cbc(isInvoice ? "InvoiceTypeCode" : "CreditNoteTypeCode"));
   let type: DocumentType = "other";
   if (isInvoice && typeCode === "380") type = "invoice";
   else if (isInvoice && typeCode === "383") type = "debit_note";
@@ -258,7 +265,7 @@ export function toJson(xml: string | Uint8Array, options: ToJsonOptions = {}): T
     .all(root, cbc("Note"))
     .map((n) => r.value(n))
     .filter((n) => n !== undefined);
-  const currency = r.get(root, cbc("DocumentCurrencyCode"));
+  const currency = r.code(root, cbc("DocumentCurrencyCode"));
   // Amounts: a currencyID equal to the document currency is mapped; another is kept.
   // As printed, outer XML whitespace aside: any xs:decimal form ("+110.00", "110.") is
   // one, and anything else is kept for toUbl to refuse, as the schema does.
@@ -292,10 +299,10 @@ export function toJson(xml: string | Uint8Array, options: ToJsonOptions = {}): T
   else {
     const project = r
       .all(root, cac("AdditionalDocumentReference"))
-      .find((adr) => textOf(r.one(adr, cbc("DocumentTypeCode")) ?? adr).trim() === "50");
+      .find((adr) => xmlTrim(textOf(r.one(adr, cbc("DocumentTypeCode")) ?? adr)) === "50");
     if (project !== undefined && textOf(r.one(project, cbc("ID")) ?? project).trim() !== "") {
       references.project = r.get(project, cbc("ID"));
-      r.get(project, cbc("DocumentTypeCode"));
+      r.code(project, cbc("DocumentTypeCode"));
     }
   }
   references.despatch = r.get(root, cac("DespatchDocumentReference"), cbc("ID"));
@@ -360,7 +367,7 @@ export function toJson(xml: string | Uint8Array, options: ToJsonOptions = {}): T
   const means: PaymentMeans[] = [];
   r.all(root, cac("PaymentMeans")).forEach((pm, index) => {
     const codeEl = r.one(pm, cbc("PaymentMeansCode"));
-    const code = r.value(codeEl);
+    const code = r.value(codeEl, "xml");
     if (code === undefined) return;
     // The payment means text (ibt-082) is PaymentMeansCode/@name.
     const text = r.attr(codeEl, "name");
@@ -449,11 +456,11 @@ export function toJson(xml: string | Uint8Array, options: ToJsonOptions = {}): T
   const lines: Line[] = r.all(root, lineStep).map((el, index) => {
     const quantityEl = r.one(el, quantityStep);
     quantityUnits[index] = quantityEl === undefined ? null : r.peekAttr(quantityEl, "unitCode");
-    const quantity = r.value(quantityEl);
+    const quantity = r.value(quantityEl, "xml");
     const unitCode = quantity === undefined ? undefined : r.attr(quantityEl, "unitCode");
     const price = r.one(el, cac("Price"));
     let baseEl = r.one(price, cbc("BaseQuantity"));
-    const basePrinted = baseEl === undefined ? "" : textOf(baseEl).trim();
+    const basePrinted = baseEl === undefined ? "" : xmlTrim(textOf(baseEl));
     const baseParsed = parseDecimal(basePrinted);
     if (
       baseEl !== undefined &&
@@ -463,7 +470,7 @@ export function toJson(xml: string | Uint8Array, options: ToJsonOptions = {}): T
       badBases.push({ el: baseEl, index, printed: basePrinted });
       baseEl = undefined;
     }
-    const baseQuantity = r.value(baseEl);
+    const baseQuantity = r.value(baseEl, "xml");
     const item = r.one(el, cac("Item"));
     const standard = r.one(r.one(item, cac("StandardItemIdentification")), cbc("ID"));
     const standardValue = r.value(standard);
@@ -487,7 +494,7 @@ export function toJson(xml: string | Uint8Array, options: ToJsonOptions = {}): T
         standardValue === undefined
           ? undefined
           : (tidy({ scheme: standardScheme, value: standardValue }) as SchemedId),
-      origin_country: r.get(item, cac("OriginCountry"), cbc("IdentificationCode")),
+      origin_country: r.code(item, cac("OriginCountry"), cbc("IdentificationCode")),
       order_line_ref: r.get(el, cac("OrderLineReference"), cbc("LineID")),
       quantity,
       unit: unitCode === undefined ? undefined : unitLabel(unitCode),
@@ -779,7 +786,7 @@ export function toJson(xml: string | Uint8Array, options: ToJsonOptions = {}): T
     const schemeId = r.one(schemeEl, cbc("ID"));
     const scheme = schemeId === undefined ? undefined : xmlTrim(textOf(schemeId));
     const code = xmlTrim(textOf(r.one(category, cbc("ID")) ?? el));
-    const amount = textOf(r.one(el, cbc("TaxAmount")) ?? el).trim();
+    const amount = xmlTrim(textOf(r.one(el, cbc("TaxAmount")) ?? el));
     const named =
       schemeEl === undefined
         ? "A tax subtotal"
@@ -925,7 +932,7 @@ function addressOf(r: Reader, el: XmlElement | undefined): Address | undefined {
     locality: r.get(el, cbc("CityName")),
     region: r.get(el, cbc("CountrySubentity")),
     postcode: r.get(el, cbc("PostalZone")),
-    country: r.get(el, cac("Country"), cbc("IdentificationCode")),
+    country: r.code(el, cac("Country"), cbc("IdentificationCode")),
   });
 }
 
@@ -958,7 +965,7 @@ function partyOf(
 
   let taxId: SchemedId | undefined;
   const pts = r.one(el, cac("PartyTaxScheme"));
-  const schemeId = textOf(r.one(r.one(pts, cac("TaxScheme")), cbc("ID")) ?? el).trim();
+  const schemeId = xmlTrim(textOf(r.one(r.one(pts, cac("TaxScheme")), cbc("ID")) ?? el));
   const companyText = textOf(r.one(pts, cbc("CompanyID")) ?? el).trim();
   if (pts !== undefined && schemeId.toUpperCase() === "GST" && companyText !== "") {
     const company = r.get(pts, cbc("CompanyID")) as string;
@@ -1084,7 +1091,7 @@ function readTax(
   // space isn't S.
   r.value(idEl);
   const category = xmlTrim(textOf(idEl));
-  const percent = category === "O" ? undefined : r.get(el, cbc("Percent"));
+  const percent = category === "O" ? undefined : r.code(el, cbc("Percent"));
   const schemeEl = r.one(el, cac("TaxScheme"));
   if (schemeEl !== undefined) {
     const schemeId = r.one(schemeEl, cbc("ID"));
@@ -1214,10 +1221,10 @@ function lineAllowanceChargeOf(
   return tidy<LineAllowanceCharge>({
     kind,
     reason: r.get(el, cbc("AllowanceChargeReason")),
-    reason_code: r.get(el, cbc("AllowanceChargeReasonCode")),
+    reason_code: r.code(el, cbc("AllowanceChargeReasonCode")),
     amount: money(el, cbc("Amount")),
     base: money(el, cbc("BaseAmount")),
-    percent: r.get(el, cbc("MultiplierFactorNumeric")),
+    percent: r.code(el, cbc("MultiplierFactorNumeric")),
   }) as LineAllowanceCharge;
 }
 

@@ -403,6 +403,49 @@ describe.skipIf(!READY)(
       }
     });
 
+    test("a code or decimal padded with other than XML whitespace fails at the source, and is refused back", () => {
+      const NBSP = "\u00a0";
+      const cases = [
+        [/(<cbc:DocumentCurrencyCode>)([^<]+)</, "ibr-cl-04"],
+        [/(<cbc:IdentificationCode>)([^<]+)</, "ibr-cl-14"],
+        [/(<cbc:PaymentMeansCode[^>]*>)([^<]+)</, "ibr-cl-16"],
+        [/(<cbc:Percent>)([^<]+)</, "decimal"],
+        [/(<cbc:InvoicedQuantity[^>]*>)([^<]+)</, "decimal"],
+        [/(<cbc:PayableAmount[^>]*>)([^<]+)</, "decimal"],
+      ] as const;
+      for (const [at, rule] of cases) {
+        const xml = edit(PAYMENT, at, `$1$2${NBSP}<`);
+        for (const target of TARGETS)
+          expect({ at: String(at), target, ok: validate(xml, target).ok }).toEqual({
+            at: String(at),
+            target,
+            ok: false,
+          });
+        const back = toUbl(toJson(xml).document, { target: "pint-aunz@1.1.4" });
+        expect({
+          at: String(at),
+          refused: !back.ok && back.refusals.some((f) => f.rule === rule),
+        }).toEqual({
+          at: String(at),
+          refused: true,
+        });
+        // XML whitespace is the schema's to trim: it passes back.
+        const spaced = edit(PAYMENT, at, "$1\n\t$2 <");
+        expect({
+          at: String(at),
+          ok: toUbl(toJson(spaced).document, { target: "pint-aunz@1.1.4" }).ok,
+        }).toEqual({
+          at: String(at),
+          ok: true,
+        });
+      }
+      // A type code is kept as given, for toUbl to test.
+      const typed = edit(PAYMENT, /(<cbc:InvoiceTypeCode>)([^<]+)</, `$1$2${NBSP}<`);
+      for (const target of TARGETS)
+        expect({ target, ok: validate(typed, target).ok }).toEqual({ target, ok: false });
+      expect(toJson(typed).document.ext?.["org.peppol"]?.typeCode).toBe(`380${NBSP}`);
+    });
+
     test("an amount in another xs:decimal form round-trips as given, and passes on both targets", () => {
       const xml = edit(
         edit(PAYMENT, /(<cbc:PriceAmount currencyID="AUD">)([0-9.]+)</, "$1+$2<"),
