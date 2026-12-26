@@ -191,7 +191,7 @@ function carriedIn(el: XmlElement, out = new Set<Carried>()): Set<Carried> {
   if (local === "Percent") out.add("percent");
   if (/(?:Amount|Quantity|Numeric)$/.test(local)) out.add("amount");
   if (local.endsWith("Date")) out.add("date");
-  if (local.endsWith("Code")) out.add("code");
+  if (local.endsWith("Code") || local.endsWith("Indicator")) out.add("code");
   for (const a of el.attrs) {
     if (a.ns !== "") continue;
     if (a.local === "currencyID") out.add("amount");
@@ -244,7 +244,7 @@ export function keptKind(fragment: KeptFragment): KeptKind | undefined {
 /**
  * What a kept fragment carries when it isn't a kind the library checks: a
  * tax category, a tax scheme, a percent, an amount (or another figure), a
- * date or a code, the first of these it holds. Undefined when it is one of
+ * date or a code (an indicator counted as one), the first of these it holds. Undefined when it is one of
  * those kinds (or holds a tax scheme other than GST, which toUbl checks as
  * such), when it carries none of them, when its element isn't what its path
  * names (see elementMismatch), and when it isn't well-formed. A kept

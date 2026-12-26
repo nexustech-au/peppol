@@ -10,6 +10,13 @@ import { toJson } from "../src/to-json";
 import { type ToUblResult, toUbl } from "../src/to-ubl";
 import { HAVE_ARTEFACTS, officialExamples, VECTORS } from "./helpers";
 
+/** The pointers of toUbl's `unmapped` refusals for a document, each refusal's list. */
+function unmappedRefusals(document: Parameters<typeof toUbl>[0]): string[][] {
+  const out = toUbl(document, { target: "pint-aunz@1.1.4" });
+  if (out.ok) throw new Error("expected a refusal");
+  return out.refusals.filter((r) => r.rule === "unmapped").map((r) => r.pointers);
+}
+
 /** A vector's UBL, as written to `vectors/converter/out`. */
 function ubl(name: string): string {
   return readFileSync(new URL(`converter/out/${name}.xml`, VECTORS), "utf8");
@@ -136,9 +143,8 @@ describe("toJson maps the document", () => {
     expect(withDue.document.ext?.["org.peppol"]?.unmapped?.map((u) => u.path)).toEqual([
       "/CreditNote/cac:PaymentMeans[2]/cbc:PaymentDueDate[1]",
     ]);
-    const back = toUbl(withDue.document, { target: "pint-aunz@1.1.4" }) as ToUblResult;
-    expect(back.xml.match(/<cbc:PaymentDueDate>/g)?.length).toBe(2);
-    expect(back.xml).not.toContain("<cbc:DueDate>");
+    // A kept date the library doesn't check is refused on the way back out.
+    expect(unmappedRefusals(withDue.document)).toEqual([["/ext/org.peppol/unmapped/0"]]);
   });
 
   test("a credit note's project is its AdditionalDocumentReference with type code 50", () => {
@@ -251,8 +257,8 @@ describe("toJson maps the document", () => {
         xml: 'currencyID="NZD"',
       },
     ]);
-    const back = toUbl(document, { target: "pint-aunz@1.1.4" }) as ToUblResult;
-    expect(back.xml).toContain('<cbc:PayableAmount currencyID="NZD">197.89</cbc:PayableAmount>');
+    // A kept currency is a code the library doesn't check there: refused on the way back out.
+    expect(unmappedRefusals(document)).toEqual([["/ext/org.peppol/unmapped/0"]]);
   });
 
   describe("a ChargeIndicator, read as an xs:boolean", () => {
@@ -542,8 +548,7 @@ describe("toJson maps the document", () => {
       ["W_UNMAPPED_REFUSED", "unmapped", "/ext/org.peppol/unmapped/0"],
     ]);
     expect(document.ext?.["org.peppol"]?.unmapped?.map((u) => u.xml)).toEqual(['schemeID=" "']);
-    const back = toUbl(document, { target: "pint-aunz@1.1.4" }) as ToUblResult;
-    expect(back.xml).toContain('<cbc:ID schemeID=" ">SUP-0042</cbc:ID>');
+    expect(unmappedRefusals(document)).toEqual([["/ext/org.peppol/unmapped/0"]]);
     const buyer = edit(
       INVOICE,
       /(<cac:AccountingCustomerParty>\s*<cac:Party>\s*<cbc:EndpointID[^>]*>[^<]*<\/cbc:EndpointID>)/,

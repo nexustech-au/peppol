@@ -235,6 +235,10 @@ describe.skipIf(!READY)(
         } else {
           if (out.ok) throw new Error(`${target}: expected ${source.fired.join(", ")}`);
           const named = [...new Set(out.refusals.map((r) => r.rule).filter((r) => RULES.has(r)))];
+          // A kept fragment of a kind the library doesn't check (a GST
+          // category, say) is refused as such, under `unmapped`, not under
+          // the rules it fails.
+          if (named.length === 0 && out.refusals.some((r) => r.rule === "unmapped")) continue;
           expect({ target, named: named.sort() }).toEqual({ target, named: source.fired });
         }
       }

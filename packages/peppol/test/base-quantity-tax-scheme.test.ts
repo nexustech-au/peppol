@@ -7,6 +7,7 @@
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import type { BookkeeDocument, Line } from "../src/document";
+import { uncheckedKind } from "../src/kept-fragments";
 import { toJson } from "../src/to-json";
 import { type Refusal, type ToUblResult, toUbl } from "../src/to-ubl";
 import { VECTORS } from "./helpers";
@@ -249,7 +250,9 @@ describe("base quantity as {value, unit, unit_code}", () => {
       if (xml !== undefined)
         (off.doc.ext?.["org.peppol"]?.unmapped?.[0] as { xml: string }).xml = xml;
       off.line.unit_price = "8995";
-      expect({ path, rules: rules(off.doc) }).toEqual({ path, rules: ["aligned-ibrp-053"] });
+      // Another element at its path is refused as such (`unmapped`).
+      const expected = xml === undefined ? ["aligned-ibrp-053"] : ["unmapped", "aligned-ibrp-053"];
+      expect({ path, rules: rules(off.doc) }).toEqual({ path, rules: expected });
     }
   });
 });
@@ -706,15 +709,22 @@ describe("taxes other than GST are refused (tax_not_gst)", () => {
     expect(lines).toBeGreaterThan(1);
     const refusals = (out: ReturnType<typeof toUbl>) =>
       out.ok ? [] : out.refusals.map((r) => [r.rule, r.reason, r.pointers]);
+    // In GST, every one but a root tax total isn't a kind of kept fragment
+    // the library checks: refused as such (`unmapped`), placed or not. In
+    // another scheme, each takes the non-GST path above.
+    let unchecked = 0;
     for (const { path, xml, placed, wet = [], gst = [] } of cases) {
       const withGst = withFragment(path, xml("GST"));
-      expect([path, refusals(withGst)] as unknown[]).toEqual([path, gst]);
+      const asKept = uncheckedKind({ path, xml: xml("GST") }) !== undefined;
+      if (asKept) unchecked++;
+      expect([path, refusals(withGst)] as unknown[]).toEqual([path, asKept ? [counted] : gst]);
       if (withGst.ok) {
         const notPlaced = withGst.report.warnings.some((w) => w.code === "W_UNMAPPED_NOT_PLACED");
         expect([path, notPlaced]).toEqual([path, !placed]);
       }
       expect([path, refusals(withFragment(path, xml("WET")))] as unknown[]).toEqual([path, wet]);
     }
+    expect(unchecked).toBeGreaterThan(cases.length - 4);
     // A ChargeIndicator that isn't an xs:boolean fails the schema: refused under `unmapped`,
     // in GST or not, on the document, on a line, or inside a kept line.
     const unmapped = [["unmapped", "invalid_value", [F]]];

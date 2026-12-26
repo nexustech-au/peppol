@@ -2883,8 +2883,8 @@ describe("what toUbl writes", () => {
         "org.peppol": {
           unmapped: [
             {
-              path: "/Invoice/cac:Delivery[1]/cbc:ActualDeliveryDate[1]",
-              xml: '<cbc:ActualDeliveryDate xmlns:cbc="urn:oasis:names:specification:ubl:schema:xsd:CommonBasicComponents-2">2026-11-27</cbc:ActualDeliveryDate>',
+              path: "/Invoice/cac:Delivery[1]/cbc:Note[1]",
+              xml: '<cbc:Note xmlns:cbc="urn:oasis:names:specification:ubl:schema:xsd:CommonBasicComponents-2">Leave at the gate</cbc:Note>',
             },
             { path: "/Invoice/cbc:Nope[1]/@a", xml: 'a="1"' },
             { path: "/Invoice/cbc:ID[1]/@a", xml: "not an attribute" },

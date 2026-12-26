@@ -369,15 +369,9 @@ describe("kept fragments the rules test", () => {
     (reason ? "<cbc:AllowanceChargeReason>Discount</cbc:AllowanceChargeReason>" : "") +
     '<cbc:Amount currencyID="AUD">0.00</cbc:Amount></cac:AllowanceCharge>';
 
-  test("a ChargeIndicator of 1 or 0: refused under ibr-082 at 1.1.4, written as given at 1.1.3", () => {
-    // Under a line, always written: refused before writing.
-    const onLine = keep("/Invoice/cac:InvoiceLine[1]/cac:AllowanceCharge", allowance("0"));
-    expect(refusalsOf(refused(onLine))).toEqual([
-      ["ibr-082", "invalid_value", ["/ext/org.peppol/unmapped/0"]],
-    ]);
-    expect(ok(onLine, T113).xml).toContain("<cbc:ChargeIndicator>0</cbc:ChargeIndicator>");
-    // Under a price, written when the line has one: refused once placed. There
-    // anything but false also fails ibr-083, at both targets.
+  test("a price discount's ChargeIndicator: 1 or 0 refused under ibr-082 at 1.1.4, anything but false under ibr-083", () => {
+    // Under a price, written when the line has one: read once placed. PINT
+    // takes only false there (ibr-083), and 1.1.4 only true or false (ibr-082).
     const onPrice = (flag: string) =>
       keep("/Invoice/cac:InvoiceLine[1]/cac:Price[1]/cac:AllowanceCharge", allowance(flag, false));
     const at = ["/ext/org.peppol/unmapped/0"];
@@ -385,18 +379,22 @@ describe("kept fragments the rules test", () => {
       ["ibr-082", "invalid_value", at],
       ["ibr-083", "invalid_value", at],
     ]);
+    expect(refusalsOf(refused(onPrice("0")))).toEqual([
+      ["ibr-082", "invalid_value", at],
+      ["ibr-083", "invalid_value", at],
+    ]);
+    expect(refusalsOf(refused(onPrice("0"), T113))).toEqual([["ibr-083", "invalid_value", at]]);
     expect(refusalsOf(refused(onPrice("true"), T113))).toEqual([["ibr-083", "invalid_value", at]]);
-    expect(ok(onPrice("false")).xml).toContain("<cbc:ChargeIndicator>false</cbc:ChargeIndicator>");
-    // true and false, with outer spaces, pass.
-    expect(
-      ok(keep("/Invoice/cac:InvoiceLine[1]/cac:AllowanceCharge", allowance(" false "))).ok,
-    ).toBe(true);
-    // Where it isn't placed, it isn't written: nothing to refuse.
-    const nowhere = ok(keep("/Invoice/cac:InvoiceLine[9]/cac:AllowanceCharge", allowance("0")));
-    expect(nowhere.report.warnings.map((w) => w.code)).toContain("W_UNMAPPED_NOT_PLACED");
-    expect(
-      ok(keep("/Invoice/cac:InvoiceLine[1]/cac:AllowanceCharge", "<cac:AllowanceCharge>")).ok,
-    ).toBe(true);
+    // false, with outer spaces too, passes.
+    for (const flag of ["false", " false "])
+      expect(ok(onPrice(flag)).xml).toContain(`<cbc:ChargeIndicator>${flag}</cbc:ChargeIndicator>`);
+    // A whole allowance or charge kept anywhere else isn't a kind checked: refused as such.
+    for (const options of [T113, T114])
+      expect(
+        refusalsOf(
+          refused(keep("/Invoice/cac:InvoiceLine[1]/cac:AllowanceCharge", allowance("0")), options),
+        ),
+      ).toEqual([["unmapped", "invalid_value", at]]);
     expect(ok(keep("/Invoice/@foo", 'foo="bar"')).ok).toBe(true);
   });
 
