@@ -33,9 +33,9 @@ const CENTS_2: Decimal = { units: 2n, scale: 2 };
 const ONE: Decimal = { units: 1n, scale: 0 };
 const HUNDRED: Decimal = { units: 100n, scale: 0 };
 
-/** The PINT category code of a tax, or `undefined`. */
 const EXACT_CATEGORIES: ReadonlySet<string> = new Set(["Z", "E", "G", "O"]);
 
+/** The PINT category code of a tax, or `undefined`. */
 export function categoryCode(tax: Tax | undefined): string | undefined {
   if (tax === undefined) return undefined;
   if (tax.rate === "other" || tax.rate === undefined) return tax.code;
@@ -80,7 +80,8 @@ function sumOf(items: AllowanceCharge[], kind: AllowanceCharge["kind"]): Decimal
  * Check the totals formulas of a document. `lineNets` are the line nets to
  * use (toUbl passes GST-exclusive nets it derived); `lines` is the ibt-106 to
  * use. Only formulas whose terms are all present are checked. `slack` is the
- * gap allowed in ibr-co-13, ibr-co-15 and ibr-co-16: PINT's 0.02 by default.
+ * gap allowed in ibr-co-13, ibr-co-15 and ibr-co-16, 0.02 when not given. The
+ * validator tests them exactly, so toUbl passes zero.
  */
 export function checkArithmetic(
   doc: BookkeeDocument,
@@ -159,9 +160,11 @@ export function checkArithmetic(
 
   taxes.forEach((row, index) => {
     const code = categoryCode(row);
-    // PINT A-NZ's exact categories: z-, e-, g- and o-08 and -09. Every other
-    // code (S, and codes PINT A-NZ doesn't use, such as K) takes S's rules.
+    // PINT A-NZ's exact categories: z-, e-, g- and o-08 and -09; S has 1.00.
+    // A code outside the five (such as K) fails only the code list
+    // (aligned-ibrp-cl-01-aunz), so no row rule is tested for it.
     const exact = code !== undefined && EXACT_CATEGORIES.has(code);
+    if (code !== undefined && code !== "S" && !exact) return;
     const rowBase = dec(row.base);
     const pointer = `/taxes/${index}`;
     if (code !== undefined && rowBase !== undefined && allNets) {
