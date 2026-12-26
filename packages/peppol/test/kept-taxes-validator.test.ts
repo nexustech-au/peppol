@@ -32,6 +32,7 @@ const RULES = new Set([
   "aligned-ibrp-s-08-aunz",
   "aligned-ibrp-z-08-aunz",
   "aligned-ibrp-021",
+  "ibr-126",
 ]);
 
 function written(name: string): string {
@@ -371,6 +372,33 @@ describe.skipIf(!READY)(
       );
       expect(toJson(alone).report.warnings.map((w) => w.code)).not.toContain("W_CURRENCY");
       for (const target of TARGETS) expect(validate(alone, target).ok).toBe(true);
+    });
+
+    test("an amount in another currency: toJson warns of the rule it fires, ibr-126", () => {
+      const amounts = [
+        [
+          "PayableAmount",
+          /<cbc:PayableAmount currencyID="AUD">/,
+          '<cbc:PayableAmount currencyID="NZD">',
+        ],
+        ["PriceAmount", /<cbc:PriceAmount currencyID="AUD">/, '<cbc:PriceAmount currencyID="NZD">'],
+        [
+          "TaxableAmount",
+          /<cbc:TaxableAmount currencyID="AUD">/,
+          '<cbc:TaxableAmount currencyID="NZD">',
+        ],
+      ] as const;
+      for (const [name, from, to] of amounts) {
+        const xml = edit(PAYMENT, from, to);
+        const warned = toJson(xml).report.warnings.filter((w) => w.code === "W_CURRENCY");
+        expect({ name, rules: warned.map((w) => w.rule) }).toEqual({ name, rules: ["ibr-126"] });
+        for (const target of TARGETS)
+          expect({ name, target, fired: validate(xml, target).fired }).toMatchObject({
+            name,
+            target,
+            fired: expect.arrayContaining(["ibr-126"]),
+          });
+      }
     });
 
     test("a base quantity that isn't a decimal fails the schema first: refused as ibt-149", () => {

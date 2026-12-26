@@ -234,8 +234,17 @@ describe("toJson maps the document", () => {
       '<cbc:PayableAmount currencyID="AUD">',
       '<cbc:PayableAmount currencyID="NZD">',
     );
-    const { document } = toJson(xml);
+    const { document, report } = toJson(xml);
     expect(document.totals?.due).toBe("197.89");
+    expect(report.warnings.filter((w) => w.code === "W_CURRENCY")).toEqual([
+      {
+        code: "W_CURRENCY",
+        rule: "ibr-126",
+        detail:
+          "[ibr-126] PayableAmount 197.89 is in NZD, not the document currency AUD: its currency is kept as received",
+        path: "/Invoice/cac:LegalMonetaryTotal[1]/cbc:PayableAmount[1]",
+      },
+    ]);
     expect(document.ext?.["org.peppol"]?.unmapped).toEqual([
       {
         path: "/Invoice/cac:LegalMonetaryTotal[1]/cbc:PayableAmount[1]/@currencyID",

@@ -265,6 +265,14 @@ export function toJson(xml: string | Uint8Array, options: ToJsonOptions = {}): T
     if (printed === undefined || el === undefined) return printed;
     const cur = r.peekAttr(el, "currencyID");
     if (cur === undefined || cur === currency) r.useAttr(el, "currencyID");
+    // Every amount toJson reads is one ibr-126 tests: the document's tax total's too.
+    else
+      report.warnings.push({
+        code: "W_CURRENCY",
+        rule: "ibr-126",
+        detail: `[ibr-126] ${el.local} ${printed} is in ${cur}, not the document currency ${currency ?? "(none given)"}: its currency is kept as received`,
+        path: pathOf(r, el),
+      });
     if (isDecimalString(printed)) return printed;
     const parsed = parseDecimal(printed);
     if (parsed === null) return printed;
