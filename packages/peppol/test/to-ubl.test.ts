@@ -650,24 +650,41 @@ describe("derivations", () => {
       d.allowances_charges = [{ kind: "charge", reason: "Freight", amount: "1.00", tax: S10 }];
       delete d.taxes;
     };
+    const totals = (tax: string, total: string) => ({
+      lines: "25.10",
+      charges: "1.00",
+      net: "26.10",
+      tax,
+      total,
+      due: total,
+    });
+    const rowsOf = (r: ToUblResult) =>
+      r.report.derived
+        .filter((x) => x.ibt === "ibt-116" || x.ibt === "ibt-117")
+        .map((x) => x.value);
+    // S10: 11.05 × 10% = 1.105 → 1.11; S15: 10.05 × 15% = 1.5075 → 1.51; 2.62.
+    // A printed 2.63 is a cent of rounding: it goes to the 15% row, whose
+    // 1.5075 is nearer to rounding up (point 12: the split isn't guessed).
     const out = ok(
       doc("payment", (d) => {
         lines(d);
-        d.totals = {
-          lines: "25.10",
-          charges: "1.00",
-          net: "26.10",
-          tax: "2.67",
-          total: "28.77",
-          due: "28.77",
-        };
+        d.totals = totals("2.63", "28.73");
       }),
     );
-    // S10: 11.05 × 10% = 1.105 → 1.11; S15: 10.05 × 15% = 1.5075 → 1.51; 2.62 vs 2.67 printed: +0.05 on S10, the largest.
-    const rows = out.report.derived
-      .filter((x) => x.ibt === "ibt-116" || x.ibt === "ibt-117")
-      .map((x) => x.value);
-    expect(rows).toEqual(["11.05", "1.16", "10.05", "1.51", "5.00", "0.00"]);
+    expect(rowsOf(out)).toEqual(["11.05", "1.11", "10.05", "1.52", "5.00", "0.00"]);
+    // A cent each for two; a cent down goes to the 10% row, which rounded up more.
+    for (const [tax, total, s10, s15] of [
+      ["2.64", "28.74", "1.12", "1.52"],
+      ["2.61", "28.71", "1.10", "1.51"],
+    ] as const) {
+      const each = ok(
+        doc("payment", (d) => {
+          lines(d);
+          d.totals = totals(tax, total);
+        }),
+      );
+      expect(rowsOf(each)).toEqual(["11.05", s10, "10.05", s15, "5.00", "0.00"]);
+    }
     // With no printed GST, the rows are as computed and their sum is ibt-110.
     const free = ok(
       doc("payment", (d) => {
@@ -676,23 +693,46 @@ describe("derivations", () => {
       }),
     );
     expect(free.report.derived.find((x) => x.ibt === "ibt-110")?.value).toBe("2.62");
-    // More than 1.00 apart is the invoice's own arithmetic.
-    const far = refused(
+    // Further than a cent a rate (5 cents, or 2.00) is no split the figures
+    // set: ibg-23 at the printed GST, asking for the rows, with no knock-on
+    // ibr-co-14 on rows the library didn't write.
+    for (const [tax, total] of [
+      ["2.67", "28.77"],
+      ["4.62", "30.72"],
+    ]) {
+      const far = refused(
+        doc("payment", (d) => {
+          lines(d);
+          d.totals = totals(tax as string, total as string);
+        }),
+      );
+      expect(far.refusals.map((x) => [x.rule, x.reason, x.pointers])).toEqual([
+        ["ibg-23", "gst_split_unknown", ["/totals/tax"]],
+      ]);
+    }
+    const fiveCents = refused(
       doc("payment", (d) => {
         lines(d);
-        d.totals = {
-          lines: "25.10",
-          charges: "1.00",
-          net: "26.10",
-          tax: "4.62",
-          total: "30.72",
-          due: "30.72",
-        };
+        d.totals = totals("2.67", "28.77");
       }),
     );
-    expect(far.refusals[0]?.rule).toBe("ibr-co-14");
-    expect(far.refusals[0]?.kind).toBe("invoice_invalid");
-    // The difference goes to the largest standard-rated row, wherever it is.
+    expect(fiveCents.refusals[0]?.message).toBe(
+      "The GST 2.67 is 0.05 from the sum of the rows' taxable amount × rate, 2.62, more than rounding, a cent a rate, explains, so its split over the rates can't be derived: give the tax breakdown rows",
+    );
+    // Printed, the same figures are written as given.
+    const printed = ok(
+      doc("payment", (d) => {
+        lines(d);
+        d.totals = totals("2.67", "28.77");
+        d.taxes = [
+          { ...S10, base: "11.05", amount: "1.16" },
+          { ...S15, base: "10.05", amount: "1.51" },
+          { ...Z, base: "5.00", amount: "0.00" },
+        ];
+      }),
+    );
+    expect(printed.xml).toContain('<cbc:TaxAmount currencyID="AUD">1.16</cbc:TaxAmount>');
+    // Equal remainders (0.50 and 3.00 exactly): a cent each for two cents.
     const later = ok(
       doc("payment", (d) => {
         d.lines = [
@@ -704,8 +744,8 @@ describe("derivations", () => {
       }),
     );
     expect(later.report.derived.filter((x) => x.ibt === "ibt-117").map((x) => x.value)).toEqual([
-      "0.50",
-      "3.02",
+      "0.51",
+      "3.01",
     ]);
     // O: no percent; one S rate takes the printed GST.
     const outOfScope = ok(

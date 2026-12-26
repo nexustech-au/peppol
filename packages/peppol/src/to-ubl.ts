@@ -114,9 +114,9 @@ export type RefusalReason =
   /** A GST label is on the page but no amount was read beside it. A layout fault. */
   | "gst_amount_unread"
   /**
-   * The GST decision table gives no category, or a GST-inclusive document's
-   * GST over two or more rates, with no breakdown printed, is more than
-   * rounding from the rates' shares (ibg-23): the caller gives the rows.
+   * The GST decision table gives no category, or a GST over two or more
+   * rates, with no breakdown printed, is more than rounding from the rows'
+   * amounts (ibg-23): the caller gives the rows.
    */
   | "gst_split_unknown"
   /** No buyer name printed and none held for the ABN used. */
@@ -332,7 +332,7 @@ function splitCents(amount: Decimal, weights: readonly Decimal[]): Decimal[] {
  * The split is set by the figures, not guessed: `undefined` when the GST is
  * further from the shares than that, and the caller must give the rows.
  */
-function roundingSplit(gst: Decimal, rates: readonly InclusiveRate[]): Decimal[] | undefined {
+function roundingSplit(gst: Decimal, rates: readonly Share[]): Decimal[] | undefined {
   const left = round(subtract(gst, sum(rates.map((r) => r.worked))), 2).units;
   const step = left < 0n ? -1n : 1n;
   const count = left * step;
@@ -357,11 +357,22 @@ function roundingSplit(gst: Decimal, rates: readonly InclusiveRate[]): Decimal[]
   return parts.map((units) => ({ units, scale: 2 }));
 }
 
+/**
+ * A rate's GST before any leftover: `share` exact, `worked` to the cent, and
+ * `g` the amount whose sign its GST keeps. GST-exclusive, the share is the
+ * row's taxable amount × rate.
+ */
+type Share = Pick<InclusiveRate, "share" | "worked" | "g">;
+
 /** The refusal of a GST that `roundingSplit` can't split over the rates. */
-function splitRefusalMessage(gst: Decimal, rates: readonly InclusiveRate[]): string {
+function splitRefusalMessage(
+  gst: Decimal,
+  rates: readonly Share[],
+  of = "the rates' GST shares",
+): string {
   const shares = sum(rates.map((r) => r.worked));
   const gap = abs(subtract(gst, shares));
-  const from = `The GST ${format(gst)} is ${format(gap)} from the sum of the rates' GST shares, ${format(shares)}`;
+  const from = `The GST ${format(gst)} is ${format(gap)} from the sum of ${of}, ${format(shares)}`;
   const why =
     compare(gap, { units: BigInt(rates.length), scale: 2 }) > 0
       ? "more than rounding, a cent a rate, explains"
@@ -457,12 +468,11 @@ interface Breakdown {
  * The tax breakdown from the lines: one row per (category,
  * rate), the taxable amount the sum of its line nets less allowances plus
  * charges; the tax 0.00 for Z, E, G and O; for S the printed GST total when
- * there is one S rate, else taxable × rate ÷ 100 half-up, with any difference
- * from the printed GST total (up to 1.00) on the S row with the largest
- * taxable amount. With more than one GST-inclusive rate, each S row is its
- * rate's share, G × r / (1 + r), rounded half away from zero, and the
- * difference from the GST total is rounding, a cent a rate (roundingSplit),
- * or the breakdown is refused (ibg-23, gst_split_unknown).
+ * there is one S rate, else taxable × rate ÷ 100 half-up, or with more than
+ * one GST-inclusive rate its share, G × r / (1 + r), rounded half away from
+ * zero. The difference from a printed GST total is rounding, a cent a rate
+ * (roundingSplit), or the breakdown is refused (ibg-23, gst_split_unknown):
+ * the split isn't guessed.
  */
 function breakdownOf(
   lines: readonly Line[],
@@ -554,19 +564,31 @@ function breakdownOf(
             "The GST share at the rate, plus a cent of rounding that makes the rows sum to the GST total";
         });
     } else if (compare(difference, ZERO) !== 0) {
-      if (!within(difference, ZERO, ONE)) {
-        failure = `The GST rows sum to ${format(subtract(printedTax, difference))}, more than 1.00 from the printed GST ${format(printedTax)}`;
-      } else {
-        const largest = standard.reduce((a, b) =>
-          compare(abs(dec(rows[b]?.base) as Decimal), abs(dec(rows[a]?.base) as Decimal)) > 0
-            ? b
-            : a,
-        );
-        const row = rows[largest] as TaxBreakdown;
-        row.amount = format(add(dec(row.amount) as Decimal, difference));
-        reasons[largest] =
-          "Taxable amount × rate ÷ 100, plus the cents that make the rows sum to the printed GST";
-      }
+      // GST-exclusive: each row's taxable amount × rate, and the leftover is
+      // rounding, a cent a rate, or the breakdown can't be derived.
+      const shares = standard.map((i) => {
+        const base = dec(rows[i]?.base) as Decimal;
+        const percent = dec(rows[i]?.percent) as Decimal;
+        return {
+          share: divide(multiply(base, percent), HUNDRED, base.scale + percent.scale + 2),
+          worked: dec(rows[i]?.amount) as Decimal,
+          g: base,
+        };
+      });
+      const parts = roundingSplit(printedTax, shares);
+      if (parts === undefined) {
+        failureRule = "ibg-23";
+        failureReason = "gst_split_unknown";
+        failure = splitRefusalMessage(printedTax, shares, "the rows' taxable amount × rate");
+      } else
+        standard.forEach((i, k) => {
+          const part = parts[k] as Decimal;
+          if (part.units === 0n) return;
+          const row = rows[i] as TaxBreakdown;
+          row.amount = format(add(dec(row.amount) as Decimal, part));
+          reasons[i] =
+            "Taxable amount × rate ÷ 100, rounded half-up, plus a cent of rounding that makes the rows sum to the printed GST";
+        });
     }
   }
   return { rows, reasons, computed, failure, failureRule, failureReason };
@@ -2224,6 +2246,8 @@ export function toUbl(
       if (exact.has(f.rule)) continue;
       // Already refused as line nets that can't meet the net.
       if (f.rule === "ibr-co-13" && netsRefused) continue;
+      // The derived breakdown was refused: its rows aren't refused again.
+      if (f.rule === "ibr-co-14" && rowsDerived && breakdownRefused) continue;
       if (f.rule === "aligned-ibrp-s-08-aunz" && lone) continue;
       // A derived row is never the cause: the given GST is refused.
       if (f.rule === "aligned-ibrp-051-aunz" && rowsDerived) {
