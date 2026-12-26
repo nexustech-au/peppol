@@ -318,6 +318,61 @@ describe("taxes other than GST are refused (tax_not_gst)", () => {
     ]);
   });
 
+  test("a blank scheme isn't GST: kept, warned and refused on a line, a charge and a row", () => {
+    for (const blank of ["", "  "]) {
+      const { document: doc, report } = toJson(
+        ac("true", blank).replace(
+          /(<cac:ClassifiedTaxCategory>[\s\S]*?<cac:TaxScheme>\s*<cbc:ID>)GST</,
+          `$1${blank}<`,
+        ),
+      );
+      expect(report.warnings.map((w) => [w.rule, w.detail])).toEqual([
+        [
+          "aligned-ibrp-050-aunz",
+          "Line 1's tax is blank, not GST: kept as received, as PINT A-NZ invoices carry GST only",
+        ],
+        [
+          "aligned-ibrp-037-aunz",
+          "Document charge 1's tax is blank, not GST: kept as received, as PINT A-NZ invoices carry GST only",
+        ],
+      ]);
+      // In document order: the charge comes before the line.
+      expect(refused(doc).refusals).toEqual([
+        {
+          rule: "aligned-ibrp-037-aunz",
+          reason: "tax_not_gst",
+          kind: "structural",
+          pointers: ["/ext/org.peppol/unmapped/0", "/allowances_charges/0/tax"],
+          message:
+            "Document charge 1's kept tax scheme is blank, not GST: PINT A-NZ invoices carry GST only",
+        },
+        {
+          rule: "aligned-ibrp-050-aunz",
+          reason: "tax_not_gst",
+          kind: "structural",
+          pointers: ["/ext/org.peppol/unmapped/1", "/lines/0/tax"],
+          message: "Line 1's kept tax scheme is blank, not GST: PINT A-NZ invoices carry GST only",
+        },
+      ]);
+    }
+    // A blank-scheme subtotal beside the GST one is kept out of the breakdown, and refused.
+    const row = toJson(
+      edit(INVOICE, "</cac:TaxSubtotal>", `</cac:TaxSubtotal>${WET.replace(">WET<", "><")}`),
+    );
+    expect(row.document.taxes?.length).toBe(1);
+    expect(row.report.warnings.map((w) => [w.code, w.rule])).toContainEqual([
+      "W_TAX_NOT_GST",
+      "aligned-ibrp-047-aunz",
+    ]);
+    expect(refused(row.document).refusals.map((r) => [r.rule, r.reason, r.message])).toEqual([
+      [
+        "aligned-ibrp-047-aunz",
+        "tax_not_gst",
+        "A kept tax subtotal is blank, not GST: PINT A-NZ invoices carry GST only",
+      ],
+    ]);
+  });
+
   test("a kept non-GST scheme is refused where it is written, and only there", () => {
     const subtotal = (scheme: string) =>
       WET.replace("<cac:TaxSubtotal>", `<cac:TaxSubtotal ${NS_ATTRS}>`).replace(

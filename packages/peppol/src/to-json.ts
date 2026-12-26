@@ -744,13 +744,16 @@ export function toJson(xml: string | Uint8Array, options: ToJsonOptions = {}): T
 
   const describe = (el: XmlElement) => {
     const category = r.one(el, cac("TaxCategory"));
-    const scheme = textOf(r.one(r.one(category, cac("TaxScheme")), cbc("ID")) ?? el).trim();
+    const schemeEl = r.one(r.one(category, cac("TaxScheme")), cbc("ID"));
+    const scheme = schemeEl === undefined ? undefined : textOf(schemeEl).trim();
     const code = textOf(r.one(category, cbc("ID")) ?? el).trim();
     const amount = textOf(r.one(el, cbc("TaxAmount")) ?? el).trim();
     return {
       // aligned-ibrp-047-aunz: each tax breakdown's scheme is GST.
-      ...(scheme !== "" && scheme.toUpperCase() !== "GST" ? { rule: "aligned-ibrp-047-aunz" } : {}),
-      what: `A ${scheme || "tax"} subtotal${code === "" ? "" : ` in category ${code}`}${amount === "" ? "" : ` of ${amount}`} is not GST`,
+      ...(schemeEl !== undefined && !isGstScheme(textOf(schemeEl))
+        ? { rule: "aligned-ibrp-047-aunz" }
+        : {}),
+      what: `A ${scheme === undefined ? "tax" : scheme === "" ? "blank-scheme" : scheme} subtotal${code === "" ? "" : ` in category ${code}`}${amount === "" ? "" : ` of ${amount}`} is not GST`,
     };
   };
   for (const { el, index } of notGstRows) {
@@ -812,7 +815,10 @@ export function toJson(xml: string | Uint8Array, options: ToJsonOptions = {}): T
 /** The GST categories PINT A-NZ uses. */
 const GST_CATEGORIES = new Set(["S", "Z", "E", "G", "O"]);
 
-/** A subtotal of GST: scheme GST (or none printed) and a category PINT A-NZ uses (or none). */
+/**
+ * A subtotal of GST: scheme GST as the validator reads it (or none printed; a
+ * blank one isn't GST) and a category PINT A-NZ uses (or none).
+ */
 function isGstSubtotal(st: XmlElement): boolean {
   const child = (el: XmlElement | undefined, ns: string, local: string) =>
     el?.children.find(
@@ -821,10 +827,9 @@ function isGstSubtotal(st: XmlElement): boolean {
   const category = child(st, NS.cac, "TaxCategory");
   const scheme = child(child(category, NS.cac, "TaxScheme"), NS.cbc, "ID");
   const code = child(category, NS.cbc, "ID");
-  const schemeText = scheme === undefined ? "" : textOf(scheme).trim();
   const codeText = code === undefined ? "" : textOf(code).trim();
   return (
-    (schemeText === "" || schemeText.toUpperCase() === "GST") &&
+    (scheme === undefined || isGstScheme(textOf(scheme))) &&
     (codeText === "" || GST_CATEGORIES.has(codeText))
   );
 }
@@ -1027,8 +1032,8 @@ function readTax(
   if (schemeEl !== undefined && schemeId !== undefined) {
     // Trimmed of XML whitespace only, as the validator reads it.
     const scheme = textOf(schemeId).replace(/^[ \t\n\r]+|[ \t\n\r]+$/g, "");
-    if (scheme === "" || isGstScheme(scheme)) r.value(schemeId);
-    else notGst?.(scheme, schemeEl);
+    if (isGstScheme(scheme)) r.value(schemeId);
+    else notGst?.(scheme === "" ? "blank" : scheme, schemeEl);
   }
   return percent === undefined ? { category } : { category, percent };
 }
