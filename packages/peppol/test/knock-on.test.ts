@@ -7,7 +7,7 @@
  */
 import { expect, setDefaultTimeout, test } from "bun:test";
 import type { BookkeeDocument } from "../src/document";
-import { type Refusal, toUbl } from "../src/to-ubl";
+import { type RefusalEntry as Refusal, toUbl } from "../src/to-ubl";
 
 // About 7,000 conversions: seconds, more on a loaded machine.
 setDefaultTimeout(120_000);
