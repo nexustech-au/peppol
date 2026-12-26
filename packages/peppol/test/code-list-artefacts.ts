@@ -12,7 +12,8 @@ const CACHE = new URL("../../../artefacts/cache/", import.meta.url).pathname;
 
 /**
  * The assertions each list is checked by: its codes are the first quoted list
- * in each one's test, and every one of them must hold the same codes.
+ * in each one's test (or, for the media types, each code it compares
+ * @mimeCode with), and every one of them must hold the same codes.
  */
 export const LIST_RULES: Readonly<Record<keyof PintCodeLists, readonly string[]>> = {
   currency: ["ibr-cl-03", "ibr-cl-04", "ibr-cl-05"],
@@ -21,6 +22,10 @@ export const LIST_RULES: Readonly<Record<keyof PintCodeLists, readonly string[]>
   chargeReason: ["ibr-cl-20"],
   unit: ["ibr-cl-23"],
   paymentMeans: ["ibr-cl-16"],
+  itemClassification: ["ibr-cl-13"],
+  documentReference: ["ibr-cl-07"],
+  // ibr-cl-24 also allows application/xml; PINT A-NZ's own rule doesn't.
+  mime: ["aligned-ibrp-cl-04"],
   eas: ["ibr-cl-25"],
   icd: ["ibr-cl-10", "ibr-cl-11", "ibr-cl-21", "ibr-cl-26"],
 };
@@ -35,14 +40,23 @@ export function artefactLists(
   target: Target,
 ): { list: keyof PintCodeLists; rule: string; codes: Set<string> }[] {
   return ["trn-invoice", "trn-creditnote"].flatMap((kind) => {
-    const file = join(CACHE, target, kind, "schematron/PINT-UBL-validation-preprocessed.sch");
-    const text = readFileSync(file, "utf8");
+    // The jurisdiction's rules narrow the media types to PINT A-NZ's.
+    const text = ["PINT-UBL-validation-preprocessed.sch", "PINT-jurisdiction-aligned-rules.sch"]
+      .map((f) => readFileSync(join(CACHE, target, kind, "schematron", f), "utf8"))
+      .join("\n");
     return (Object.entries(LIST_RULES) as [keyof PintCodeLists, readonly string[]][]).flatMap(
       ([list, rules]) =>
         rules.map((rule) => {
           const test = new RegExp(`<assert id="${rule}"[^>]*test="([^"]*)"`).exec(text)?.[1];
           const codes = test === undefined ? undefined : /contains\(\s*'([^']*)'/.exec(test)?.[1];
-          return { list, rule, codes: new Set((codes ?? "").split(/\s+/).filter((c) => c !== "")) };
+          const each = [...(test ?? "").matchAll(/@mimeCode = '([^']*)'/g)].map(
+            (m) => m[1] as string,
+          );
+          return {
+            list,
+            rule,
+            codes: new Set(codes === undefined ? each : codes.split(/\s+/).filter((c) => c !== "")),
+          };
         }),
     );
   });

@@ -307,7 +307,11 @@ describe("taxes other than GST are refused (tax_not_gst)", () => {
     ]);
     // A kept tax total in the tax currency, with no scheme, is still written back.
     const taxCurrency = edit(
-      INVOICE,
+      edit(
+        INVOICE,
+        /(<cbc:DocumentCurrencyCode>[^<]*<\/cbc:DocumentCurrencyCode>)/,
+        "$1<cbc:TaxCurrencyCode>NZD</cbc:TaxCurrencyCode>",
+      ),
       "<cac:LegalMonetaryTotal>",
       '<cac:TaxTotal><cbc:TaxAmount currencyID="NZD">19.50</cbc:TaxAmount></cac:TaxTotal><cac:LegalMonetaryTotal>',
     );

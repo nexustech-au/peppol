@@ -394,12 +394,16 @@ describe("kept fragments are read where they are placed", () => {
       expect(
         refusalsAt(keep(atTen(), { path: "/Invoice/cac:TaxTotal[2]", xml: sTotal }), target),
       ).toEqual([["aligned-ibrp-021", "invalid_value", ["/ext/org.peppol/unmapped/0"]]]);
-    // One with no breakdown is no second breakdown.
+    // One with no breakdown is no second breakdown, but with no tax currency
+    // it fails aligned-ibrp-022 (and, at 1.1.4, is a second total in the
+    // document's currency).
     const bare = `<cac:TaxTotal ${NS_DECL}><cbc:TaxAmount currencyID="AUD">0.00</cbc:TaxAmount></cac:TaxTotal>`;
     expect(
-      writtenAt(keep(atTen(), { path: "/Invoice/cac:TaxTotal[2]", xml: bare }), "pint-aunz@1.1.4")
-        .ok,
-    ).toBe(true);
+      refusalsAt(keep(atTen(), { path: "/Invoice/cac:TaxTotal[2]", xml: bare }), "pint-aunz@1.1.4"),
+    ).toEqual([
+      ["aligned-ibrp-022", "invalid_value", ["/ext/org.peppol/unmapped/0"]],
+      ["ibr-sr-65", "invalid_value", ["/ext/org.peppol/unmapped/0"]],
+    ]);
   });
 
   test("a second O category kept on a line's item: refused, as the validator fires o-01", () => {

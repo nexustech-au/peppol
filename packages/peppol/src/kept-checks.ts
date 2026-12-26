@@ -1,0 +1,749 @@
+// The rules PINT A-NZ tests on the kinds of kept fragment the library writes
+// (see kept-fragments.ts), read on the document as written: toUbl places each
+// kept fragment, then refuses one that would fail a rule here, at the kept
+// fragment. Each check reads a value the way the rule does, so a value the
+// validator accepts is never refused.
+
+import { compare, DECIMAL_PATTERN, parseDecimal, subtract } from "./decimal";
+import { identifierFormatRule } from "./identifier-formats";
+import { type KeptPlace, keptPlace } from "./kept-rules";
+import { pintCodeLists } from "./pint-code-lists";
+import { identifierRule } from "./schemes";
+import type { Target } from "./targets";
+import { childrenNamed, NS, textOf, type XmlElement, xmlTrim } from "./xml/tree";
+
+/** A kept fragment as placed in the written document. */
+export interface PlacedKept {
+  index: number;
+  /** The path it is kept at. */
+  path: string;
+  el: XmlElement;
+  parent: XmlElement;
+}
+
+const isLine = (el: XmlElement | undefined) =>
+  el?.local === "InvoiceLine" || el?.local === "CreditNoteLine";
+
+/** A rule kept fragments fail, at each one's pointer. */
+export interface KeptFinding {
+  rule: string;
+  reason: "invalid_value" | "missing_term" | "too_many_decimals" | "arithmetic";
+  pointers: string[];
+  message: string;
+}
+
+/** XPath normalize-space: XML whitespace collapsed to one space, and trimmed. */
+function normalizeSpace(value: string): string {
+  return xmlTrim(value.replace(/[ \t\r\n]+/g, " "));
+}
+
+/** True when a list holds the code as PINT's list tests do: normalized, one word. */
+function onList(list: ReadonlySet<string>, code: string | undefined): boolean {
+  const c = normalizeSpace(code ?? "");
+  return !c.includes(" ") && list.has(c);
+}
+
+const cbc = (el: XmlElement | undefined, local: string) => childrenNamed(el, NS.cbc, local);
+const cac = (el: XmlElement | undefined, local: string) => childrenNamed(el, NS.cac, local);
+const attrOf = (el: XmlElement, local: string) =>
+  el.attrs.find((a) => a.ns === "" && a.local === local)?.value;
+
+/** Elements down a path of children, each step `cac:X` or `cbc:X`. */
+function down(from: XmlElement | undefined, ...steps: string[]): XmlElement[] {
+  let at = from === undefined ? [] : [from];
+  for (const step of steps) {
+    const [prefix, local] = step.split(":") as [string, string];
+    at = at.flatMap((el) => childrenNamed(el, prefix === "cac" ? NS.cac : NS.cbc, local));
+  }
+  return at;
+}
+
+/** Every element in a subtree, itself first. */
+function subtree(el: XmlElement): XmlElement[] {
+  return [el, ...el.children.flatMap((c) => (c.kind === "element" ? subtree(c) : []))];
+}
+
+/** A value as XPath compares an untyped value with a number: NaN when it isn't one. */
+function numberOf(value: string): number {
+  const v = xmlTrim(value);
+  return DECIMAL_PATTERN.test(v) ? Number(v) : Number.NaN;
+}
+
+/** The decimals PINT A-NZ 1.1.4 allows a currency's amounts. */
+function currencyDecimals(currency: string | undefined): number {
+  const c = normalizeSpace(currency ?? "").toUpperCase();
+  if (["BHD", "IQD", "JOD", "KWD", "LYD", "OMR", "TND"].includes(c)) return 3;
+  if (c === "CLF" || c === "UYW") return 4;
+  return 2;
+}
+
+/** The digits after the first point, as the rule counts them: trailing spaces too. */
+const decimalsOf = (text: string) =>
+  text.slice(text.indexOf(".") + 1).length * Number(text.includes("."));
+
+/** The schemes whose identifier format rule an empty identifier fails, at 1.1.3, in place of ibr-079. */
+const FORMAT_SCHEMES = new Set("0088 0007 0192 0184 0208 0201 0210 9907 0211 9906 0151".split(" "));
+
+/**
+ * True when PINT A-NZ 1.1.3 doesn't fail an empty element under ibr-079, as
+ * observed with the validator on PINT A-NZ 1.1.3 (the official artefacts,
+ * resources.zip as artefacts/manifest.json pins it), by emptying each leaf of
+ * the official examples in turn: an identifier under a scheme with a format
+ * rule, an attached document, a line's document reference type, a line
+ * item's classification code or standard identifier, and the tax currency
+ * code. (Amounts, dates and the like fail the schema first.) At 1.1.4 every
+ * empty element fails it. `chain` is the element's ancestors, the root first.
+ */
+function shadowed113(el: XmlElement, chain: readonly XmlElement[]): boolean {
+  const names = [...chain, el].map((e) => e.local);
+  const ends = (...steps: string[]) =>
+    steps.every((step, k) => names[names.length - steps.length + k] === step);
+  const line = chain.some(isLine);
+  const scheme = attrOf(el, "schemeID");
+  if (scheme !== undefined && FORMAT_SCHEMES.has(scheme)) {
+    if (el.local === "EndpointID" || el.local === "CompanyID") return true;
+    if (ends("PartyIdentification", "ID")) return true;
+  }
+  if (el.local.endsWith("BinaryObject")) return true;
+  if (line && ends("DocumentReference", "DocumentTypeCode")) return true;
+  if (line && ends("Item", "CommodityClassification", "ItemClassificationCode")) return true;
+  if (line && ends("Item", "StandardItemIdentification", "ID")) return true;
+  return chain.length === 1 && el.local === "TaxCurrencyCode";
+}
+
+/** True for xs:base64Binary: groups of four, XML whitespace between, padded as the type allows. */
+function isBase64(value: string): boolean {
+  const v = value.replace(/[ \t\r\n]/g, "");
+  return /^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/][AQgw]==|[A-Za-z0-9+/]{2}[AEIMQUYcgkosw048]=)?$/.test(
+    v,
+  );
+}
+
+/** The rules kept fragments fail in the written document `root`. */
+export function keptChecks(
+  root: XmlElement,
+  placed: readonly PlacedKept[],
+  target: Target,
+): KeptFinding[] {
+  const lists = pintCodeLists(target);
+  const v114 = target !== "pint-aunz@1.1.3";
+  const isCreditNote = root.local === "CreditNote";
+  const found = new Map<string, KeptFinding>();
+  const indexOf = new Map(placed.map((p) => [p.el, p.index]));
+  const fail = (
+    rule: string,
+    reason: KeptFinding["reason"],
+    els: readonly XmlElement[] | number,
+    message: string,
+  ) => {
+    const indexes =
+      typeof els === "number"
+        ? [els]
+        : els.flatMap((el) => {
+            const i = indexOf.get(el);
+            return i === undefined ? [] : [i];
+          });
+    if (indexes.length === 0) return;
+    const entry = found.get(rule) ?? { rule, reason, pointers: [], message };
+    for (const i of indexes) {
+      const pointer = `/ext/org.peppol/unmapped/${i}`;
+      if (!entry.pointers.includes(pointer)) entry.pointers.push(pointer);
+    }
+    found.set(rule, entry);
+  };
+  const kept = (place: KeptPlace) => placed.filter((p) => placeAt.get(p.index) === place);
+  const docCurrency = cbc(root, "DocumentCurrencyCode")[0];
+  const docCurrencyText = docCurrency === undefined ? undefined : textOf(docCurrency);
+
+  // Any kept element: no empty element (ibr-079).
+  const parents = new Map<XmlElement, XmlElement>();
+  for (const el of subtree(root))
+    for (const c of el.children) if (c.kind === "element") parents.set(c, el);
+  const placeAt = new Map(placed.map((p) => [p.index, keptPlace(p.path)]));
+  const chainOf = (el: XmlElement) => {
+    const chain: XmlElement[] = [];
+    for (let at = parents.get(el); at !== undefined; at = parents.get(at)) chain.unshift(at);
+    return chain;
+  };
+  for (const p of placed) {
+    const empty = subtree(p.el).find(
+      (el) =>
+        !el.children.some((c) => c.kind === "element") &&
+        normalizeSpace(textOf(el)) === "" &&
+        (v114 || !shadowed113(el, chainOf(el))),
+    );
+    if (empty !== undefined)
+      fail(
+        "ibr-079",
+        "invalid_value",
+        p.index,
+        `A kept fragment holds an empty ${empty.local}: PINT A-NZ refuses an empty element`,
+      );
+  }
+
+  // Amounts in a kept tax total or price discount.
+  for (const p of placed) {
+    if (placeAt.get(p.index) !== "tax-total" && placeAt.get(p.index) !== "price-discount") continue;
+    for (const el of subtree(p.el)) {
+      if (!el.local.endsWith("Amount")) continue;
+      const text = textOf(el);
+      const currency = attrOf(el, "currencyID");
+      // One that isn't a decimal fails the schema, which kept-fragments.ts checks.
+      if (!DECIMAL_PATTERN.test(xmlTrim(text))) continue;
+      // An amount with no currency fails the schema first (kept-fragments.ts checks it).
+      if (currency !== undefined && !onList(lists.currency, currency))
+        fail(
+          "ibr-cl-03",
+          "invalid_value",
+          p.index,
+          `A kept ${el.local}'s currency, "${currency ?? ""}", isn't an ISO 4217 code`,
+        );
+      if (placeAt.get(p.index) === "price-discount") {
+        if (currency !== docCurrencyText)
+          fail(
+            "ibr-126",
+            "invalid_value",
+            p.index,
+            `A kept price discount's ${el.local} is in "${currency ?? ""}", not the document's currency`,
+          );
+        continue;
+      }
+      const allowed = v114 ? currencyDecimals(currency) : 2;
+      if (decimalsOf(text) > allowed)
+        fail(
+          "aligned-ibrp-005",
+          "too_many_decimals",
+          p.index,
+          `A kept ${el.local}, "${text}", has more than ${allowed} decimals`,
+        );
+      if (
+        el.local === "TaxAmount" &&
+        cac(root, "TaxTotal").some((t) => cbc(t, "TaxAmount").includes(el))
+      ) {
+        const ok = v114 ? !/\s/.test(text) && decimalsOf(text) <= allowed : decimalsOf(text) <= 2;
+        if (!ok)
+          fail(
+            "ibr-124",
+            "too_many_decimals",
+            p.index,
+            `A kept tax total's amount, "${text}", has more decimals than its currency allows`,
+          );
+      }
+    }
+  }
+
+  // The tax currency: its code and the tax totals at the root.
+  if (kept("tax-total").length > 0 || kept("tax-currency").length > 0) {
+    const codes = cbc(root, "TaxCurrencyCode");
+    const totals = cac(root, "TaxTotal");
+    const taxAmounts = subtree(root).filter(
+      (el) => el.ns === NS.cbc && el.local === "TaxAmount" && el !== root,
+    );
+    const rootAmounts = totals.flatMap((t) => cbc(t, "TaxAmount"));
+    const keptCodes = codes.filter((c) => indexOf.has(c));
+    const keptTotals = totals.filter((t) => indexOf.has(t));
+    if (codes.length > 1)
+      fail(
+        "xsd",
+        "invalid_value",
+        keptCodes,
+        "A kept tax currency code is a second one: the UBL schema allows one",
+      );
+    for (const code of codes) {
+      const text = textOf(code);
+      if (!onList(lists.currency, text))
+        fail(
+          "ibr-cl-05",
+          "invalid_value",
+          [code],
+          `The kept tax currency, "${text}", isn't an ISO 4217 code`,
+        );
+      if (normalizeSpace(text) === normalizeSpace(docCurrencyText ?? ""))
+        fail(
+          "ibr-077",
+          "invalid_value",
+          [code],
+          `The kept tax currency, "${text}", is the document's currency`,
+        );
+      if (!taxAmounts.some((a) => attrOf(a, "currencyID") === text))
+        fail(
+          "ibr-053",
+          "invalid_value",
+          [code, ...keptTotals],
+          `No tax total is in the kept tax currency, "${text}"`,
+        );
+    }
+    const amountOnly = totals.filter((t) => cac(t, "TaxSubtotal").length === 0);
+    if (amountOnly.length !== (codes.length > 0 ? 1 : 0))
+      fail(
+        "aligned-ibrp-022",
+        "invalid_value",
+        [...amountOnly, ...keptCodes],
+        codes.length > 0
+          ? "A tax currency needs exactly one tax total in it, with no breakdown"
+          : "A tax total with no breakdown is for a tax currency, and the document has none",
+      );
+    const inCurrency = (currency: string) =>
+      rootAmounts.filter((a) => attrOf(a, "currencyID") === currency);
+    const first = codes[0];
+    if (first !== undefined) {
+      const tax = normalizeSpace(textOf(first));
+      if (v114) {
+        const inTax = totals.filter((t) =>
+          cbc(t, "TaxAmount").some((a) => attrOf(a, "currencyID") === tax),
+        );
+        if (inTax.length > 1)
+          fail(
+            "ibr-sr-66",
+            "invalid_value",
+            inTax,
+            "More than one tax total is in the tax currency",
+          );
+      }
+      const a = inCurrency(tax).map((el) => numberOf(textOf(el)));
+      const b = inCurrency(normalizeSpace(docCurrencyText ?? "")).map((el) => numberOf(textOf(el)));
+      const signs =
+        (a.some((n) => n <= 0) && b.some((n) => n <= 0)) ||
+        (a.some((n) => n >= 0) && b.some((n) => n >= 0));
+      if (!signs)
+        fail(
+          "ibr-084",
+          "invalid_value",
+          [first, ...keptTotals],
+          "The tax total in the tax currency and the one in the document's currency don't have the same sign",
+        );
+    }
+    if (v114) {
+      const inDoc = totals.filter((t) =>
+        cbc(t, "TaxAmount").some(
+          (a) => attrOf(a, "currencyID") === normalizeSpace(docCurrencyText ?? ""),
+        ),
+      );
+      if (inDoc.length !== 1)
+        fail(
+          "ibr-sr-65",
+          "invalid_value",
+          inDoc,
+          "More than one tax total is in the document's currency",
+        );
+    }
+  }
+
+  // The invoicing period's description code.
+  for (const p of kept("period-code")) {
+    if (!["3", "35", "432"].includes(normalizeSpace(textOf(p.el))))
+      fail(
+        "aligned-ibrp-cl-02",
+        "invalid_value",
+        p.index,
+        `The kept invoicing period description code, "${textOf(p.el)}", isn't 3, 35 or 432`,
+      );
+  }
+  const periodCodes = down(root, "cac:InvoicePeriod", "cbc:DescriptionCode");
+  if (periodCodes.length > 0 && cbc(root, "TaxPointDate").length > 0)
+    fail(
+      "aligned-ibrp-006",
+      "invalid_value",
+      periodCodes,
+      "The invoicing period has a description code, and the invoice a tax point date: PINT A-NZ allows one of them",
+    );
+  if (periodCodes.length > 1)
+    fail(
+      "ibr-sr-49",
+      "invalid_value",
+      periodCodes,
+      "The invoicing period has more than one description code",
+    );
+
+  // A line item's commodity classification.
+  for (const p of kept("classification")) {
+    for (const code of cbc(p.el, "ItemClassificationCode")) {
+      const list = attrOf(code, "listID");
+      if (list === undefined)
+        fail("ibr-065", "missing_term", p.index, "A kept item classification code has no listID");
+      else if (!onList(lists.itemClassification, list))
+        fail(
+          "ibr-cl-13",
+          "invalid_value",
+          p.index,
+          `A kept item classification's listID, "${list}", isn't a UNCL 7143 code`,
+        );
+    }
+  }
+
+  /** The reference scheme of an id under a reference of type 130 (ibr-cl-07). */
+  const schemes = (ref: XmlElement, index: number) => {
+    if (!cbc(ref, "DocumentTypeCode").some((t) => textOf(t) === "130")) return;
+    for (const id of cbc(ref, "ID")) {
+      const scheme = attrOf(id, "schemeID");
+      if (scheme !== undefined && !onList(lists.documentReference, scheme))
+        fail(
+          "ibr-cl-07",
+          "invalid_value",
+          index,
+          `A kept document reference's schemeID, "${scheme}", isn't a UNCL 1153 code`,
+        );
+    }
+  };
+
+  // A line's document reference.
+  for (const line of new Set(kept("line-reference").map((p) => p.parent))) {
+    const refs = cac(line, "DocumentReference");
+    const type = (ref: XmlElement) => cbc(ref, "DocumentTypeCode");
+    if (!refs.some((r) => type(r).some((t) => textOf(t) === "130")))
+      fail(
+        "aligned-ibrp-060",
+        "invalid_value",
+        refs,
+        "A kept line document reference's type isn't 130",
+      );
+    const typed = refs.filter((r) =>
+      type(r).some((t) =>
+        v114 ? normalizeSpace(textOf(t)) === "130" : numberOf(textOf(t)) === 130,
+      ),
+    );
+    if (typed.length > 1)
+      fail(
+        "ibr-089",
+        "invalid_value",
+        typed,
+        "A line has more than one document reference of type 130",
+      );
+    if (v114) {
+      const others = refs.filter((r) => {
+        const [t] = type(r);
+        return t === undefined || normalizeSpace(textOf(t)) !== "130";
+      });
+      if (others.length > 1)
+        fail(
+          "ibr-sr-68",
+          "invalid_value",
+          others,
+          "A line has more than one document reference of another type",
+        );
+    }
+    for (const ref of refs) {
+      const index = indexOf.get(ref);
+      if (index === undefined) continue;
+      schemes(ref, index);
+    }
+  }
+
+  // An additional document reference.
+  if (kept("document-reference").length > 0) {
+    const refs = cac(root, "AdditionalDocumentReference");
+    const types = (ref: XmlElement) => cbc(ref, "DocumentTypeCode").map(textOf);
+    for (const p of kept("document-reference")) {
+      const ref = p.el;
+      const t = types(ref);
+      const [id] = cbc(ref, "ID");
+      if (id === undefined || normalizeSpace(textOf(id)) === "")
+        fail("ibr-052", "missing_term", p.index, "A kept additional document reference has no ID");
+      const schemed = cbc(ref, "ID").some((i) => attrOf(i, "schemeID") !== undefined);
+      if (
+        !(t.includes("130") || (isCreditNote && t.includes("50")) || (!schemed && t.length === 0))
+      )
+        fail(
+          "aligned-ibrp-sr-43",
+          "invalid_value",
+          p.index,
+          `A kept additional document reference's type, "${t.join(", ")}", isn't 130${isCreditNote ? " or 50" : ""}, and it has a type or a schemeID`,
+        );
+      if (cbc(ref, "DocumentDescription").length > 1)
+        fail(
+          "ibr-sr-33",
+          "invalid_value",
+          p.index,
+          "A kept additional document reference has more than one description",
+        );
+      if (t.includes("130")) {
+        if (cac(ref, "Attachment").length > 0)
+          fail(
+            "ibr-071",
+            "invalid_value",
+            p.index,
+            "A kept invoiced object reference (type 130) has an attachment",
+          );
+        if (cbc(ref, "DocumentDescription").length > 0)
+          fail(
+            "ibr-072",
+            "invalid_value",
+            p.index,
+            "A kept invoiced object reference (type 130) has a description",
+          );
+      }
+      schemes(ref, p.index);
+      for (const object of subtree(ref).filter((el) => el.local.endsWith("BinaryObject"))) {
+        const mime = attrOf(object, "mimeCode");
+        // One with no mimeCode fails the schema first (kept-fragments.ts checks it).
+        if (mime === undefined) continue;
+        if (!isBase64(textOf(object)))
+          fail(
+            "ibt-125",
+            "invalid_value",
+            p.index,
+            "A kept attached document isn't base64, which the schema needs",
+          );
+        if (!lists.mime.has(mime)) {
+          if (mime !== "application/xml")
+            fail(
+              "ibr-cl-24",
+              "invalid_value",
+              p.index,
+              `A kept attached document's mimeCode, "${mime}", isn't one PINT A-NZ allows`,
+            );
+          fail(
+            "aligned-ibrp-cl-04",
+            "invalid_value",
+            p.index,
+            `A kept attached document's mimeCode, "${mime}", isn't one PINT A-NZ allows`,
+          );
+        }
+      }
+    }
+    const invoiced = refs.filter((r) => types(r).includes("130"));
+    if (invoiced.length > 1)
+      fail(
+        "ibr-078",
+        "invalid_value",
+        invoiced,
+        "More than one additional document reference is of type 130",
+      );
+    const projects = refs.filter((r) => types(r).includes("50"));
+    if (projects.length > 1)
+      fail(
+        "ibr-090",
+        "invalid_value",
+        projects,
+        "More than one additional document reference is of type 50",
+      );
+  }
+
+  // Identifiers in a kept party, as their schemes' rules test them.
+  const identifiers = (p: PlacedKept) => {
+    for (const el of subtree(p.el)) {
+      const scheme = attrOf(el, "schemeID");
+      if (scheme === undefined || el.ns !== NS.cbc) continue;
+      if (el.local === "ID" && p.el !== el) {
+        const sepa = normalizeSpace(scheme) === "SEPA" && placeAt.get(p.index) === "payee";
+        if (!sepa && !onList(lists.icd, scheme))
+          fail(
+            "ibr-cl-10",
+            "invalid_value",
+            p.index,
+            `A kept party identifier's scheme, "${scheme}", isn't an ISO 6523 ICD code`,
+          );
+      }
+      if (
+        el.local === "CompanyID" &&
+        !onList(lists.icd, scheme) &&
+        down(p.el, "cac:PartyLegalEntity", "cbc:CompanyID").includes(el)
+      )
+        fail(
+          "ibr-cl-11",
+          "invalid_value",
+          p.index,
+          `A kept legal registration's scheme, "${scheme}", isn't an ISO 6523 ICD code`,
+        );
+      if (el.local !== "ID" && el.local !== "CompanyID" && el.local !== "EndpointID") continue;
+      // At 1.1.4 an empty identifier fails ibr-079 alone: observed with the
+      // validator, no format rule is tested on it there.
+      if (v114 && normalizeSpace(textOf(el)) === "") continue;
+      const rule =
+        identifierRule(scheme, textOf(el)) ?? identifierFormatRule(scheme, textOf(el), target);
+      if (rule !== undefined)
+        fail(
+          rule,
+          "invalid_value",
+          p.index,
+          `A kept identifier, "${textOf(el)}", isn't valid under its scheme ${scheme}`,
+        );
+    }
+  };
+
+  // The payee.
+  const payees = cac(root, "PayeeParty");
+  if (payees.length > 1)
+    fail("xsd", "invalid_value", payees, "A kept payee is a second one: the UBL schema allows one");
+  const supplier = down(root, "cac:AccountingSupplierParty", "cac:Party")[0];
+  for (const p of kept("payee")) {
+    const names = down(p.el, "cac:PartyName", "cbc:Name");
+    const ids = down(p.el, "cac:PartyIdentification", "cbc:ID");
+    const companies = down(p.el, "cac:PartyLegalEntity", "cbc:CompanyID");
+    const registration = down(supplier, "cac:PartyLegalEntity", "cbc:RegistrationName").map(textOf);
+    const sameAsSeller = (a: XmlElement[], b: XmlElement[]) =>
+      a.some((x) =>
+        b.some(
+          (y) =>
+            normalizeSpace(textOf(x)) === normalizeSpace(textOf(y)) &&
+            normalizeSpace(attrOf(x, "schemeID") ?? "").toUpperCase() ===
+              normalizeSpace(attrOf(y, "schemeID") ?? "").toUpperCase(),
+        ),
+      );
+    const notSepa = (els: XmlElement[]) =>
+      els.filter((e) => normalizeSpace(attrOf(e, "schemeID") ?? "").toUpperCase() !== "SEPA");
+    let distinct: boolean;
+    if (v114) {
+      const sellerCompanies = down(supplier, "cac:PartyLegalEntity", "cbc:CompanyID");
+      const sellerIds = notSepa(down(supplier, "cac:PartyIdentification", "cbc:ID"));
+      if (companies.length > 0 && sellerCompanies.length > 0)
+        distinct = !sameAsSeller(companies, sellerCompanies);
+      else if (notSepa(ids).length > 0 && sellerIds.length > 0)
+        distinct = !sameAsSeller(notSepa(ids), sellerIds);
+      else
+        distinct = !names.some((n) =>
+          registration.some(
+            (r) => normalizeSpace(textOf(n)).toUpperCase() === normalizeSpace(r).toUpperCase(),
+          ),
+        );
+      if (!names.some((n) => normalizeSpace(textOf(n)) !== "")) distinct = false;
+    } else {
+      const sellerNames = down(supplier, "cac:PartyName", "cbc:Name").map(textOf);
+      const sellerIds = down(supplier, "cac:PartyIdentification", "cbc:ID").map(textOf);
+      distinct =
+        names.length > 0 &&
+        !names.some((n) => sellerNames.includes(textOf(n))) &&
+        !ids.some((i) => sellerIds.includes(textOf(i)));
+    }
+    if (!distinct)
+      fail(
+        "ibr-017",
+        "invalid_value",
+        p.index,
+        "The kept payee needs a name, and must be a party other than the seller",
+      );
+    const namedAsSeller = !v114 && names.some((n) => registration.includes(textOf(n)));
+    // At 1.1.3 the scheme isn't normalized; one with none is counted at both.
+    const counted = v114
+      ? notSepa(ids)
+      : ids.filter((i) => (attrOf(i, "schemeID") ?? "").toUpperCase() !== "SEPA");
+    if (counted.length > 1 && !namedAsSeller)
+      fail(
+        "ibr-105",
+        "invalid_value",
+        p.index,
+        "The kept payee has more than one identifier other than SEPA",
+      );
+    if (companies.length > 1 && !namedAsSeller)
+      fail(
+        "ibr-106",
+        "invalid_value",
+        p.index,
+        "The kept payee has more than one legal registration",
+      );
+    if (names.length > 1 && !namedAsSeller)
+      fail("ibr-sr-19", "invalid_value", p.index, "The kept payee has more than one name");
+    identifiers(p);
+  }
+
+  // The seller's tax representative.
+  const representatives = cac(root, "TaxRepresentativeParty");
+  if (representatives.length > 1)
+    fail(
+      "xsd",
+      "invalid_value",
+      representatives,
+      "A kept tax representative is a second one: the UBL schema allows one",
+    );
+  for (const p of kept("tax-representative")) {
+    const names = down(p.el, "cac:PartyName", "cbc:Name");
+    const named = v114
+      ? names.some((n) => normalizeSpace(textOf(n)) !== "")
+      : normalizeSpace(names[0] === undefined ? "" : textOf(names[0])) !== "";
+    if (!named) fail("ibr-018", "missing_term", p.index, "The kept tax representative has no name");
+    // Observed with the validator: 1.1.3 passes a second name here.
+    if (v114 && names.length > 1)
+      fail(
+        "ibr-sr-22",
+        "invalid_value",
+        p.index,
+        "The kept tax representative has more than one name",
+      );
+    const addresses = cac(p.el, "PostalAddress");
+    if (addresses.length === 0)
+      fail("ibr-019", "missing_term", p.index, "The kept tax representative has no postal address");
+    for (const address of addresses) {
+      const [country] = down(address, "cac:Country", "cbc:IdentificationCode");
+      if (normalizeSpace(country === undefined ? "" : textOf(country)) === "")
+        fail(
+          "ibr-020",
+          "missing_term",
+          p.index,
+          "The kept tax representative's address has no country",
+        );
+      if (down(address, "cac:AddressLine", "cbc:Line").length > 1)
+        fail(
+          "ibr-sr-55",
+          "invalid_value",
+          p.index,
+          "The kept tax representative's address has more than one address line",
+        );
+    }
+    for (const country of down(p.el, "cac:PostalAddress", "cac:Country", "cbc:IdentificationCode"))
+      if (!onList(lists.country, textOf(country)))
+        fail(
+          "ibr-cl-14",
+          "invalid_value",
+          p.index,
+          `The kept tax representative's country, "${textOf(country)}", isn't an ISO 3166 code`,
+        );
+    const taxIds = down(p.el, "cac:PartyTaxScheme", "cbc:CompanyID");
+    if (taxIds.length === 0)
+      fail(
+        v114 ? "aligned-ibr-006-aunz" : "ibr-056",
+        "missing_term",
+        p.index,
+        "The kept tax representative has no tax identifier",
+      );
+    if (v114 && taxIds.length > 1)
+      fail(
+        "ibr-sr-23",
+        "invalid_value",
+        p.index,
+        "The kept tax representative has more than one tax identifier",
+      );
+    if (v114 && cac(p.el, "PartyTaxScheme").length > 1)
+      fail(
+        "ibr-sr-64",
+        "invalid_value",
+        p.index,
+        "The kept tax representative has more than one tax scheme",
+      );
+    identifiers(p);
+  }
+
+  // A line's price discount.
+  for (const p of kept("price-discount")) {
+    const [base] = cbc(p.el, "BaseAmount");
+    const [amount] = cbc(p.el, "Amount");
+    const [price] = cbc(p.parent, "PriceAmount");
+    if (base !== undefined) {
+      const b = parseDecimal(xmlTrim(textOf(base)));
+      const a = amount === undefined ? null : parseDecimal(xmlTrim(textOf(amount)));
+      const pr = price === undefined ? null : parseDecimal(xmlTrim(textOf(price)));
+      if (b !== null && a !== null && (pr === null || compare(pr, subtract(b, a)) !== 0))
+        fail(
+          "aligned-ibrp-004",
+          "arithmetic",
+          p.index,
+          "A kept price discount's base amount less its amount isn't the line's price",
+        );
+    }
+  }
+  const lines = new Set(kept("price-discount").map((p) => p.parent));
+  for (const price of lines) {
+    const discounts = cac(price, "AllowanceCharge");
+    const bases = discounts.flatMap((d) => cbc(d, "BaseAmount")).map((b) => numberOf(textOf(b)));
+    if (bases.length > 0 && !bases.some((n) => n >= 0))
+      fail(
+        "ibr-028",
+        "invalid_value",
+        discounts,
+        "A kept price discount's base amount is below zero",
+      );
+    if (discounts.flatMap((d) => cbc(d, "Amount")).length > 1)
+      fail("ibr-111", "invalid_value", discounts, "A line's price has more than one discount");
+  }
+
+  return [...found.values()];
+}

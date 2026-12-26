@@ -62,6 +62,7 @@ import {
   type RateGroup,
   resolveItem,
 } from "./items";
+import { keptChecks } from "./kept-checks";
 import { type Carried, elementMismatch, uncheckedKind } from "./kept-fragments";
 import { isNzbnEndpoint, SCHEME_ABN, SCHEME_GLN } from "./participant";
 import { pintCodeLists } from "./pint-code-lists";
@@ -4157,6 +4158,18 @@ export function toUbl(
       (path, i) => placed.has(i) && !keptAlwaysWritten(doc, path, rootName),
     ),
   );
+  placedNotGst.push(
+    ...keptChecks(
+      root,
+      [...placed].map(([index, { el, parent }]) => ({
+        index,
+        path: (fragments[index] as UnmappedFragment).path,
+        el,
+        parent,
+      })),
+      target,
+    ).map((f) => ({ ...f, kind: "structural" as const })),
+  );
   if (placedNotGst.length > 0) {
     return {
       ok: false,
@@ -4636,13 +4649,13 @@ function keptIndicators(
   );
 }
 
-/** Place each kept fragment under the parent its path names; returns the indexes placed. */
+/** Place each kept fragment under the parent its path names; returns each element placed, by index. */
 function placeFragments(
   root: XmlElement,
   fragments: readonly UnmappedFragment[],
   warn: (code: string, detail: string, pointer?: string) => void,
-): Set<number> {
-  const placed = new Set<number>();
+): Map<number, { el: XmlElement; parent: XmlElement }> {
+  const placed = new Map<number, { el: XmlElement; parent: XmlElement }>();
   const byPath = new Map<string, XmlElement>();
   walkPaths(root, `/${root.local}`, root.ns, (el, path) => byPath.set(path, el));
   fragments.forEach((fragment, i) => {
@@ -4697,8 +4710,9 @@ function placeFragments(
       return;
     }
     try {
-      parent.children.push(parseXml(fragment.xml));
-      placed.add(i);
+      const el = parseXml(fragment.xml);
+      parent.children.push(el);
+      placed.set(i, { el, parent });
     } catch (error) {
       if (!(error instanceof PeppolXmlError)) throw error;
       warn(

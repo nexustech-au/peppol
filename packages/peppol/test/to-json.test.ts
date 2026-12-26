@@ -211,9 +211,18 @@ describe("toJson maps the document", () => {
     expect(report.warnings.map((w) => w.code)).toEqual(["W_ATTACHMENT_NOT_BASE64"]);
     // The ADRs themselves are kept in UBL form, so the UBL can be rebuilt.
     expect(report.preserved_unmapped).toBe(3);
-    const back = toUbl(document, { target: "pint-aunz@1.1.4" }) as ToUblResult;
-    expect(back.xml).toContain('filename="INV-1004.pdf"');
-    expect(back.report.warnings.map((w) => w.code)).toEqual(["W_NOT_WRITTEN"]);
+    // Written back, the one that isn't base64 fails the schema, so toUbl
+    // refuses it at its kept fragment.
+    const back = toUbl(document, { target: "pint-aunz@1.1.4" });
+    expect(back.ok ? [] : back.refusals.map((r) => [r.rule, r.pointers])).toContainEqual([
+      "ibt-125",
+      ["/ext/org.peppol/unmapped/2"],
+    ]);
+    const good = structuredClone(document);
+    good.ext?.["org.peppol"]?.unmapped?.splice(1, 2);
+    good.attachments = good.attachments?.slice(0, 1);
+    const written = toUbl(good, { target: "pint-aunz@1.1.4" }) as ToUblResult;
+    expect(written.xml).toContain('filename="INV-1004.pdf"');
   });
 
   test("a second tax total in the tax currency is kept unmapped", () => {

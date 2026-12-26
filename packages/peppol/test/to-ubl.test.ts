@@ -2935,7 +2935,7 @@ describe("what toUbl writes", () => {
       x.ext = {
         "org.peppol": {
           unmapped: [
-            { path: "/Invoice/Q{urn:x}Z[1]", xml: '<Z xmlns="urn:x"/>' },
+            { path: "/Invoice/Q{urn:x}Z[1]", xml: '<Z xmlns="urn:x">z</Z>' },
             {
               path: "/Invoice/cac:AccountingSupplierParty[1]/cac:Party[1]/Q{urn:x}A[1]",
               xml: '<A xmlns="urn:x">1</A>',
@@ -2945,7 +2945,7 @@ describe("what toUbl writes", () => {
       };
     });
     const out = ok(d);
-    expect(out.xml.trimEnd().endsWith("<ns1:Z/>\n</Invoice>")).toBe(true);
+    expect(out.xml.trimEnd().endsWith("<ns1:Z>z</ns1:Z>\n</Invoice>")).toBe(true);
     expect(out.xml).toMatch(/<\/cac:PartyLegalEntity>\s*<ns1:A>1<\/ns1:A>\s*<\/cac:Party>/);
   });
 });
