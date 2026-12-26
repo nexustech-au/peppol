@@ -585,12 +585,31 @@ describe("toJson maps the document", () => {
       });
     });
 
-    test("an ABN with a GST branch number is split, spaced or not", () => {
+    test("an ABN with a GST branch number is an ABN, kept as received, spaced or not", () => {
+      const noCountry = (value: string) =>
+        toJson(
+          edit(
+            edit(
+              INVOICE,
+              /(<cac:AccountingSupplierParty>[\s\S]*?<cac:PartyTaxScheme>\s*<cbc:CompanyID>)[^<]*/,
+              `$1${value}`,
+            ),
+            /(<cac:AccountingSupplierParty>[\s\S]*?)<cac:Country>[\s\S]*?<\/cac:Country>/,
+            "$1",
+          ),
+        ).document.supplier;
       for (const printed of ["51100000170002", "51 100 000 170 002"]) {
         const supplier = sellerTax(printed);
-        expect(supplier?.tax_id).toEqual({ scheme: "AU:ABN", value: "51100000170" });
-        expect(supplier?.identifiers).toContainEqual({ scheme: "AU:GST_BRANCH", value: "002" });
+        expect(supplier?.tax_id).toEqual({ scheme: "AU:ABN", value: printed });
+        expect(supplier?.identifiers?.map((i) => i.scheme)).not.toContain("AU:GST_BRANCH");
+        // An ABN by its digits, with no country to say so.
+        expect(noCountry(printed)?.tax_id).toEqual({ scheme: "AU:ABN", value: printed });
       }
+      // The first 11 digits not a valid ABN, with no country: not read as one.
+      expect(noCountry("51100000171002")?.tax_id).toEqual({
+        scheme: "TAX",
+        value: "51100000171002",
+      });
     });
   });
 

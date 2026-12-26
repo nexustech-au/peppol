@@ -865,20 +865,14 @@ function periodOf(r: Reader, el: XmlElement | undefined): Period | undefined {
 }
 
 /**
- * A party's GST id, kept as received: an ABN with a GST branch number (14
- * digits, spaced or not) is split.
+ * A party's GST id, kept as received. An ABN with a GST branch number (14
+ * digits, spaced or not, the first 11 a valid ABN) is an ABN too.
  */
-function taxIdOf(
-  value: string,
-  country: string | undefined,
-): { taxId: SchemedId; branch?: string } {
-  const branch = parseGstBranchNumber(value);
-  if (branch !== null)
-    return { taxId: { scheme: "AU:ABN", value: branch.abn }, branch: branch.branch };
-  if (isValidAbn(value)) return { taxId: { scheme: "AU:ABN", value } };
-  if (isValidNzGstNumber(value)) return { taxId: { scheme: "NZ:GST", value } };
+function taxIdOf(value: string, country: string | undefined): SchemedId {
+  if (isValidAbn(value) || parseGstBranchNumber(value) !== null) return { scheme: "AU:ABN", value };
+  if (isValidNzGstNumber(value)) return { scheme: "NZ:GST", value };
   const scheme = country === "AU" ? "AU:ABN" : country === "NZ" ? "NZ:GST" : "TAX";
-  return { taxId: { scheme, value } };
+  return { scheme, value };
 }
 
 function addressOf(r: Reader, el: XmlElement | undefined): Address | undefined {
@@ -931,14 +925,13 @@ function partyOf(
   const address = addressOf(r, r.one(el, cac("PostalAddress")));
 
   let taxId: SchemedId | undefined;
-  let branch: string | undefined;
   const pts = r.one(el, cac("PartyTaxScheme"));
   const schemeId = textOf(r.one(r.one(pts, cac("TaxScheme")), cbc("ID")) ?? el).trim();
   const companyText = textOf(r.one(pts, cbc("CompanyID")) ?? el).trim();
   if (pts !== undefined && schemeId.toUpperCase() === "GST" && companyText !== "") {
     const company = r.get(pts, cbc("CompanyID")) as string;
     r.get(pts, cac("TaxScheme"), cbc("ID"));
-    ({ taxId, branch } = taxIdOf(company, address?.country));
+    taxId = taxIdOf(company, address?.country);
   }
 
   const legal = r.one(el, cac("PartyLegalEntity"));
@@ -953,7 +946,6 @@ function partyOf(
         : { scheme: bookkeeScheme(scheme, legalId), value: legalId, legal: true },
     );
   }
-  if (branch !== undefined) identifiers.push({ scheme: "AU:GST_BRANCH", value: branch });
 
   const contactEl = r.one(el, cac("Contact"));
   const contact = tidy<Contact>({
