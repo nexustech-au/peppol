@@ -760,12 +760,12 @@ describe("derivations", () => {
       const noId = refused(doc("payment", (d) => (d.payment = { means: [m] })));
       expect(noId.refusals).toEqual([
         expect.objectContaining({
-          // A blank id is written and fails aligned-ibrp-016; a missing one, 018.
+          // A missing or empty id fails aligned-ibrp-018; a blank one, 016.
           rule: !("code" in m)
             ? "ibt-084"
-            : (m as PaymentMeans).account?.id !== undefined
-              ? "aligned-ibrp-016"
-              : "aligned-ibrp-018",
+            : ((m as PaymentMeans).account?.id ?? "") === ""
+              ? "aligned-ibrp-018"
+              : "aligned-ibrp-016",
           reason: "missing_term",
           pointers: ["/payment/means/0/account/id"],
           message: expect.stringContaining("(ibt-084)"),
@@ -940,33 +940,44 @@ describe("derivations", () => {
     );
     expect(mixed.report.derived.map((x) => x.pointer)).not.toContain("/lines/3/net");
     expect(shareWarnings(mixed)).toEqual([]);
-    // Lines that can't meet the net a cent a line, 3 × 10.00 against 29.95 or
-    // 31.00: the derived nets are spread to meet it, as PINT tests, and warned.
-    for (const [total, exact, target] of [
-      ["29.95", "27.2727", "27.23"],
-      ["31.00", "27.2727", "28.18"],
-    ]) {
-      const far = ok(inclusiveDoc(inclusiveLines("10.00", 3), { total, due: total }));
-      expect(amountOf(far, "TaxInclusiveAmount")).toBe(total);
-      expect(amountOf(far, "LineExtensionAmount")).toBe(target);
-      expect(far.report.warnings.filter((w) => w.code === "line_nets_spread")).toEqual([
-        {
-          code: "line_nets_spread",
-          detail: `The GST-exclusive line nets at 10% sum to ${exact} exactly; they are spread in proportion to ${target} to meet the net, more than 0.02 from it`,
-          pointer: "/totals/net",
-        },
+    // The GST-inclusive lines must meet a printed total exactly: 3 × 10.00
+    // against 29.95 or 31.00 is a gap between given figures, refused.
+    for (const total of ["29.95", "31.00"]) {
+      const far = refused(inclusiveDoc(inclusiveLines("10.00", 3), { total, due: total }));
+      expect(far.refusals).toEqual([
+        expect.objectContaining({
+          rule: "ibr-co-13",
+          pointers: ["/totals/total", "/lines"],
+          message: `The GST-inclusive lines, less allowances and plus charges at their GST-inclusive value, sum to 30.00; the printed total is ${total}`,
+        }),
       ]);
     }
+    // A spread of a cent a line that ends more than 0.02 from the exact sum
+    // is warned: GST 2.76 against a share of 2.7273.
+    const cents = ok(
+      inclusiveDoc(inclusiveLines("10.00", 3), { tax: "2.76", total: "30.00", due: "30.00" }),
+    );
+    expect(amountOf(cents, "LineExtensionAmount")).toBe("27.24");
+    expect(cents.report.warnings.filter((w) => w.code === "line_nets_spread")).toEqual([
+      {
+        code: "line_nets_spread",
+        detail:
+          "The GST-exclusive line nets at 10% sum to 27.2727 exactly; they are spread to 27.24 to meet the net, more than 0.02 from it",
+        pointer: "/totals/net",
+      },
+    ]);
     // Lines with no GST keep their nets: if they can't meet the net, refused once.
     const fixed = refused(
       inclusiveDoc(inclusiveLines("10.00", 3, FREE), {
         net: "29.95",
-        tax: "0.00",
-        total: "29.95",
-        due: "29.95",
+        tax: "0.05",
+        total: "30.00",
+        due: "30.00",
       }),
     );
-    expect(rules(fixed)).toEqual(["ibr-co-13:arithmetic"]);
+    expect(fixed.refusals.filter((x) => x.rule === "ibr-co-13").map((x) => x.message)).toEqual([
+      "The line nets, with no GST and given, sum to 30.00, not 29.95",
+    ]);
     // 0.06 / 11 = 0.00545 → 0.01; −10.05 → −0.91, half away from zero.
     expect(
       valuesOf(ok(inclusiveDoc(inclusiveLines("0.06", 1), { total: "0.06" })), "ibt-110"),
@@ -1137,7 +1148,7 @@ describe("derivations", () => {
       ),
     );
     expect(netsOf(charged)).toEqual(["99.50", "100.00"]);
-    // With no rows, the cents left over go on the rate with the largest G.
+    // With no rows, the cents left over are split over the rates by G.
     const noRows = ok(
       inclusiveDoc([...inclusiveLines("110.00", 1), ...inclusiveLines("230.00", 1, S15)], {
         net: "299.50",
@@ -1145,7 +1156,24 @@ describe("derivations", () => {
         total: "340.00",
       }),
     );
-    expect(netsOf(noRows)).toEqual(["100.00", "199.50"]);
+    // 0.50 split in proportion to G (110.00 and 230.00): 0.16 and 0.34.
+    expect(netsOf(noRows)).toEqual(["99.84", "199.66"]);
+    // A derived row is never refused: GST 0.90 from the shares, split by G
+    // with no row past what PINT's 1.00 allows (aligned-ibrp-051-aunz).
+    const lines2 = [...inclusiveLines("141.91", 1), ...inclusiveLines("263.01", 1, S15)];
+    const split = ok(inclusiveDoc(lines2, { net: "356.81", tax: "48.11", total: "404.92" }));
+    expect(split.xml.match(/<cbc:TaxAmount currencyID="AUD">[^<]+</g)?.slice(1)).toEqual([
+      '<cbc:TaxAmount currencyID="AUD">13.22<',
+      '<cbc:TaxAmount currencyID="AUD">34.89<',
+    ]);
+    // When no split can keep both rows within 1.00, the given GST is refused.
+    const over = refused(inclusiveDoc(lines2, { net: "355.01", tax: "49.91", total: "404.92" }));
+    expect(over.refusals.map((x) => [x.rule, x.pointers[0]])).toContainEqual([
+      "aligned-ibrp-051-aunz",
+      "/totals/tax",
+    ]);
+    // The library's own rows are not refused again (no ibr-co-14).
+    expect(rules(over)).not.toContain("ibr-co-14:arithmetic");
     // Past PINT's 1.00 at a rate: refused, as the same figures exclusive are.
     const far = refused(
       inclusiveDoc(inclusiveLines("10.00", 3), { net: "500.00", tax: "50.00", total: "550.00" }),
@@ -1155,7 +1183,7 @@ describe("derivations", () => {
         rule: "ibr-co-13",
         reason: "arithmetic",
         message:
-          "The GST-inclusive lines at 10% sum to 30.00 (27.2727 GST-exclusive); the net 500.00 needs 500.00 from them, 472.7273 away, more than PINT's 1.00",
+          "The GST-inclusive lines, less allowances and plus charges at their GST-inclusive value, sum to 30.00; the printed total is 550.00",
       }),
     );
     // 0.90 off is within; PINT's own GST test (aligned-ibrp-051-aunz) binds
@@ -1175,15 +1203,28 @@ describe("derivations", () => {
         ),
       )[0],
     ).toBe("ibr-co-13:arithmetic");
-    // A line whose net would reach zero: refused.
+    // 0.00 is the honest rounding of a net under a cent: one line of 0.01 as
+    // 0.00 / 0.01 / 0.01, or two as 0.01 / 0.01 / 0.02, is written so.
+    const one = ok(
+      inclusiveDoc(inclusiveLines("0.01", 1), { net: "0.00", tax: "0.01", total: "0.01" }),
+    );
+    expect(netsOf(one)).toEqual(["0.00"]);
+    const two = ok(
+      inclusiveDoc(inclusiveLines("0.01", 2), { net: "0.01", tax: "0.01", total: "0.02" }),
+    );
+    expect(netsOf(two)).toEqual(["0.00", "0.01"]);
+    // The spread never takes a net of a cent or more to zero: 0.02 beside
+    // 1.00, spread to a net of 0.20, would leave 0.0182 at 0.00.
     const zeroed = refused(
-      inclusiveDoc([...inclusiveLines("0.01", 1), ...inclusiveLines("0.01", 1)], {
-        net: "0.01",
-        tax: "0.01",
-        total: "0.02",
+      inclusiveDoc([...inclusiveLines("0.02", 1), ...inclusiveLines("1.00", 1)], {
+        net: "0.20",
+        tax: "0.82",
+        total: "1.02",
       }),
     );
-    expect(zeroed.refusals[0]?.message).toContain("would take a line net to zero or past it");
+    expect(zeroed.refusals[0]?.message).toBe(
+      "The GST-inclusive lines at 10% sum to 1.02 (0.9273 GST-exclusive); spreading them to 0.20 would take a line net to zero or past it",
+    );
     // Lines that cancel out at a rate can't be spread in proportion.
     const cancel = refused(
       inclusiveDoc([...inclusiveLines("11.00", 1), ...inclusiveLines("-11.00", 1)], {
