@@ -537,8 +537,10 @@ describe("toJson maps the document", () => {
     expect(document.supplier?.identifiers?.filter((i) => i.legal !== true)).toEqual([
       { value: "SUP-0042" },
     ]);
-    expect(report.warnings).toEqual([]);
-    // The blank attribute isn't read: it's kept, and written back as given.
+    // The blank attribute isn't read: it's kept, as a code toUbl refuses under `unmapped`.
+    expect(report.warnings.map((w) => [w.code, w.rule, w.pointer])).toEqual([
+      ["W_UNMAPPED_REFUSED", "unmapped", "/ext/org.peppol/unmapped/0"],
+    ]);
     expect(document.ext?.["org.peppol"]?.unmapped?.map((u) => u.xml)).toEqual(['schemeID=" "']);
     const back = toUbl(document, { target: "pint-aunz@1.1.4" }) as ToUblResult;
     expect(back.xml).toContain('<cbc:ID schemeID=" ">SUP-0042</cbc:ID>');
@@ -1427,6 +1429,7 @@ describe("toJson: line GST, allocated to the breakdown", () => {
       ["W_TAX_CATEGORY", "/lines/0/tax", undefined],
       ["W_ARITH_TOTAL", "/taxes/0/base", "aligned-ibrp-s-08-aunz"],
       ["W_TAX_CATEGORY", "/ext/org.peppol/unmapped/0", "aligned-ibrp-cl-01-aunz"],
+      ["W_UNMAPPED_REFUSED", "/ext/org.peppol/unmapped/0", "unmapped"],
     ]);
   });
 

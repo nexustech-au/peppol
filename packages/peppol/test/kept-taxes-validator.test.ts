@@ -13,7 +13,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { toJson } from "../src/to-json";
 import { type ToUblResult, toUbl } from "../src/to-ubl";
-import { HAVE_ARTEFACTS, VECTORS } from "./helpers";
+import { HAVE_ARTEFACTS, officialExamples, VECTORS } from "./helpers";
 
 setDefaultTimeout(120_000);
 
@@ -472,6 +472,42 @@ describe.skipIf(!READY)(
           : back.refusals.filter((f) => f.rule === "aligned-ibrp-cl-01-aunz");
         expect(cl01.map((f) => f.pointers)).toEqual([["/ext/org.peppol/unmapped/0"]]);
       }
+    });
+
+    test("a second GST category the rows don't count fails in the source, and is warned as one toUbl refuses", () => {
+      const second = (id: string, percent: string) =>
+        `<cac:TaxCategory><cbc:ID>${id}</cbc:ID>${percent}<cac:TaxScheme><cbc:ID>GST</cbc:ID></cac:TaxScheme></cac:TaxCategory>`;
+      // The document allowance gets a second category in GST: Z at 0% (no Z row), and S at 0%.
+      for (const extra of [
+        second("Z", "<cbc:Percent>0</cbc:Percent>"),
+        second("S", "<cbc:Percent>0</cbc:Percent>"),
+      ]) {
+        const xml = edit(
+          ACS,
+          /(<cbc:Amount currencyID="AUD">10\.00<\/cbc:Amount>[\s\S]*?<\/cac:TaxCategory>)/,
+          `$1${extra}`,
+        );
+        for (const target of TARGETS)
+          expect({ extra, target, ok: validate(xml, target).ok }).toEqual({
+            extra,
+            target,
+            ok: false,
+          });
+        const { report } = toJson(xml);
+        expect(
+          report.warnings.filter((w) => w.code === "W_UNMAPPED_REFUSED").map((w) => w.detail),
+        ).toEqual([expect.stringContaining("carries a category")]);
+      }
+    });
+
+    test("no official example's kept fragment is warned as one toUbl refuses", () => {
+      for (const example of officialExamples())
+        expect({
+          name: example.name,
+          warned: toJson(example.xml).report.warnings.filter(
+            (w) => w.code === "W_UNMAPPED_REFUSED",
+          ),
+        }).toEqual({ name: example.name, warned: [] });
     });
 
     test("an amount in another xs:decimal form round-trips as given, and passes on both targets", () => {

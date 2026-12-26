@@ -52,6 +52,7 @@ import {
   type UnmappedFragment,
 } from "./document";
 import { PeppolXmlError } from "./errors";
+import { uncheckedKind } from "./kept-fragments";
 import { type ConversionReport, type DerivedTerm, newReport } from "./report";
 import { bookkeeScheme, identifierRule } from "./schemes";
 import { CUSTOMIZATION_ID, type Target } from "./targets";
@@ -878,6 +879,18 @@ export function toJson(xml: string | Uint8Array, options: ToJsonOptions = {}): T
     scan(el);
   };
   const unmapped = collectUnmapped(r, offList);
+  // A kept fragment that carries what the library doesn't check is refused by toUbl.
+  unmapped.forEach((fragment, index) => {
+    const kind = uncheckedKind(fragment);
+    if (kind !== undefined)
+      report.warnings.push({
+        code: "W_UNMAPPED_REFUSED",
+        rule: "unmapped",
+        detail: `The kept fragment at ${fragment.path} carries a ${kind} the library doesn't check: it is kept as received, and toUbl refuses it`,
+        pointer: `/ext/org.peppol/unmapped/${index}`,
+        path: fragment.path,
+      });
+  });
   if (unmapped.length > 0) ext.unmapped = unmapped;
   const peppol = tidy(ext);
   if (peppol !== undefined) document.ext = { "org.peppol": peppol };
