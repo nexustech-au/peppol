@@ -9,6 +9,8 @@ import {
   checkArithmetic,
   lineNetHolds,
   lineNetOf,
+  type ResolvedTax,
+  taxOfCode,
 } from "./arithmetic";
 import {
   CREDIT_NOTE_TYPE_CODES,
@@ -35,30 +37,30 @@ import {
   within,
   ZERO,
 } from "./decimal";
-import type {
-  Address,
-  AllowanceCharge,
-  BookkeeDocument,
-  Line,
-  LineTax,
-  Party,
-  PaymentMeans,
-  SchemedId,
-  Tax,
-  TaxBreakdown,
-  Totals,
-  UnmappedFragment,
+import {
+  type Address,
+  type AllowanceCharge,
+  BOOKKEE_VERSION,
+  type BookkeeDocument,
+  type Line,
+  type LineAllowanceCharge,
+  type Party,
+  type PaymentMeans,
+  type SchemedId,
+  type TaxCode,
+  type Totals,
+  type UnmappedFragment,
+  type Wallet,
 } from "./document";
 import { PeppolXmlError } from "./errors";
 import {
-  centsOf,
-  derivedOfMovable,
   groupsOf,
   type Item,
-  itemsOf,
-  moveNets,
+  type ItemInput,
+  type ItemRefusal,
+  inGroup,
   type RateGroup,
-  shareOf,
+  resolveItem,
 } from "./items";
 import { isNzbnEndpoint, SCHEME_ABN, SCHEME_GLN } from "./participant";
 import {
@@ -80,19 +82,6 @@ export interface ToUblOptions {
   target?: Target;
   /** The day of the conversion (YYYY-MM-DD), to pick the default target. The function reads no clock. */
   conversionDate?: string;
-  /** The business's own ABN: the buyer's electronic address when the document has no buyer ABN. */
-  ownAbn?: string;
-  /**
-   * The business's own registered name: the buyer name (ibt-044) when the
-   * document prints none, such as the ABR name of `ownAbn`.
-   */
-  ownName?: string;
-  /**
-   * Bookkee's id for the document: the invoice number (ibt-001) when the
-   * document prints none. Default: the document's `id`, else `n/a`. Such
-   * output is for local validation only, never for sending.
-   */
-  id?: string;
   /**
    * Validation-only mode: for a supplier with neither an
    * ABN nor an NZBN, write the UBL without the seller's electronic address
@@ -116,20 +105,7 @@ export type RefusalReason =
   | "missing_tax_category"
   /** A required term is missing and can't be derived. */
   | "missing_term"
-  /**
-   * No GST total is printed and the lines' nets add up to the total, with a
-   * rate that has GST: the GST is unknown, not none. The caller gives it.
-   */
-  | "totals_incomplete"
-  /** A GST label is on the page but no amount was read beside it. A layout fault. */
-  | "gst_amount_unread"
-  /**
-   * A GST over two or more rates that its lines don't fix, with no breakdown
-   * printed, is more than rounding, a cent a rate, from the rows' taxable
-   * amount × rate (ibg-23): the caller gives the rows.
-   */
-  | "gst_split_unknown"
-  /** No buyer name printed and none held for the ABN used. */
+  /** No buyer name (ibt-044). */
   | "buyer_name_missing"
   /** No ABN or NZBN for the seller's electronic address (ibt-034). */
   | "seller_address_missing"
@@ -291,7 +267,7 @@ function dec(value: string | undefined): Decimal | undefined {
 }
 
 /** An identifier, and where it is in the input; `option` when it came from an option instead. */
-type Ref = { scheme: string; value: string; pointer: string; option?: string };
+type Ref = { scheme: string; value: string; pointer: string };
 
 const TWO_CENTS: Decimal = { units: 2n, scale: 2 };
 const HUNDRED: Decimal = { units: 100n, scale: 0 };
@@ -306,26 +282,25 @@ function sumOfKind(items: readonly AllowanceCharge[], kind: AllowanceCharge["kin
   );
 }
 
+/** The most decimals a derived price (ibt-146) is given to. */
+const PRICE_DECIMALS = 6;
+
 /**
- * The net price (ibt-146): `gross` × `base` ÷ `quantity`, rounded half-up to
- * the fewest decimals, from 2 to 6, for which quantity × price ÷ base is
- * within 0.02 of `gross` (aligned-ibrp-053). 6 decimals when none is.
+ * The net price (ibt-146): `gross` × `base` ÷ `quantity` when that division
+ * is exact in at most six decimals, written with the fewest from 2 up.
+ * `undefined` when it isn't exact, as 10.00 ÷ 3 isn't.
  */
-function priceFor(gross: Decimal, quantity: Decimal, base: Decimal = ONE): Decimal {
+function priceFor(gross: Decimal, quantity: Decimal, base: Decimal = ONE): Decimal | undefined {
   const scaledGross = multiply(gross, base);
-  let price = divide(scaledGross, quantity, 6);
-  for (let scale = 2; scale <= 6; scale++) {
+  for (let scale = 2; scale <= PRICE_DECIMALS; scale++) {
     const candidate = divide(scaledGross, quantity, scale);
-    if (within(multiply(quantity, candidate), scaledGross, multiply(TWO_CENTS, base))) {
-      price = candidate;
-      break;
-    }
+    if (compare(multiply(quantity, candidate), scaledGross) === 0) return candidate;
   }
-  return price;
+  return undefined;
 }
 
 /** The line's unit code (ibt-130): as given, else mapped from the unit, else EA. */
-function unitCodeOf(line: Line): string {
+function unitCodeOf(line: Pick<Line, "unit" | "unit_code">): string {
   return line.unit_code ?? (line.unit === undefined ? undefined : unitCodeFor(line.unit)) ?? "EA";
 }
 
@@ -334,50 +309,6 @@ function countryOfIdentifier(ref: Ref): string | undefined {
   if (ref.scheme === SCHEME_ABN) return "AU";
   if (ref.scheme === SCHEME_GLN && isNzbnEndpoint(ref.value)) return "NZ";
   return undefined;
-}
-
-const ZERO_CENTS: Decimal = { units: 0n, scale: 2 };
-
-/** The evidence key and label for an "includes GST" statement. */
-const INCLUDES_GST_POINTER = "/totals/tax";
-const INCLUDES_GST_LABEL = "includes_gst";
-
-/**
- * Whether the document states that its total includes GST: evidence on
- * `/totals/tax` with `status: "label_only"` and
- * `ext["dev.bookkee"].label: "includes_gst"` (the statement in `source_text`).
- */
-export function hasIncludesGstStatement(document: BookkeeDocument): boolean {
-  const entry = taxEvidence(document);
-  return entry?.status === "label_only" && entry.ext?.["dev.bookkee"]?.label === INCLUDES_GST_LABEL;
-}
-
-/**
- * Whether a GST label is on the page with no amount read beside it:
- * `label_only` on `/totals/tax` without the `includes_gst` label.
- */
-export function gstAmountUnread(document: BookkeeDocument): boolean {
-  const entry = taxEvidence(document);
-  return (
-    entry?.status === "label_only" &&
-    entry.ext?.["dev.bookkee"]?.label !== INCLUDES_GST_LABEL &&
-    document.totals?.tax === undefined
-  );
-}
-
-interface EvidenceEntry {
-  status?: unknown;
-  ext?: { "dev.bookkee"?: { label?: unknown } };
-}
-
-/** The Bookkee evidence entry for a JSON Pointer. */
-function evidenceAt(document: BookkeeDocument, pointer: string): EvidenceEntry | undefined {
-  const evidence = document.evidence as { fields?: Record<string, EvidenceEntry> } | undefined;
-  return evidence?.fields?.[pointer];
-}
-
-function taxEvidence(document: BookkeeDocument): EvidenceEntry | undefined {
-  return evidenceAt(document, INCLUDES_GST_POINTER);
 }
 
 /** The type codes ibr-cl-01 allows on an `Invoice` (PINT A-NZ 1.1.3 and 1.1.4). */
@@ -395,6 +326,35 @@ const SELF_BILLED_CODES: ReadonlySet<string> = new Set(["261", "389", "527"]);
 const CREDIT_TRANSFER: ReadonlySet<string> = new Set(["30", "58"]);
 
 /** A BPAY entry: code `BPAY`, or BPAY details with no code. */
+/** What a digital wallet is written as: PINT has no wallet fields. */
+interface WalletTerms {
+  /** ibt-081: ZZZ, mutually defined. */
+  code: "ZZZ";
+  /** ibt-082: the means text as given, else "<token> on <network>". */
+  text: string;
+  /** ibt-084: the wallet address. */
+  accountId: string;
+  /** ibt-083: the memo, when the payment gives no reference of its own. */
+  paymentId?: string;
+  /** The wallet's fields left out or blank: it is refused. */
+  missing: ("network" | "token" | "address")[];
+}
+
+/** A payment means' wallet, as written (ibt-081 to ibt-084). */
+function walletTerms(m: PaymentMeans & { wallet: Wallet }, reference?: string): WalletTerms {
+  const w = m.wallet;
+  const filled = (v: string | undefined) => typeof v === "string" && v.trim() !== "";
+  const missing = (["network", "token", "address"] as const).filter((k) => !filled(w[k]));
+  const terms: WalletTerms = {
+    code: "ZZZ",
+    text: m.text ?? `${w.token} on ${w.network}`,
+    accountId: w.address,
+    missing,
+  };
+  if (reference === undefined && filled(w.memo)) terms.paymentId = w.memo;
+  return terms;
+}
+
 function isBpay(m: PaymentMeans): boolean {
   return m.code === "BPAY" || (m.code === undefined && m.bpay !== undefined);
 }
@@ -461,12 +421,12 @@ const TOTAL_KEYS = [
 /** What each total, left out, is worked out from. */
 const TOTAL_FROM: Record<string, string[]> = {
   lines: ["fig:line:*:net"],
-  // Never worked out: refused as missing when there are any (ibt-107, -108).
-  allowances: [],
-  charges: [],
-  // Σ the items' nets, else the total less the GST.
-  net: ["fig:item:*:net", "total:total", "total:tax"],
-  total: ["total:net", "total:tax"],
+  allowances: ["fig:allowance:*:net"],
+  charges: ["fig:charge:*:net"],
+  // Given: refused as missing when left out.
+  net: [],
+  tax: [],
+  total: [],
   due: ["total:total", "total:paid", "total:rounding"],
   paid: [],
   rounding: [],
@@ -485,6 +445,7 @@ const RULE_TOTALS: Record<string, string[]> = {
   "ibt-113": ["paid"],
   "ibt-114": ["rounding"],
   "ibt-115": ["due"],
+  "ibr-co-25": ["due"],
 };
 /** A row's checks: its GST (051, -09), its base (-08), or any other. */
 const ROW_RULE =
@@ -504,7 +465,7 @@ const groupOf = (tax: unknown, percentKnown = true): string => {
   const [category, rate, code] = ["category", "rate", "code"].map((k) => valueAt(tax, k));
   if (typeof category !== "string" || (rate !== undefined && typeof rate !== "string")) return "*";
   if (code !== undefined && typeof code !== "string") return "*";
-  const c = categoryCode(tax as Tax);
+  const c = categoryCode(tax as ResolvedTax);
   if (c === undefined) return "*";
   if (c !== "S") return `${c}/`;
   const percent = valueAt(tax, "percent");
@@ -631,12 +592,17 @@ function knockOn(document: unknown, bad: readonly string[]): (refusal: RefusalEn
     ),
   );
   const collection = /^\/(lines|taxes|allowances_charges|totals)$|\/allowances_charges$/;
+  // An item's checks read its figures and tax, not its price or description:
+  // only a bad value among those is about the item as a whole.
+  const item = /^(\/lines\/\d+(\/allowances_charges\/\d+)?|\/allowances_charges\/\d+)$/;
   const about = (pointer: string, at: readonly string[]) =>
     at.some(
       (b) =>
         pointer === b ||
         pointer.startsWith(`${b}/`) ||
-        (b.startsWith(`${pointer}/`) && !collection.test(pointer)),
+        (b.startsWith(`${pointer}/`) &&
+          !collection.test(pointer) &&
+          (!item.test(pointer) || items.includes(pointer))),
     );
   const totals = valueAt(document, "totals");
   const rows = valueAt(document, "taxes");
@@ -652,36 +618,20 @@ function knockOn(document: unknown, bad: readonly string[]): (refusal: RefusalEn
       out.add(figure);
       const name = /^total:(.*)$/.exec(figure)?.[1];
       if (name === undefined || valueAt(totals, name) !== undefined) return;
-      const from =
-        name === "tax"
-          ? [...(printedRows ? allRows : ["fig:item:*:gst"]), "total:total", "total:net"]
-          : (TOTAL_FROM[name] as string[]);
-      for (const f of from) add(f);
+      for (const f of TOTAL_FROM[name] ?? []) add(f);
     };
     for (const f of figures) add(f);
     return [...out];
   };
   const reads = (refusal: RefusalEntry): string[] => {
     const rule = refusal.rule;
-    // A GST label with no amount reads no figure.
-    if (refusal.reason === "gst_amount_unread") return [];
     if (rule === "ibr-co-10") return ["fig:line:*:net"];
     if (rule === "ibr-co-11") return ["fig:allowance:*:net"];
     if (rule === "ibr-co-12") return ["fig:charge:*:net"];
-    // Which categories there are: the items' and the rows'.
-    if (CATEGORY_RULE.test(rule)) {
-      // An O allowance or charge is refused beside any item or row in another
-      // category: the ones read are enough.
-      const oAc = refusal.pointers.some((p) => {
-        const i = /^\/allowances_charges\/(\d+)\/tax$/.exec(p)?.[1];
-        const acs = valueAt(document, "allowances_charges");
-        return i !== undefined && groupOf(valueAt(valueAt(acs, Number(i)), "tax")) === "O/";
-      });
-      return oAc ? [] : ["cat:item", "row:*:code", "row:*:entry"];
-    }
-    // The rows' categories and rates decide which rows are added.
-    if (rule === "ibr-co-14")
-      return expand(["total:tax", ...(printedRows ? allRows : ["fig:item:*:gst"])]);
+    // Which categories there are: the items' and the rows', which its pointers list.
+    if (CATEGORY_RULE.test(rule)) return ["cat:item", "row:*:code", "row:*:entry"];
+    // The rows, printed or added from their items' GST.
+    if (rule === "ibr-co-14") return expand(["total:tax", ...allRows, "fig:item:*:gst"]);
     const of = RULE_TOTALS[rule];
     if (of !== undefined) return expand(of.map((k) => `total:${k}`));
     const row = ROW_RULE.exec(rule);
@@ -846,19 +796,22 @@ const party = (
       }),
     },
   });
-const taxShape = (category: string, percent: string) =>
-  field(category, {
-    fields: {
-      category: text(category),
-      rate: text(category),
-      code: text(category),
-      percent: figure(percent),
-      amount: figure(category),
-    },
-  });
+// An item's tax: its code, and its GST.
+const taxShape = (category: string, gst: string) =>
+  field(category, { fields: { code: always(category), amount: figure(gst) } });
+const bookkeepingShape = field("type", {
+  fields: {
+    account: text("type"),
+    project: text("type"),
+    cost_centre: text("type"),
+    tracking: field("type", {
+      list: field("type", { fields: { category: needed("type"), option: needed("type") } }),
+    }),
+  },
+});
 // An allowance or charge, by its kind: [group, reason, reason code, amount,
-// base, percent, tax category, tax rate].
-const acField = (terms: readonly string[]) => {
+// base, percent, tax category, tax rate]; a document one has its tax too.
+const acField = (terms: readonly string[], documentLevel = true) => {
   const [group, reason, code, amount, base, percent, category, rate] = terms as string[];
   return field(group as string, {
     fields: {
@@ -868,8 +821,13 @@ const acField = (terms: readonly string[]) => {
       amount: figure(amount as string),
       base: figure(base as string),
       percent: figure(percent as string),
-      tax: taxShape(category as string, rate as string),
-      total: figure(group as string),
+      ...(documentLevel
+        ? {
+            tax: taxShape(category as string, rate as string),
+            total: figure(group as string),
+            bookkeeping: bookkeepingShape,
+          }
+        : {}),
     },
   });
 };
@@ -893,33 +851,21 @@ const DOCUMENT_CHARGE = acField([
   "ibt-102",
   "ibt-103",
 ]);
-const LINE_ALLOWANCE = acField([
-  "ibg-27",
-  "ibt-139",
-  "ibt-140",
-  "ibt-136",
-  "ibt-137",
-  "ibt-138",
-  "ibt-151",
-  "ibt-152",
-]);
-const LINE_CHARGE = acField([
-  "ibg-28",
-  "ibt-144",
-  "ibt-145",
-  "ibt-141",
-  "ibt-142",
-  "ibt-143",
-  "ibt-151",
-  "ibt-152",
-]);
+const LINE_ALLOWANCE = acField(
+  ["ibg-27", "ibt-139", "ibt-140", "ibt-136", "ibt-137", "ibt-138", "ibt-151", "ibt-152"],
+  false,
+);
+const LINE_CHARGE = acField(
+  ["ibg-28", "ibt-144", "ibt-145", "ibt-141", "ibt-142", "ibt-143", "ibt-151", "ibt-152"],
+  false,
+);
 const byKind = (allowance: Field, charge: Field) => (entry: Record<string, unknown>) =>
   entry.kind === "charge" ? charge : allowance;
 const DOCUMENT_SHAPE: Field = field("type", {
   fields: {
     $schema: text("type"),
-    bookkee: text("type"),
-    id: text("ibt-001"),
+    bookkee: always("bookkee"),
+    id: text("type"),
     type: text("ibt-003"),
     currency: text("ibt-005"),
     number: text("ibt-001"),
@@ -970,16 +916,12 @@ const DOCUMENT_SHAPE: Field = field("type", {
       list: field("ibg-25", {
         fields: {
           id: text("ibt-126"),
+          name: text("ibt-153"),
           description: text("ibt-154"),
-          item: field("ibg-31", {
-            fields: {
-              name: text("ibt-153"),
-              seller_id: text("ibt-155"),
-              buyer_id: text("ibt-156"),
-              standard_id: schemed("ibt-157"),
-              origin_country: text("ibt-159"),
-            },
-          }),
+          sku: text("ibt-155"),
+          buyer_item_id: text("ibt-156"),
+          barcode: schemed("ibt-157"),
+          origin_country: text("ibt-159"),
           order_line_ref: text("ibt-132"),
           quantity: figure("ibt-129"),
           unit: text("ibt-130"),
@@ -992,17 +934,29 @@ const DOCUMENT_SHAPE: Field = field("type", {
           net: figure("ibt-131"),
           total: figure("ibg-25"),
           period: period("ibg-26", "ibt-134", "ibt-135"),
+          bookkeeping: bookkeepingShape,
         },
       }),
     }),
     allowances_charges: field("ibg-20", { list: byKind(DOCUMENT_ALLOWANCE, DOCUMENT_CHARGE) }),
+    tax_codes: field("tax_codes", {
+      list: field("tax_codes", {
+        fields: {
+          id: always("tax_codes"),
+          name: text("tax_codes"),
+          category: field("tax_codes", { oneOf: ["GST", "other"] }),
+          rate: field("tax_codes", {
+            oneOf: ["standard", "free", "input_taxed", "export", "out_of_scope"],
+          }),
+          percent: figure("tax_codes"),
+          pint_category: field("tax_codes", { oneOf: ["S", "Z", "E", "G", "O"] }),
+        },
+      }),
+    }),
     taxes: field("ibg-23", {
       list: field("ibg-23", {
         fields: {
-          category: text("ibt-118"),
-          rate: text("ibt-118"),
-          code: text("ibt-118"),
-          percent: figure("ibt-119"),
+          code: always("ibt-118"),
           base: figure("ibt-116"),
           amount: figure("ibt-117"),
         },
@@ -1022,6 +976,7 @@ const DOCUMENT_SHAPE: Field = field("type", {
           list: field("ibg-16", {
             fields: {
               code: text("ibt-081"),
+              text: text("ibt-082"),
               account: field("ibg-17", {
                 fields: {
                   scheme: text("ibt-084"),
@@ -1032,6 +987,16 @@ const DOCUMENT_SHAPE: Field = field("type", {
               }),
               bpay: field("ibg-16", {
                 fields: { biller_code: needed("ibt-084"), crn: text("ibt-083") },
+              }),
+              wallet: field("ibg-16", {
+                fields: {
+                  network: needed("ibt-082"),
+                  chain_id: text("ibt-082"),
+                  token: needed("ibt-082"),
+                  token_contract: text("ibt-082"),
+                  address: needed("ibt-084"),
+                  memo: text("ibt-083"),
+                },
               }),
             },
           }),
@@ -1055,7 +1020,7 @@ const DOCUMENT_SHAPE: Field = field("type", {
         },
       }),
     }),
-    bookkeeping: field("type", "any"),
+    narration: text("type"),
     evidence: field("type", "any"),
     ext: field("type", {
       fields: {
@@ -1141,6 +1106,20 @@ function shaped(
   return out ?? value;
 }
 
+// --- The document as toUbl reads it ------------------------------------------------
+// Each item's and row's tax is its code's category, rate and percent, with
+// the code's id; an item's GST stays with it.
+type ITax = ResolvedTax & { id: string; amount?: string };
+type ILine = Omit<Line, "tax"> & { tax?: ITax };
+type IAc = Omit<AllowanceCharge, "tax"> & { tax?: ITax };
+type IRow = Partial<ResolvedTax> & { id?: string; base?: string; amount?: string };
+type IDoc = Omit<BookkeeDocument, "lines" | "allowances_charges" | "taxes" | "totals"> & {
+  lines?: ILine[];
+  allowances_charges?: IAc[];
+  taxes?: IRow[];
+  totals?: Partial<Totals>;
+};
+
 /**
  * Convert a Bookkee JSON document to PINT A-NZ UBL 2.1, or refuse.
  *
@@ -1157,9 +1136,10 @@ function shaped(
  */
 export function toUbl(
   document: BookkeeDocument,
-  given: ToUblOptions | null = {},
+  optionsGiven: ToUblOptions | null = {},
 ): ToUblResult | Refusal {
-  const options: ToUblOptions = typeof given === "object" && given !== null ? given : {};
+  const options: ToUblOptions =
+    typeof optionsGiven === "object" && optionsGiven !== null ? optionsGiven : {};
   if (options.target !== undefined && !isTarget(options.target)) {
     throw new RangeError(`Unknown target ${String(options.target)}`);
   }
@@ -1167,22 +1147,7 @@ export function toUbl(
     throw new TypeError("Give a target or a conversionDate: toUbl reads no clock");
   }
   const target = options.target ?? targetOn(options.conversionDate as string);
-  let ownAbn: string | undefined;
-  if (options.ownAbn !== undefined) {
-    const abn = normaliseAbn(options.ownAbn);
-    if (abn === null || !isValidAbn(abn))
-      throw new RangeError(`ownAbn ${options.ownAbn} is not a valid ABN`);
-    ownAbn = abn;
-  }
-  const ownName = options.ownName?.trim();
-  if (ownName !== undefined && (ownName === "" || !isXmlSafe(ownName))) {
-    throw new RangeError("ownName must be a name XML can hold");
-  }
-  if (options.id !== undefined && (options.id.trim() === "" || !isXmlSafe(options.id))) {
-    throw new RangeError("id must be text XML can hold");
-  }
 
-  let doc = document;
   const report = newReport("bookkee_to_ubl", target);
   const refusals: RefusalEntry[] = [];
   const refuse = (rule: string, reason: RefusalReason, pointers: string[], message: string) =>
@@ -1210,9 +1175,12 @@ export function toUbl(
   // (invalid_value) and read as absent, or a list entry as an empty one so the
   // other entries keep their pointers. Nothing else is refused for it alone.
   const shapeRefusals = new Set<RefusalEntry>();
+  // Refusals of the tax codes, and of references to none: like a value
+  // outside the types, each hides only the checks that read what it leaves unknown.
+  const codeSources = new Set<RefusalEntry>();
   // Rows read as empty: no GST of theirs is summed.
   const absentRows = new Set<number>();
-  doc = shaped(document, DOCUMENT_SHAPE, "", (pointer, term, absent) => {
+  const given = shaped(document, DOCUMENT_SHAPE, "", (pointer, term, absent) => {
     const row = /^\/taxes\/(\d+)$/.exec(pointer)?.[1];
     if (row !== undefined) absentRows.add(Number(row));
     if (absent)
@@ -1226,6 +1194,197 @@ export function toUbl(
       );
     shapeRefusals.add(refusals[refusals.length - 1] as RefusalEntry);
   }) as BookkeeDocument;
+  const refusedAt = (pointer: string) => refusals.some((r) => r.pointers[0] === pointer);
+  // Refused at the pointer or at what holds it.
+  const refusedUnder = (pointer: string) =>
+    refusals.some((r) => r.pointers.some((p) => pointer === p || pointer.startsWith(`${p}/`)));
+
+  // --- The version ------------------------------------------------------------------
+  // Any other version is another shape: nothing more is read.
+  if (given.bookkee !== BOOKKEE_VERSION) {
+    // A missing or non-string version is refused already, by its shape.
+    if (!refusedAt("/bookkee"))
+      refuse(
+        "bookkee",
+        "unsupported",
+        ["/bookkee"],
+        `The document is version ${given.bookkee}: this converter reads ${BOOKKEE_VERSION} only`,
+      );
+    return { ok: false, code: "PEPPOL_RULES_FAILED", target, refusals, warnings: report.warnings };
+  }
+
+  // --- Tax codes --------------------------------------------------------------------
+  // Each item's and row's tax is its code's. A code that is refused, or a
+  // reference to none, leaves the items and rows that use it with no tax:
+  // nothing else is refused for them.
+  const taxCodes: TaxCode[] = given.tax_codes ?? [];
+  // A source: the refusal its value hides others by.
+  const asSource = () => codeSources.add(refusals[refusals.length - 1] as RefusalEntry);
+  if (taxCodes.length === 0 && !refusedAt("/tax_codes")) {
+    refuse(
+      "tax_codes",
+      "missing_term",
+      ["/tax_codes"],
+      "The document declares no tax codes: give each tax it uses in tax_codes",
+    );
+    asSource();
+  }
+  const codeRefuse = (reason: RefusalReason, pointers: string[], message: string) => {
+    if (refusedAt(pointers[0] as string)) return;
+    refuse("tax_codes", reason, pointers, message);
+    asSource();
+  };
+  const codeIndex = new Map<string, number>();
+  const usable = new Map<string, ITax>();
+  taxCodes.forEach((c, k) => {
+    const at = `/tax_codes/${k}`;
+    const what = `Tax code ${k + 1}`;
+    // An entry outside the types, or with no id, is refused already.
+    if (typeof c.id !== "string" || c.id === "") return;
+    const first = codeIndex.get(c.id);
+    if (first !== undefined) {
+      codeRefuse(
+        "invalid_value",
+        [`${at}/id`, `/tax_codes/${first}/id`],
+        `${what}'s id ${c.id} is tax code ${first + 1}'s too: each id is unique`,
+      );
+      usable.delete(c.id);
+      return;
+    }
+    codeIndex.set(c.id, k);
+    let ok = true;
+    if (c.category === undefined) {
+      codeRefuse("missing_term", [`${at}/category`], `${what} has no category (GST or other)`);
+      ok = false;
+    } else if (c.category === "GST") {
+      if (c.rate === undefined) {
+        codeRefuse("missing_term", [`${at}/rate`], `${what} is GST with no rate`);
+        ok = false;
+      }
+      if (c.pint_category !== undefined) {
+        codeRefuse(
+          "invalid_value",
+          [`${at}/pint_category`],
+          `${what} is GST, whose PINT category is its rate's: pint_category is for category other only`,
+        );
+        ok = false;
+      }
+    } else if (c.pint_category === undefined) {
+      codeRefuse("missing_term", [`${at}/pint_category`], `${what} is other with no pint_category`);
+      ok = false;
+    }
+    const tax = taxOfCode(taxCodes, c.id);
+    if (ok && tax !== undefined) usable.set(c.id, { ...tax, id: c.id });
+  });
+  // Where each item's and row's tax is: its code's index, for the pointers.
+  const codeOf = new Map<string, number>();
+  const taxAt = (
+    ref: { code?: string } | undefined,
+    at: string,
+    term: string,
+    what: string,
+  ): ITax | undefined => {
+    if (ref === undefined || typeof ref.code !== "string" || ref.code === "") return undefined;
+    const k = codeIndex.get(ref.code);
+    if (k === undefined) {
+      // With a code entry that can't be read, whether the id is among them isn't known.
+      if (taxCodes.length > 0 && taxCodes.every((c) => typeof c.id === "string" && c.id !== "")) {
+        refuse(
+          term,
+          "invalid_value",
+          [`${at}/code`],
+          `${what}'s tax code ${ref.code} is not in tax_codes`,
+        );
+        asSource();
+      }
+      return undefined;
+    }
+    codeOf.set(at, k);
+    const tax = usable.get(ref.code);
+    return tax === undefined ? undefined : { ...tax };
+  };
+  // The items and rows a code's value is read by: a bad value at
+  // /tax_codes/0/percent is at each of their percents, for the checks that
+  // read it; the whole list, or a code's id or category, is their tax.
+  const usersOf = (pointer: string): string[] => {
+    const m = /^\/tax_codes(?:\/(\d+)(?:\/([a-z_]+))?)?$/.exec(pointer);
+    if (m === null) return [pointer];
+    const field = m[2] === "percent" ? "percent" : "category";
+    // A code with no id that can be read may be any item's or row's.
+    const id = m[1] === undefined ? undefined : taxCodes[Number(m[1])]?.id;
+    const unread = m[1] !== undefined && (typeof id !== "string" || id === "");
+    const users =
+      m[1] === undefined || unread
+        ? [
+            ...(given.lines ?? []).map((_, i) => `/lines/${i}/tax`),
+            ...(given.allowances_charges ?? []).map((_, i) => `/allowances_charges/${i}/tax`),
+            ...(given.taxes ?? []).map((_, k) => `/taxes/${k}`),
+          ]
+        : [...codeOf].filter(([, k]) => k === Number(m[1])).map(([at]) => at);
+    return [pointer, ...users.map((at) => `${at}/${field}`)];
+  };
+  // An item's or row's category, rate or percent, as given: its code's.
+  const external = (pointer: string): string => {
+    const m =
+      /^(\/lines\/\d+\/tax|\/allowances_charges\/\d+\/tax|\/taxes\/\d+)\/(category|rate|percent)$/.exec(
+        pointer,
+      );
+    const k = m === null ? undefined : codeOf.get(m[1] as string);
+    return k === undefined ? pointer : `/tax_codes/${k}/${(m as RegExpExecArray)[2]}`;
+  };
+  const externalWarnings = () =>
+    report.warnings.map((w) =>
+      w.pointer === undefined ? w : { ...w, pointer: external(w.pointer) },
+    );
+  // Each item's GST as given, which its code doesn't change.
+  const lineGst = (given.lines ?? []).map((line) => line?.tax?.amount);
+  const acGst = (given.allowances_charges ?? []).map((ac) => ac?.tax?.amount);
+  const doc: IDoc = {
+    ...given,
+    lines: given.lines?.map((line, i) => {
+      const at = `/lines/${i}/tax`;
+      if (line.tax === undefined && !refusedUnder(at)) {
+        refuse(
+          "aligned-ibrp-050-aunz",
+          "missing_tax_category",
+          [at],
+          `Line ${i + 1} has no tax code (ibt-151)`,
+        );
+        asSource();
+      }
+      const tax = taxAt(line.tax, at, "ibt-151", `Line ${i + 1}`);
+      const { tax: _t, ...rest } = line;
+      return tax === undefined ? rest : { ...rest, tax };
+    }),
+    allowances_charges: given.allowances_charges?.map((ac, i) => {
+      const at = `/allowances_charges/${i}/tax`;
+      const kind = ac.kind === "charge" ? "charge" : "allowance";
+      if (ac.tax === undefined && !refusedUnder(at)) {
+        refuse(
+          kind === "charge" ? "aligned-ibrp-037-aunz" : "aligned-ibrp-032-aunz",
+          "missing_tax_category",
+          [at],
+          `Document ${kind} ${i + 1} has no tax code (${kind === "charge" ? "ibt-102" : "ibt-095"})`,
+        );
+        asSource();
+      }
+      const tax = taxAt(
+        ac.tax,
+        at,
+        kind === "charge" ? "ibt-102" : "ibt-095",
+        `Document ${kind} ${i + 1}`,
+      );
+      const { tax: _t, ...rest } = ac;
+      return tax === undefined ? rest : { ...rest, tax };
+    }),
+    taxes: given.taxes?.map((row, k) => {
+      const tax = taxAt(row, `/taxes/${k}`, "ibt-118", `Tax breakdown ${k + 1}`);
+      const out: IRow = { ...(tax ?? {}) } as IRow;
+      if (row.base !== undefined) out.base = row.base;
+      if (row.amount !== undefined) out.amount = row.amount;
+      return out;
+    }),
+  };
 
   // --- What can be written at all -----------------------------------------
   const peppol = doc.ext?.["org.peppol"];
@@ -1285,8 +1444,25 @@ export function toUbl(
   }
 
   const unsafe: string[] = [];
-  const { bookkeeping: _b, evidence: _e, ext: _x, ...written } = doc;
+  // Only what is written: not the codes' names, the narration or the bookkeeping.
+  const {
+    narration: _n,
+    evidence: _e,
+    ext: _x,
+    tax_codes: _c,
+    lines: _l,
+    allowances_charges: _a,
+    ...written
+  } = given;
   unsafeStrings(written, "", unsafe);
+  (given.lines ?? []).forEach((line, i) => {
+    const { bookkeeping: _k, ...rest } = line ?? {};
+    unsafeStrings(rest, `/lines/${i}`, unsafe);
+  });
+  (given.allowances_charges ?? []).forEach((ac, i) => {
+    const { bookkeeping: _k, ...rest } = ac ?? {};
+    unsafeStrings(rest, `/allowances_charges/${i}`, unsafe);
+  });
   unsafeStrings(peppol?.unmapped ?? [], "/ext/org.peppol/unmapped", unsafe);
   for (const pointer of unsafe) {
     refuse("xml-char", "invalid_value", [pointer], "The value has a character XML can't hold");
@@ -1314,30 +1490,30 @@ export function toUbl(
     }
   };
   for (const key of MONEY_TOTALS) checkMoney(doc.totals?.[key], `/totals/${key}`);
-  (doc.taxes ?? []).forEach((row, i) => {
+  taxCodes.forEach((c, k) => {
+    checkDecimal(c.percent, `/tax_codes/${k}/percent`);
+  });
+  (given.taxes ?? []).forEach((row, i) => {
     checkMoney(row.base, `/taxes/${i}/base`);
     checkMoney(row.amount, `/taxes/${i}/amount`);
-    checkDecimal(row.percent, `/taxes/${i}/percent`);
   });
-  const checkAc = (ac: AllowanceCharge, pointer: string) => {
+  const checkAc = (ac: LineAllowanceCharge, pointer: string) => {
     checkMoney(ac.amount, `${pointer}/amount`);
-    checkMoney(ac.total, `${pointer}/total`);
-    checkMoney(ac.tax?.amount, `${pointer}/tax/amount`);
     checkMoney(ac.base, `${pointer}/base`);
     checkDecimal(ac.percent, `${pointer}/percent`);
-    checkDecimal(ac.tax?.percent, `${pointer}/tax/percent`);
   };
-  (doc.allowances_charges ?? []).forEach((ac, i) => {
+  (given.allowances_charges ?? []).forEach((ac, i) => {
     checkAc(ac, `/allowances_charges/${i}`);
+    checkMoney(ac.total, `/allowances_charges/${i}/total`);
+    checkMoney(ac.tax?.amount, `/allowances_charges/${i}/tax/amount`);
   });
-  (doc.lines ?? []).forEach((line, i) => {
+  (given.lines ?? []).forEach((line, i) => {
     checkMoney(line.net, `/lines/${i}/net`);
     checkMoney(line.total, `/lines/${i}/total`);
     checkMoney(line.tax?.amount, `/lines/${i}/tax/amount`);
     checkDecimal(line.quantity, `/lines/${i}/quantity`);
     checkDecimal(line.unit_price, `/lines/${i}/unit_price`);
     checkDecimal(line.base_quantity, `/lines/${i}/base_quantity`);
-    checkDecimal(line.tax?.percent, `/lines/${i}/tax/percent`);
     (line.allowances_charges ?? []).forEach((ac, j) => {
       checkAc(ac, `/lines/${i}/allowances_charges/${j}`);
     });
@@ -1346,57 +1522,27 @@ export function toUbl(
     (r) => r.reason !== "not_a_decimal" && r.reason !== "too_many_decimals",
   );
 
-  // --- Light invoices: the invoice number, and the terms each needs ---------------
-  if (doc.number === undefined) {
-    const number = options.id ?? doc.id ?? "n/a";
-    doc = { ...doc, number };
-    derive({
-      ibt: "ibt-001",
-      value: number,
-      reason:
-        number === "n/a"
-          ? "No invoice number: n/a (for local validation only)"
-          : "No invoice number: Bookkee's id for the document (for local validation only)",
-      pointer: "/number",
-    });
-  }
-
   // --- Header terms -------------------------------------------------------------
   if (doc.number === undefined) missing("ibt-001", "/number", "The invoice number");
   if (doc.issue_date === undefined) missing("ibt-002", "/issue_date", "The issue date");
   if (currency === undefined) missing("ibt-005", "/currency", "The currency");
   if (doc.supplier?.name === undefined) missing("ibt-027", "/supplier/name", "The seller name");
-  let buyerName = doc.buyer?.name;
-  if (buyerName === undefined) {
-    if (ownName !== undefined) {
-      buyerName = ownName;
-      derive({
-        ibt: "ibt-044",
-        value: ownName,
-        reason: "Buyer name from the business's own registered name",
-        pointer: "/buyer/name",
-      });
-    } else {
-      refuse(
-        "ibt-044",
-        "buyer_name_missing",
-        ["/buyer/name"],
-        "No buyer name is printed and none is held for the ABN used (ownName)",
-      );
-    }
-  }
+  const buyerName = doc.buyer?.name;
+  if (buyerName === undefined)
+    refuse("ibt-044", "buyer_name_missing", ["/buyer/name"], "The buyer name (ibt-044) is missing");
+  // A buyer reference or a purchase order reference (ibt-010, ibt-013): "n/a" is
+  // a buyer reference like any other.
+  if (doc.references?.buyer_reference === undefined && doc.references?.purchase_order === undefined)
+    refuse(
+      "ibt-010",
+      "missing_term",
+      ["/references/buyer_reference", "/references/purchase_order"],
+      'The document has no buyer reference (ibt-010) and no purchase order reference (ibt-013): give one, or "n/a" as the buyer reference',
+    );
 
   // --- Lines and document allowances and charges: checks ---------------------------
-  // Removed in 0.3.0: give each line's total and tax.amount instead.
-  if ((doc.totals as Record<string, unknown> | undefined)?.prices_include_tax !== undefined)
-    refuse(
-      "ibg-22",
-      "invalid_value",
-      ["/totals/prices_include_tax"],
-      "prices_include_tax was removed in 0.3.0: give each line's GST-inclusive total, or its tax.amount",
-    );
   // Z, E and G have a rate of 0 when none is given.
-  const zeroRated = (tax: LineTax | undefined, pointer: string, ibt: string) => {
+  const zeroRated = (tax: ITax | undefined, pointer: string, ibt: string) => {
     const code = categoryCode(tax);
     if (tax === undefined || !["Z", "E", "G"].includes(code ?? "") || tax.percent !== undefined)
       return tax;
@@ -1423,7 +1569,7 @@ export function toUbl(
   if (lines.length === 0) missing("ibg-25", "/lines", "At least one invoice line");
   // Z, E and G have a rate of 0, and S one above 0: aligned-ibrp-{s,z,e,g}-05
   // (lines), -06 (allowances) and -07 (charges).
-  const rateOf = (tax: Tax | undefined, at: string, rule: string, what: string) => {
+  const rateOf = (tax: ITax | undefined, at: string, rule: string, what: string) => {
     const code = categoryCode(tax);
     const percent = dec(tax?.percent);
     if (code === undefined || percent === undefined) return;
@@ -1460,7 +1606,7 @@ export function toUbl(
   };
   // An allowance or charge amount is its base × percent ÷ 100 within 0.02
   // when both are given (aligned-ibrp-054, allowances; -055, charges).
-  const baseTimesPercent = (ac: AllowanceCharge, at: string, what: string) => {
+  const baseTimesPercent = (ac: LineAllowanceCharge, at: string, what: string) => {
     // Both or neither of the base and percent (aligned-ibrp-057, -058).
     if ((ac.base === undefined) !== (ac.percent === undefined)) {
       const given = ac.base === undefined ? "percent" : "base";
@@ -1487,23 +1633,19 @@ export function toUbl(
   lines.forEach((line, i) => {
     const p = `/lines/${i}`;
     const code = categoryCode(line.tax);
-    if (code === undefined) {
-      refuse(
-        "aligned-ibrp-050-aunz",
-        "missing_tax_category",
-        [`${p}/tax`],
-        `Line ${i + 1} has no tax category (ibt-151) that PINT A-NZ can write`,
-      );
-    } else if (
+    if (
       code !== undefined &&
       !["O", "Z", "E", "G"].includes(code) &&
       line.tax?.percent === undefined
-    ) {
-      missing("ibt-152", `${p}/tax/percent`, `Line ${i + 1}'s tax rate`);
-    }
+    )
+      // aligned-ibrp-s-05-aunz, as for an allowance or charge.
+      missing(
+        "ibt-152",
+        `${p}/tax/percent`,
+        `Line ${i + 1}'s tax rate`,
+        code === "S" ? "aligned-ibrp-s-05-aunz" : undefined,
+      );
     rateOf(line.tax, p, "05", `Line ${i + 1}`);
-    if (line.net === undefined && line.total === undefined)
-      missing("ibt-131", `${p}/net`, `Line ${i + 1}'s net amount`);
     if (
       line.quantity === undefined &&
       (line.unit_price !== undefined || line.base_quantity !== undefined)
@@ -1530,9 +1672,7 @@ export function toUbl(
         );
       }
     }
-    if (line.item?.name === undefined && line.description === undefined) {
-      missing("ibt-153", `${p}/item/name`, `Line ${i + 1}'s item name`);
-    }
+    if (line.name === undefined) missing("ibt-153", `${p}/name`, `Line ${i + 1}'s item name`);
     (line.allowances_charges ?? []).forEach((ac, j) => {
       baseTimesPercent(ac, `${p}/allowances_charges/${j}`, `Line ${i + 1}'s ${ac.kind} ${j + 1}`);
       if (ac.amount === undefined)
@@ -1546,14 +1686,7 @@ export function toUbl(
   acs.forEach((ac, i) => {
     const p = `/allowances_charges/${i}`;
     const code = categoryCode(ac.tax);
-    if (code === undefined) {
-      refuse(
-        ac.kind === "charge" ? "aligned-ibrp-037-aunz" : "aligned-ibrp-032-aunz",
-        "missing_tax_category",
-        [`${p}/tax`],
-        `Document ${ac.kind} ${i + 1} has no tax category`,
-      );
-    } else if (
+    if (
       code !== undefined &&
       !["O", "Z", "E", "G"].includes(code) &&
       ac.tax?.percent === undefined
@@ -1567,12 +1700,6 @@ export function toUbl(
       );
     }
     rateOf(ac.tax, p, ac.kind === "charge" ? "07" : "06", `Document ${ac.kind} ${i + 1}`);
-    if (ac.amount === undefined && ac.total === undefined)
-      missing(
-        ac.kind === "charge" ? "ibt-099" : "ibt-092",
-        `${p}/amount`,
-        `Document ${ac.kind} ${i + 1}'s amount`,
-      );
   });
 
   // A document allowance or charge in category O, or a printed O row that
@@ -1604,7 +1731,7 @@ export function toUbl(
     ),
   ];
   if (outOfScope.length > 0) {
-    const others = (list: readonly { tax?: Tax }[], at: string, keep: (i: number) => boolean) =>
+    const others = (list: readonly { tax?: ITax }[], at: string, keep: (i: number) => boolean) =>
       list.flatMap((x, i) => {
         const code = categoryCode(x.tax);
         return code !== undefined && code !== "O" && keep(i) ? [`${at}/${i}/tax`] : [];
@@ -1634,156 +1761,74 @@ export function toUbl(
     }
   }
 
-  // --- Each item's figures (issue #41) ----------------------------------------------
-  // Each line and document allowance or charge gives its net, GST and total
-  // in one of three forms; the rest follows by one fixed calculation.
-  // Every item is checked; only an item whose own figures are all decimals
-  // is refused here, and the figures go on only when all are.
+  // --- Each item's figures (issue #43) ----------------------------------------------
+  // Each line and document allowance or charge gives two of its net, GST and
+  // total; the third follows. Every item is checked; only an item whose own
+  // figures are all decimals is refused here, and the figures go on only
+  // when all are.
   const malformed = new Set(
     refusals
       .filter((r) => r.reason === "not_a_decimal" || r.reason === "too_many_decimals")
       .flatMap((r) => {
-        const m =
-          /^(\/(?:lines|allowances_charges)\/\d+)\/(?:net|total|amount|tax\/amount|tax\/percent)$/.exec(
-            r.pointers[0] ?? "",
-          );
+        const m = /^(\/(?:lines|allowances_charges)\/\d+)\/(?:net|total|amount|tax\/amount)$/.exec(
+          r.pointers[0] ?? "",
+        );
         return m === null ? [] : [m[1]];
       }),
   );
-  const checkedItems = itemsOf(lines, acs);
-  for (const r of checkedItems.refusals) {
+  const itemRefusals: ItemRefusal[] = [];
+  const itemDerived: DerivedTerm[] = [];
+  const inputs: ItemInput[] = [
+    ...lines.map(
+      (line, i): ItemInput => ({
+        kind: "line",
+        at: `/lines/${i}`,
+        label: `Line ${i + 1}`,
+        net: line.net,
+        gst: lineGst[i],
+        total: line.total,
+        tax: line.tax,
+        ref: line.tax?.id,
+        percentAt: `/lines/${i}/tax/percent`,
+        netField: "net",
+        terms: { net: "ibt-131", category: "ibt-151", rate: "ibt-152" },
+      }),
+    ),
+    ...acs.map((ac, i): ItemInput => {
+      const kind = ac.kind === "charge" ? "charge" : "allowance";
+      return {
+        kind,
+        at: `/allowances_charges/${i}`,
+        label: `Document ${kind} ${i + 1}`,
+        net: ac.amount,
+        gst: acGst[i],
+        total: ac.total,
+        tax: ac.tax,
+        ref: ac.tax?.id,
+        percentAt: `/allowances_charges/${i}/tax/percent`,
+        netField: "amount",
+        terms:
+          kind === "charge"
+            ? { net: "ibt-099", category: "ibt-102", rate: "ibt-103" }
+            : { net: "ibt-092", category: "ibt-095", rate: "ibt-096" },
+      };
+    }),
+  ];
+  const resolvedItems = inputs.map((input) => resolveItem(input, itemRefusals, itemDerived));
+  for (const r of itemRefusals) {
     const at = /^\/(?:lines|allowances_charges)\/\d+/.exec(r.pointers[0] ?? "")?.[0];
     if (at === undefined || !malformed.has(at)) refuse(r.rule, r.reason, r.pointers, r.message);
   }
-  const resolved = decimalsOk ? checkedItems : undefined;
-  const items = resolved?.items ?? [];
+  const items = decimalsOk ? resolvedItems : [];
+  if (decimalsOk) for (const term of itemDerived) derive(term);
   const allItems =
     lines.length > 0 &&
     items.length === lines.length + acs.length &&
     items.every((item): item is Item => item !== undefined);
-  const printed = doc.totals ?? {};
-  const t: Totals = { ...printed };
-  const printedRows: TaxBreakdown[] = doc.taxes ?? [];
-  const gstUnread =
-    printed.tax === undefined &&
-    printedRows.length === 0 &&
-    !hasIncludesGstStatement(doc) &&
-    gstAmountUnread(doc);
-  if (gstUnread)
-    refuse(
-      "ibt-110",
-      "gst_amount_unread",
-      ["/totals/tax"],
-      "A GST label is on the page but no amount was read beside it: the GST field was not read",
-    );
-  // Form C given with only the percent: the nets may move by a cent an item
-  // to meet the GST-exclusive total, which is the printed one, else the
-  // total less the GST, else the items' totals less the GST.
-  let netsRefused = false;
-  // The rules already refused for the sums (a failed move, or missing rows):
-  // not refused again.
-  const movedRules = new Set<string>();
-  if (allItems) {
-    const list = items as Item[];
-    const signed = (item: Item, d: Decimal) => (item.sign < 0n ? negate(d) : d);
-    const sumOf = (f: (item: Item) => Decimal | undefined) => {
-      const values = list.map((item) => f(item));
-      return values.every((d) => d !== undefined)
-        ? list.reduce((s, item, k) => add(s, signed(item, values[k] as Decimal)), ZERO)
-        : undefined;
-    };
-    const [net, tax, total] = [dec(printed.net), dec(printed.tax), dec(printed.total)];
-    const totals = sumOf((item) => item.total);
-    const target =
-      net ??
-      (total !== undefined && tax !== undefined ? subtract(total, tax) : undefined) ??
-      (totals !== undefined && tax !== undefined ? subtract(totals, tax) : undefined);
-    // A rate with a printed row moves its items to meet the row's taxable
-    // amount; the rates without one share what remains of the target.
-    const rowOf = (item: Item) =>
-      printedRows.findIndex(
-        (row) =>
-          categoryCode(row) === item.code &&
-          dec(row.base) !== undefined &&
-          (item.code === "O" || compare(dec(row.percent) ?? ZERO, item.rate ?? ZERO) === 0),
-      );
-    const parts = new Map<number, Item[]>();
-    for (const item of list) parts.set(rowOf(item), [...(parts.get(rowOf(item)) ?? []), item]);
-    const signedSum = (part: Item[], f: (item: Item) => Decimal) =>
-      part.reduce((s, item) => add(s, signed(item, f(item))), ZERO);
-    for (const [k, part] of [...parts.entries()].sort(([a], [b]) => b - a)) {
-      if (!part.some((item) => item.movable)) continue;
-      const rowBase = k < 0 ? undefined : (dec(printedRows[k]?.base) as Decimal);
-      const rowBases = [...parts.keys()]
-        .filter((j) => j >= 0)
-        .reduce((s, j) => add(s, dec(printedRows[j]?.base) as Decimal), ZERO);
-      const partTarget = rowBase ?? (target === undefined ? undefined : subtract(target, rowBases));
-      if (partTarget === undefined) continue;
-      const before = signedSum(part, (item) => item.net as Decimal);
-      if (moveNets(part, partTarget)) continue;
-      netsRefused = true;
-      const from =
-        rowBase !== undefined
-          ? `tax breakdown ${k + 1}'s taxable amount`
-          : net !== undefined
-            ? "the GST-exclusive total"
-            : total !== undefined
-              ? "the total less the GST"
-              : "the lines' totals less the GST";
-      const at =
-        rowBase !== undefined
-          ? [`/taxes/${k}/base`]
-          : net !== undefined
-            ? ["/totals/net"]
-            : [...(total === undefined ? [] : ["/totals/total"]), "/totals/tax"];
-      const rest =
-        rowBases.units === 0n || rowBase !== undefined
-          ? ""
-          : " less the printed rows' taxable amounts";
-      // The rules the unmoved nets would fail: the row's taxable amount, the
-      // GST-exclusive total, net + GST = total, or the GST total. Against a
-      // printed GST-exclusive total, each of ibr-co-10 (a printed line total
-      // that isn't the line nets) and ibr-co-13 (the net that isn't the line
-      // total less allowances plus charges) that fails.
-      const movedTotals = part.filter((item) => item.movable).map((item) => item.pointers.total);
-      const rules: [string, string[]][] = [];
-      if (rowBase !== undefined) rules.push(["ibt-116", at]);
-      else if (net !== undefined) {
-        const sumWhere = (keep: (item: Item) => boolean) =>
-          list.filter(keep).reduce((s, item) => add(s, item.net as Decimal), ZERO);
-        const lineSum = sumWhere((item) => item.kind === "line");
-        const lineTotal = dec(printed.lines) ?? lineSum;
-        const allowances = dec(printed.allowances) ?? sumWhere((item) => item.kind === "allowance");
-        const charges = dec(printed.charges) ?? sumWhere((item) => item.kind === "charge");
-        if (printed.lines !== undefined && compare(lineTotal, lineSum) !== 0) {
-          refuse(
-            "ibr-co-10",
-            "arithmetic",
-            ["/totals/lines", ...movedTotals],
-            `The line nets, each GST-inclusive amount given with only its rate taken less its GST, sum to ${format(lineSum)}; the line total is ${format(lineTotal)}: more than a cent a line can move`,
-          );
-          movedRules.add("ibr-co-10");
-        }
-        if (
-          compare(net, add(subtract(lineTotal, allowances), charges)) !== 0 ||
-          !movedRules.has("ibr-co-10")
-        )
-          rules.push(["ibr-co-13", at]);
-      } else rules.push([total !== undefined ? "ibr-co-15" : "ibr-co-14", at]);
-      for (const [rule, pointers] of rules) {
-        movedRules.add(rule);
-        refuse(
-          rule,
-          "arithmetic",
-          [...pointers, ...movedTotals],
-          `The GST-exclusive nets${k < 0 && parts.size === 1 ? "" : k < 0 ? " at the rates with no printed row" : ` at the rate of tax breakdown ${k + 1}`}, less allowances and plus charges, sum to ${format(before)}, each GST-inclusive amount given with only its rate taken less its GST, total × r / (1 + r) rounded; ${from}${rest} is ${format(partTarget)}, ${format(abs(subtract(partTarget, before)))} away: more than a cent an item can move without taking a net to 0.00, to the other sign or past its GST-inclusive amount`,
-        );
-      }
-    }
-    report.derived.push(...derivedOfMovable(list));
-  }
-  for (const term of resolved?.derived ?? []) derive(term);
-  // A document allowance or charge given by its total is written with its net.
+  const printed: Partial<Totals> = doc.totals ?? {};
+  const t: Partial<Totals> = { ...printed };
+  const printedRows: IRow[] = doc.taxes ?? [];
+  // A document allowance or charge given by its total and GST is written with its net.
   acs = acs.map((ac, i) => {
     const net = items[lines.length + i]?.net;
     return ac.amount !== undefined || net === undefined ? ac : { ...ac, amount: format(net) };
@@ -1795,110 +1840,160 @@ export function toUbl(
   const allNets =
     lines.length > 0 && decimalsOk && lineNets.every((d): d is Decimal => d !== undefined);
   const groups = allItems ? groupsOf(items as Item[]) : [];
-  const open = groups.filter((g) => g.fixed === undefined);
   const percentOf = (g: RateGroup) => (g.rate === undefined ? "" : ` at ${format(g.rate)}%`);
-  const fixedGst = groups.reduce(
-    (s, g) => (g.fixed === undefined ? s : add(s, g.fixed)),
-    ZERO_CENTS,
-  );
-  // A rate's row: its category, rate and code from its first item.
-  const rowFor = (g: RateGroup, amount: Decimal): TaxBreakdown => {
-    const tax = g.items[0]?.tax as LineTax;
-    const row: TaxBreakdown = {
-      category: tax.category,
-      rate: tax.rate,
-      base: format(round(g.base, 2)),
-    };
-    if (tax.code !== undefined) row.code = tax.code;
-    if (g.code !== "O" && tax.percent !== undefined) row.percent = tax.percent;
-    row.amount = format(amount);
+  // The given entries a group's figures come from: its items.
+  const itemsAt = (g: RateGroup) => g.items.map((item) => item.at);
+
+  // --- Tax breakdown ----------------------------------------------------
+  // Every rate's GST is its items' sum. A printed row is checked against its
+  // group's sums; a group with no printed row gets one, after the printed ones.
+  const rowOf = (g: RateGroup) =>
+    printedRows.findIndex((row) => {
+      const code = categoryCode(row);
+      return (
+        code !== undefined &&
+        inGroup(g, code, code === "O" ? undefined : (dec(row.percent) ?? ZERO))
+      );
+    });
+  const addedRows = groups.filter((g) => rowOf(g) < 0);
+  const rowFor = (g: RateGroup): IRow => {
+    const tax = g.items[0]?.tax as ResolvedTax;
+    const row: IRow = { ...tax, id: g.ref, base: format(round(g.base, 2)) };
+    if (g.code === "O") delete row.percent;
+    row.amount = format(g.gst);
     return row;
   };
-  // Beside printed rows, a rate with none gets one after them. A fixed rate's
-  // is its items' GST. One open rate's is what a printed GST total leaves:
-  // with no GST total, or more than one such rate, it is refused (ibg-23).
-  const unprinted =
-    printedRows.length > 0 && allNets && allItems && !netsRefused
-      ? groups.filter(
-          (g) =>
-            !printedRows.some(
-              (row) =>
-                categoryCode(row) === g.code &&
-                // Z, E, G and O rows are per category, as PINT sums them.
-                (["Z", "E", "G", "O"].includes(g.code) ||
-                  compare(dec(row.percent) ?? ZERO, g.rate ?? ZERO) === 0),
-            ),
-        )
-      : [];
-  const fixedAdded = unprinted.filter((g) => g.fixed !== undefined);
-  const openAdded = unprinted.filter((g) => g.fixed === undefined);
-  const printedRowAmounts = printedRows.map((row, k) =>
-    absentRows.has(k) ? ZERO_CENTS : dec(row.amount),
-  );
-  // The GST total: printed, else the total less the GST-exclusive total,
-  // printed or the exact sum of the items.
-  const itemsNet = () =>
-    (items as Item[]).reduce(
-      (s, item) => add(s, item.sign < 0n ? negate(item.net as Decimal) : (item.net as Decimal)),
-      ZERO,
-    );
-  const printedTax =
-    dec(t.tax) ??
-    (dec(t.total) === undefined || openAdded.length === 0
-      ? undefined
-      : subtract(dec(t.total) as Decimal, dec(t.net) ?? itemsNet()));
-  let openAmount: Decimal | undefined;
-  if (openAdded.length > 0) {
-    if (
-      openAdded.length === 1 &&
-      printedTax !== undefined &&
-      printedRowAmounts.every((a) => a !== undefined)
-    ) {
-      openAmount = subtract(
-        subtract(printedTax, sum(printedRowAmounts as Decimal[])),
-        fixedAdded.reduce((s, g) => add(s, g.fixed as Decimal), ZERO_CENTS),
-      );
-    } else if (printedRowAmounts.every((a) => a !== undefined)) {
-      // (A printed row with no GST is refused already: what remains is unknown.)
-      refuse(
-        "ibg-23",
-        "missing_term",
-        ["/taxes", ...openAdded.flatMap((g) => g.items.map((item) => item.pointers.percent))],
-        `The tax breakdown has no row${openAdded.length === 1 ? "" : "s"} for the lines${openAdded.map(percentOf).join(" and")}, whose GST they don't give${printedTax === undefined ? ", and no GST total or total is printed" : ""}: give the row${openAdded.length === 1 ? "" : "s"}`,
-      );
-    }
-  }
-  const addedRows = openAmount === undefined ? fixedAdded : [...fixedAdded, ...openAdded];
-  const givenRows: TaxBreakdown[] = [
-    ...printedRows,
-    ...addedRows.map((g) => rowFor(g, g.fixed ?? (openAmount as Decimal))),
-  ];
+  // Z, E and G rows have a rate of 0 when their code gives none, as their
+  // items do: PINT A-NZ requires a row's rate (aligned-ibrp-048-aunz).
+  const taxes: IRow[] = [...printedRows, ...addedRows.map(rowFor)].map((row, k) => {
+    const code = categoryCode(row);
+    if (!["Z", "E", "G"].includes(code ?? "") || row.percent !== undefined) return row;
+    derive({
+      ibt: "ibt-119",
+      value: "0",
+      reason: `Category ${code}: a rate of 0`,
+      pointer: `/taxes/${k}/percent`,
+    });
+    return { ...row, percent: "0" };
+  });
   addedRows.forEach((g, j) => {
     const k = printedRows.length + j;
+    // An added row's category and rate are its first item's code's.
+    const code = codeIndex.get(g.ref);
+    if (code !== undefined) codeOf.set(`/taxes/${k}`, code);
+    derive({
+      ibt: "ibt-118",
+      value: g.ref,
+      reason: `A rate with no printed row: the code of its first item${percentOf(g)}`,
+      pointer: `/taxes/${k}/code`,
+    });
     derive({
       ibt: "ibt-116",
-      value: givenRows[k]?.base as string,
-      reason: `A rate with no printed row: Σ its line nets${percentOf(g)}, less allowances and plus charges`,
+      value: taxes[k]?.base as string,
+      reason: `A rate with no printed row: Σ the nets of its items${percentOf(g)}, less allowances and plus charges`,
       pointer: `/taxes/${k}/base`,
     });
     derive({
       ibt: "ibt-117",
-      value: givenRows[k]?.amount as string,
-      reason:
-        g.fixed === undefined
-          ? t.tax === undefined
-            ? "A rate with no printed row: the total less the GST-exclusive total, less the printed rows and the GST of the other rates' lines"
-            : "A rate with no printed row: the GST total less the printed rows and the GST of the other rates' lines"
-          : g.code === "S"
-            ? "A rate with no printed row: Σ the GST of its lines, less allowances and plus charges"
-            : `A rate with no printed row: no GST in category ${g.code}`,
+      value: taxes[k]?.amount as string,
+      reason: `A rate with no printed row: Σ the GST of its items${percentOf(g)}, less allowances and plus charges`,
       pointer: `/taxes/${k}/amount`,
     });
   });
-  if (acs.some((ac) => ac.kind === "allowance") && t.allowances === undefined)
-    missing("ibt-107", "/totals/allowances", "The sum of allowances");
-  if (acs.some((ac) => ac.kind === "charge") && t.charges === undefined)
-    missing("ibt-108", "/totals/charges", "The sum of charges");
+  // A printed row whose base or GST isn't its items' sum is refused here, and
+  // not again by the -08 rules.
+  const rowsRefused = new Set<number>();
+  for (const g of groups) {
+    const k = rowOf(g);
+    if (k < 0 || absentRows.has(k)) continue;
+    const row = printedRows[k] as IRow;
+    const [base, amount] = [dec(row.base), dec(row.amount)];
+    if (base !== undefined && compare(base, g.base) !== 0) {
+      rowsRefused.add(k);
+      refuse(
+        "ibt-116",
+        "arithmetic",
+        [`/taxes/${k}/base`, ...itemsAt(g)],
+        `Tax breakdown ${k + 1}'s taxable amount is ${format(base)}; the nets of its items${percentOf(g)}, less allowances and plus charges, sum to ${format(g.base)}`,
+      );
+    }
+    if (amount !== undefined && compare(amount, g.gst) !== 0)
+      refuse(
+        "ibt-117",
+        "arithmetic",
+        [`/taxes/${k}/amount`, ...itemsAt(g)],
+        `Tax breakdown ${k + 1}'s GST is ${format(amount)}; the GST of its items${percentOf(g)}, less allowances and plus charges, sums to ${format(g.gst)}`,
+      );
+  }
+  printedRows.forEach((row, i) => {
+    const rowCode = categoryCode(row);
+    // A row whose code is refused, or that has none, is refused already.
+    if (rowCode === undefined) return;
+    // An O row has no rate: 0 is left out. Z, E and G rows have a rate of 0.
+    // Any other rate contradicts the category, whether or not PINT tests it.
+    const zeroRate = ["O", "Z", "E", "G"].includes(rowCode) ? dec(row.percent) : undefined;
+    if (rowCode === "O" && zeroRate !== undefined && zeroRate.units === 0n)
+      derive({
+        ibt: "ibt-119",
+        value: "",
+        reason: "Category O: a rate of 0 is left out, as PINT A-NZ gives O no rate",
+        pointer: `/taxes/${i}/percent`,
+      });
+    else if (zeroRate !== undefined && zeroRate.units !== 0n)
+      refuse(
+        "ibt-119",
+        "invalid_value",
+        [`/taxes/${i}/percent`],
+        rowCode === "O"
+          ? `Tax breakdown ${i + 1} is in category O (not subject to GST), which has no rate; its rate is ${row.percent}%`
+          : `Tax breakdown ${i + 1} is in category ${rowCode}, whose rate is 0; its rate is ${row.percent}%`,
+      );
+    if (rowCode !== "O" && !["Z", "E", "G"].includes(rowCode) && row.percent === undefined)
+      missing(
+        "ibt-119",
+        `/taxes/${i}/percent`,
+        `Tax breakdown ${i + 1}'s rate`,
+        "aligned-ibrp-048-aunz",
+      );
+    if (row.base === undefined)
+      missing("ibt-116", `/taxes/${i}/base`, "The category taxable amount");
+    if (row.amount === undefined)
+      missing("ibt-117", `/taxes/${i}/amount`, "The category tax amount");
+  });
+  // Each category's rows: at least one for S, exactly one for Z, E, G and O
+  // (aligned-ibrp-s-01-aunz and the z-, e-, g- and o-01 rules). A category
+  // with items has a row, printed or added, so only a printed row too many,
+  // or an S row with no S item, is refused. The categories come from the
+  // codes, whatever the figures.
+  {
+    const itemCodes = new Set(
+      [...lines, ...acs].map((x) => categoryCode(x.tax)).filter((c) => c !== undefined),
+    );
+    const codes = new Set(
+      [...printedRows.map((row) => categoryCode(row)), ...itemCodes].filter(
+        (c): c is string => c !== undefined,
+      ),
+    );
+    for (const code of codes) {
+      const rows = printedRows.flatMap((row, k) => (categoryCode(row) === code ? [k] : []));
+      if (code === "S" && !itemCodes.has("S")) {
+        refuse(
+          "aligned-ibrp-s-01-aunz",
+          "invalid_value",
+          rows.map((k) => `/taxes/${k}`),
+          "The tax breakdown has a row in category S, which no item is in",
+        );
+        continue;
+      }
+      if (code === "S" || rows.length <= 1) continue;
+      refuse(
+        `aligned-ibrp-${code.toLowerCase()}-01-aunz`,
+        "invalid_value",
+        rows.map((k) => `/taxes/${k}`),
+        `The tax breakdown has ${rows.length} rows in category ${code}, which PINT A-NZ allows one of`,
+      );
+    }
+  }
 
   // --- Quantities and prices -----------------------------------
   const lineQty: (string | undefined)[] = [];
@@ -1939,7 +2034,17 @@ export function toUbl(
             );
           } else if (price === undefined) price = "0.00";
         } else {
-          price = format(priceFor(gross, qtyD, dec(line.base_quantity) ?? ONE));
+          const exact = priceFor(gross, qtyD, dec(line.base_quantity) ?? ONE);
+          if (exact === undefined)
+            refuse(
+              "ibt-146",
+              "missing_term",
+              [`${p}/unit_price`],
+              `Line ${i + 1} has no price, and its net${line.allowances_charges === undefined ? "" : " before allowances and charges"}, ${format(gross)}, ÷ its quantity ${qty}${line.base_quantity === undefined ? "" : ` × its base quantity ${line.base_quantity}`} isn't exact in ${PRICE_DECIMALS} decimals: give the price`,
+            );
+          price = exact === undefined ? undefined : format(exact);
+        }
+        if (price !== undefined && line.unit_price === undefined && qtyD.units !== 0n) {
           derive({
             ibt: "ibt-146",
             value: price,
@@ -2000,323 +2105,38 @@ export function toUbl(
     }
   });
 
-  // --- The GST total ----------------------------------------------------------------
-  // A rate's GST is fixed when every item at it gives or derives its GST
-  // (forms B and C), or its category has none; otherwise it is open. Each
-  // missing total is the exact sum, recorded as derived.
-  let netTotal = t.net;
-  let netFrom: "lines" | "totals" = "lines";
-  if (netTotal === undefined && decimalsOk) {
-    if (allItems) {
-      netTotal = format(
-        (items as Item[]).reduce(
-          (s, item) =>
-            item.sign < 0n ? subtract(s, item.net as Decimal) : add(s, item.net as Decimal),
-          ZERO_CENTS,
-        ),
-      );
-      derive({
-        ibt: "ibt-109",
-        value: netTotal,
-        reason: "Σ line nets − allowances + charges",
-        pointer: "/totals/net",
-      });
-    } else if (dec(t.total) !== undefined && dec(t.tax) !== undefined) {
-      netTotal = format(subtract(dec(t.total) as Decimal, dec(t.tax) as Decimal));
-      netFrom = "totals";
-      derive({
-        ibt: "ibt-109",
-        value: netTotal,
-        reason: "The total less the GST",
-        pointer: "/totals/net",
-      });
-    }
-  }
-  const workedOf = (g: RateGroup) => shareOf(g).worked;
-  let taxTotal = t.tax;
-  let taxFrom: "tax" | "rows" | "net" | "lines" = "tax";
-  if (taxTotal === undefined && decimalsOk && !gstUnread) {
-    const rowAmounts = givenRows.map((row) => dec(row.amount));
-    const [netD, totalD] = [dec(netTotal), dec(t.total)];
-    if (givenRows.length > 0 && rowAmounts.every((a) => a !== undefined)) {
-      taxTotal = format(sum(rowAmounts as Decimal[]));
-      taxFrom = "rows";
-      derive({
-        ibt: "ibt-110",
-        value: taxTotal,
-        reason: "Σ tax breakdown amounts",
-        pointer: "/totals/tax",
-      });
-    } else if (t.net !== undefined && totalD !== undefined) {
-      // The printed total less the printed GST-exclusive total.
-      taxTotal = format(subtract(totalD, dec(t.net) as Decimal));
-      taxFrom = "net";
-      derive({
-        ibt: "ibt-110",
-        value: taxTotal,
-        reason: "The total less the GST-exclusive total",
-        pointer: "/totals/tax",
-      });
-    } else if (netD !== undefined && totalD !== undefined) {
-      // The printed total less the GST-exclusive total, printed or the exact
-      // sum of the items.
-      if (compare(totalD, netD) === 0 && open.length > 0) {
-        // Line nets that add up to the total, with no GST printed: an unread
-        // GST is unknown, not none.
-        refuse(
-          "ibt-110",
-          "totals_incomplete",
-          ["/totals/tax"],
-          "The lines add up to the total and no GST is printed: the GST is unknown, not none. Give the GST total",
-        );
-      } else {
-        taxTotal = format(subtract(totalD, netD));
-        taxFrom = "net";
-        derive({
-          ibt: "ibt-110",
-          value: taxTotal,
-          reason: "The total less the GST-exclusive total",
-          pointer: "/totals/tax",
-        });
-      }
-    } else if (allItems && open.length === 0) {
-      taxTotal = format(fixedGst);
-      taxFrom = "lines";
-      derive({
-        ibt: "ibt-110",
-        value: taxTotal,
-        reason: "Σ the GST of the lines, less allowances and plus charges",
-        pointer: "/totals/tax",
-      });
-    } else if (hasIncludesGstStatement(doc)) {
-      // The total is stated to include GST, and no GST amount is printed.
-      missing("ibt-110", "/totals/tax", "The GST amount the total is stated to include");
-    } else if (allItems) {
-      taxTotal = format(open.reduce((s, g) => add(s, workedOf(g)), fixedGst));
-      taxFrom = "lines";
-      derive({
-        ibt: "ibt-110",
-        value: taxTotal,
-        reason:
-          "The GST of the lines, less allowances and plus charges, and taxable amount × rate rounded half away from zero at each rate whose lines give only their net",
-        pointer: "/totals/tax",
-      });
-    }
-  }
-  // A refusal points at given figures only: a total that wasn't printed is
-  // replaced by the figures it was derived from.
-  const sourcesOf = (field: string): string[] => {
-    if (field === "net")
-      return netFrom === "totals" ? ["/totals/total", "/totals/tax"] : ["/lines"];
-    if (field === "tax")
-      return taxFrom === "rows"
-        ? ["/taxes"]
-        : taxFrom === "net"
-          ? ["/totals/net", "/totals/total"]
-          : ["/lines"];
-    if (field === "total") return ["/totals/net", "/totals/tax"];
-    return field === "lines" ? ["/lines"] : [];
-  };
-  const printedAt = (pointers: readonly string[], seen = new Set<string>()): string[] => {
-    const out: string[] = [];
-    for (const pointer of pointers) {
-      const field = /^\/totals\/([a-z_]+)$/.exec(pointer)?.[1];
-      if (field === undefined || (printed as Record<string, unknown>)[field] !== undefined)
-        out.push(pointer);
-      else if (!seen.has(pointer)) {
-        seen.add(pointer);
-        out.push(...printedAt(sourcesOf(field), seen));
-      }
-    }
-    return [...new Set(out)];
-  };
-  // The given figures a rate's items' GST comes from.
-  const gstSourcesOf = (g: RateGroup) => [...new Set(g.items.flatMap((item) => item.gstFrom))];
-
-  // --- Tax breakdown ----------------------------------------------------
-  let taxes: TaxBreakdown[] = givenRows;
-  // The derived breakdown was refused: its rows aren't refused again.
-  let breakdownRefused = false;
-  // The breakdown rows were derived, none given.
-  let rowsDerived = false;
-  if (taxes.length === 0) {
-    // Without every item's figures, the item is refused, and no row is derived.
-    if (allNets && allItems) {
-      const tax = dec(taxTotal);
-      const amounts: Decimal[] = [];
-      const reasons: string[] = [];
-      const openGst = tax === undefined ? undefined : subtract(tax, fixedGst);
-      // Several open rates: each taxable amount × rate, and the GST total less
-      // the fixed GST matches their sum within a cent a rate, the cents going
-      // by largest rounding remainder, then larger taxable amount, then order.
-      let cents: Decimal[] | undefined;
-      if (open.length > 1 && openGst !== undefined) {
-        cents = centsOf(openGst, open);
-        if (cents === undefined) {
-          breakdownRefused = true;
-          const worked = open.reduce((s, g) => add(s, workedOf(g)), ZERO_CENTS);
-          refuse(
-            "ibg-23",
-            "gst_split_unknown",
-            printedAt(["/totals/tax"]),
-            `The GST ${format(tax as Decimal)}${fixedGst.units === 0n ? "" : `, less ${format(fixedGst)} given by the lines,`} is ${format(abs(subtract(openGst, worked)))} from the rates' taxable amount × rate (${open.map((g) => `${format(workedOf(g))}${percentOf(g)}`).join(", ")}), more than rounding, a cent a rate, explains, so its split over the rates can't be derived: give the tax breakdown rows`,
-          );
-          // The rows worked from the lines, at taxable amount × rate, sum to
-          // other than the GST total: ibr-co-14 fails on them too.
-          refuse(
-            "ibr-co-14",
-            "arithmetic",
-            [...new Set([...printedAt(["/totals/tax"]), "/lines"])],
-            `The GST total ${format(tax as Decimal)} is not the sum of the tax breakdown worked from the lines, ${format(add(fixedGst, worked))}`,
-          );
-        }
-      }
-      for (const g of groups) {
-        if (g.fixed !== undefined) {
-          amounts.push(g.fixed);
-          reasons.push(
-            g.code === "S"
-              ? "Σ the GST of the lines at the rate, less allowances and plus charges"
-              : `No GST in category ${g.code}`,
-          );
-        } else if (open.length === 1 && openGst !== undefined) {
-          amounts.push(openGst);
-          reasons.push(
-            fixedGst.units === 0n
-              ? "The GST total"
-              : "The GST total less the GST of the other rates",
-          );
-        } else {
-          const k = open.indexOf(g);
-          amounts.push(add(workedOf(g), cents?.[k] ?? ZERO_CENTS));
-          reasons.push(
-            (cents?.[k]?.units ?? 0n) === 0n
-              ? "Taxable amount × rate ÷ 100, rounded half away from zero"
-              : "Taxable amount × rate ÷ 100, rounded half away from zero, plus a cent of rounding that makes the rows sum to the GST total",
-          );
-        }
-      }
-      taxes = groups.map((g, k) => rowFor(g, amounts[k] as Decimal));
-      rowsDerived = true;
-      derive({
-        ibt: "ibg-23",
-        value: `${taxes.length} rows`,
-        reason: "Tax breakdown from the lines: one row per category and rate",
-        pointer: "/taxes",
-      });
-      taxes.forEach((row, g) => {
-        derive({
-          ibt: "ibt-116",
-          value: row.base as string,
-          reason:
-            "Tax breakdown: Σ line nets in the category and rate, less allowances and plus charges",
-          pointer: `/taxes/${g}/base`,
-        });
-        derive({
-          ibt: "ibt-117",
-          value: row.amount as string,
-          reason: reasons[g] as string,
-          pointer: `/taxes/${g}/amount`,
-        });
-      });
-    }
-  } else {
-    taxes.forEach((row, i) => {
-      if (categoryCode(row) === undefined)
-        refuse(
-          "aligned-ibrp-047-aunz",
-          "missing_tax_category",
-          [`/taxes/${i}`],
-          `Tax breakdown ${i + 1} has no category`,
-        );
-      const rowCode = categoryCode(row);
-      // An O row has no rate: 0 is left out. Z, E and G rows have a rate of 0.
-      // Any other rate contradicts the category, whether or not PINT tests it.
-      const zeroRate = ["O", "Z", "E", "G"].includes(rowCode ?? "") ? dec(row.percent) : undefined;
-      if (rowCode === "O" && zeroRate !== undefined && zeroRate.units === 0n)
-        derive({
-          ibt: "ibt-119",
-          value: "",
-          reason: "Category O: a rate of 0 is left out, as PINT A-NZ gives O no rate",
-          pointer: `/taxes/${i}/percent`,
-        });
-      else if (zeroRate !== undefined && zeroRate.units !== 0n)
-        refuse(
-          "ibt-119",
-          "invalid_value",
-          [`/taxes/${i}/percent`],
-          rowCode === "O"
-            ? `Tax breakdown ${i + 1} is in category O (not subject to GST), which has no rate; its rate is ${row.percent}%`
-            : `Tax breakdown ${i + 1} is in category ${rowCode}, whose rate is 0; its rate is ${row.percent}%`,
-        );
-      if (rowCode !== undefined && rowCode !== "O" && row.percent === undefined)
-        missing(
-          "ibt-119",
-          `/taxes/${i}/percent`,
-          `Tax breakdown ${i + 1}'s rate`,
-          "aligned-ibrp-048-aunz",
-        );
-      if (row.base === undefined)
-        missing("ibt-116", `/taxes/${i}/base`, "The category taxable amount");
-      if (row.amount === undefined)
-        missing("ibt-117", `/taxes/${i}/amount`, "The category tax amount");
-    });
-    // A printed standard-rated row whose lines all give their GST must equal
-    // their sum: when the nets couldn't move to the totals, that is refused.
-    for (const g of netsRefused ? [] : groups) {
-      if (g.fixed === undefined || g.code !== "S") continue;
-      const k = printedRows.findIndex(
-        (row) =>
-          categoryCode(row) === "S" && compare(dec(row.percent) ?? ZERO, g.rate ?? ZERO) === 0,
-      );
-      const amount = dec(printedRows[k]?.amount);
-      if (amount === undefined || compare(amount, g.fixed) === 0) continue;
-      refuse(
-        "ibt-117",
-        "arithmetic",
-        [`/taxes/${k}/amount`, ...gstSourcesOf(g)],
-        `Tax breakdown ${k + 1}'s GST is ${format(amount)}; the GST of its lines${percentOf(g)}, less allowances and plus charges, sums to ${format(g.fixed)}`,
-      );
-    }
-  }
-
   // --- Totals --------------------------------------------------
-  let linesTotal = dec(t.lines);
-  let linesTotalText = t.lines;
-  if (linesTotalText === undefined && allNets) {
-    linesTotal = sum(lineNets as Decimal[]);
-    linesTotalText = format(linesTotal);
-    if (t.lines === undefined || compare(dec(t.lines) as Decimal, linesTotal) !== 0) {
-      derive({
-        ibt: "ibt-106",
-        value: linesTotalText,
-        reason: "Σ line nets",
-        pointer: "/totals/lines",
-      });
-    }
+  // The GST-exclusive total, the GST and the total are given; the sums of the
+  // lines, allowances and charges are added when absent, as their exact sums.
+  for (const [key, ibt, what] of [
+    ["net", "ibt-109", "The GST-exclusive total"],
+    ["tax", "ibt-110", "The GST total"],
+    ["total", "ibt-112", "The GST-inclusive total"],
+  ] as const) {
+    if (printed[key] === undefined) missing(ibt, `/totals/${key}`, what);
   }
-  let totalText = t.total;
-  const roundingText = t.rounding;
-  const netD = dec(netTotal);
-  const taxD = dec(taxTotal);
-  if (totalText === undefined && netD !== undefined && taxD !== undefined) {
-    totalText = format(add(netD, taxD));
-    derive({
-      ibt: "ibt-112",
-      value: totalText,
-      reason: "The GST-exclusive total plus the GST",
-      pointer: "/totals/total",
-    });
+  let linesTotal = dec(t.lines);
+  if (t.lines === undefined && allNets) {
+    linesTotal = sum(lineNets as Decimal[]);
+    t.lines = format(linesTotal);
+    derive({ ibt: "ibt-106", value: t.lines, reason: "Σ line nets", pointer: "/totals/lines" });
+  }
+  for (const [kind, key, ibt] of [
+    ["allowance", "allowances", "ibt-107"],
+    ["charge", "charges", "ibt-108"],
+  ] as const) {
+    if (t[key] !== undefined || !acs.some((ac) => ac.kind === kind)) continue;
+    const nets = acs.flatMap((ac, i) => (ac.kind === kind ? [items[lines.length + i]?.net] : []));
+    if (!decimalsOk || !nets.every((d): d is Decimal => d !== undefined)) continue;
+    t[key] = format(sum(nets));
+    derive({ ibt, value: t[key], reason: `Σ document ${key}`, pointer: `/totals/${key}` });
   }
   // A printed amount due or paid amount is a given figure: never inferred
   // or rewritten, and a due that disagrees is refused (ibr-co-16).
   let dueText = t.due;
-  const paidText = t.paid;
-  const totalD = dec(totalText);
+  const totalD = dec(t.total);
   if (dueText === undefined && totalD !== undefined && decimalsOk) {
-    dueText = format(
-      round(add(subtract(totalD, dec(t.paid) ?? ZERO), dec(roundingText) ?? ZERO), 2),
-    );
+    dueText = format(round(add(subtract(totalD, dec(t.paid) ?? ZERO), dec(t.rounding) ?? ZERO), 2));
     derive({
       ibt: "ibt-115",
       value: dueText,
@@ -2324,137 +2144,83 @@ export function toUbl(
       pointer: "/totals/due",
     });
   }
-  // Each category with items has its rows in the breakdown written: at least
-  // one for S, exactly one for Z, E, G and O (aligned-ibrp-s-01-aunz and the
-  // z-, e-, g- and o-01 rules).
-  // (A printed row with no category is refused already.)
-  if (
-    allItems &&
-    printedRows.length > 0 &&
-    printedRows.every((row) => categoryCode(row) !== undefined)
-  ) {
-    const codes = [...new Set((items as Item[]).map((item) => item.code))];
-    // An S row needs S items too; a Z, E, G or O row alone passes.
-    if (!codes.includes("S") && taxes.some((row) => categoryCode(row) === "S")) codes.push("S");
-    // The given figure that puts an item in its category: its percent, else its tax.
-    const givenPercent = (item: Item) => {
-      const [, list, i, j] =
-        /^\/(lines|allowances_charges)\/(\d+)(?:\/allowances_charges\/(\d+))?/.exec(
-          item.at,
-        ) as RegExpExecArray;
-      const entry = (list === "lines" ? doc.lines : doc.allowances_charges)?.[Number(i)];
-      const tax = (
-        j === undefined ? entry : (entry as Line | undefined)?.allowances_charges?.[Number(j)]
-      )?.tax;
-      return tax?.percent === undefined ? `${item.at}/tax` : item.pointers.percent;
-    };
-    for (const code of codes) {
-      const rows = taxes.flatMap((row, k) => (categoryCode(row) === code ? [k] : []));
-      const of = (items as Item[]).filter((item) => item.code === code).map(givenPercent);
-      if (code === "S" && of.length === 0) {
-        refuse(
-          "aligned-ibrp-s-01-aunz",
-          "invalid_value",
-          rows.map((k) => `/taxes/${k}`),
-          "The tax breakdown has a row in category S, which no item is in",
+  // A total that was added is replaced, in a refusal, by the figures it was added from.
+  const printedAt = (pointers: readonly string[]): string[] => [
+    ...new Set(
+      pointers.map((pointer) => {
+        const field = /^\/totals\/(lines|allowances|charges)$/.exec(pointer)?.[1];
+        if (field === undefined || printed[field as "lines"] !== undefined) return pointer;
+        return field === "lines" ? "/lines" : "/allowances_charges";
+      }),
+    ),
+  ];
+  // The rows are complete when each item's rate, from its code, has one:
+  // printed, or added from items whose figures are all known.
+  const rowsComplete =
+    allItems ||
+    [...lines, ...acs].every((x) => {
+      const code = categoryCode(x.tax);
+      if (code === undefined) return false;
+      const rate = code === "O" ? undefined : (dec(x.tax?.percent) ?? ZERO);
+      return printedRows.some((row) => {
+        const rowCode = categoryCode(row);
+        return (
+          rowCode === code &&
+          (["Z", "E", "G", "O"].includes(code) ||
+            compare(dec(row.percent) ?? ZERO, rate ?? ZERO) === 0)
         );
-        continue;
-      }
-      if (code === "S" ? rows.length > 0 : rows.length === 1) continue;
-      refuse(
-        `aligned-ibrp-${code.toLowerCase()}-01-aunz`,
-        rows.length === 0 ? "missing_term" : "invalid_value",
-        rows.length === 0 ? ["/taxes", ...of] : rows.map((k) => `/taxes/${k}`),
-        rows.length === 0
-          ? `The tax breakdown has no row in category ${code}, which its items are in`
-          : `The tax breakdown has ${rows.length} rows in category ${code}, which PINT A-NZ allows one of`,
-      );
-    }
-  }
+      });
+    });
   if (decimalsOk) {
-    const checked: BookkeeDocument = {
-      ...doc,
+    const checked = {
       lines,
       allowances_charges: acs,
       // A row read as empty sums as none.
-      taxes: taxes.map((row, k) =>
-        absentRows.has(k) ? { amount: "0.00" } : row,
-      ) as TaxBreakdown[],
-      totals: {
-        ...t,
-        net: netTotal,
-        tax: taxTotal,
-        total: totalText,
-        rounding: roundingText,
-        paid: paidText,
-        due: dueText,
-      },
+      taxes: taxes.map((row, k) => (absentRows.has(k) ? { amount: "0.00" } : row)),
+      totals: { ...t, due: dueText },
     };
     // Exact, as the validator tests ibr-co-10 to -16: no 0.02 slack.
-    for (const f of checkArithmetic(checked, lineNets, linesTotal, ZERO) as ArithmeticFailure[]) {
-      // Already refused as nets that can't meet the GST-exclusive total, and
-      // the GST of the lines with them.
-      if (movedRules.has(f.rule)) continue;
-      // An allowance or charge with no amount is refused already.
-      if (/^ibr-co-1[12]$/.test(f.rule) && acs.some((ac) => ac.amount === undefined)) continue;
-      // The derived breakdown was refused: its rows aren't refused again.
+    const failures = checkArithmetic(
+      checked,
+      lineNets,
+      linesTotal,
+      ZERO,
+      (tax) => tax as ResolvedTax | undefined,
+    ) as ArithmeticFailure[];
+    for (const f of failures) {
+      // An allowance or charge with no amount is refused already, and the
+      // sums that read it aren't known.
       if (
-        rowsDerived &&
-        breakdownRefused &&
-        /^(ibr-co-14|aligned-ibrp-(051|s-09)-aunz)$/.test(f.rule)
+        /^(ibr-co-1[123]|aligned-ibrp-[szego]-08-aunz)$/.test(f.rule) &&
+        acs.some((ac) => ac.amount === undefined)
       )
         continue;
-      // A row added for a rate with none printed: the figures it came from,
-      // its items' GST, are refused.
-      const addedAt = Number(/^\/taxes\/(\d+)\//.exec(f.pointers[0] ?? "")?.[1] ?? -1);
-      const added = rowsDerived ? undefined : addedRows[addedAt - printedRows.length];
-      if (added !== undefined) {
-        refuse(
-          f.rule,
-          "arithmetic",
-          added.fixed === undefined
-            ? [
-                ...(printed.tax !== undefined
-                  ? ["/totals/tax"]
-                  : ["/totals/total", printed.net !== undefined ? "/totals/net" : "/lines"]),
-                "/taxes",
-              ]
-            : gstSourcesOf(added),
-          `The tax breakdown row${percentOf(added)} added from ${added.fixed !== undefined ? "the GST of its lines" : printed.tax !== undefined ? "the GST total less the other rows" : "the total less the GST-exclusive total, less the other rows"}: ${f.message.replace(/^\/taxes\/\d+\/amount is /, "its GST is ").replace("the formula gives", "taxable amount × rate gives")}`,
-        );
-        continue;
-      }
-      if (rowsDerived && /^(ibr-co-14|aligned-ibrp-(051|s-09)-aunz)$/.test(f.rule)) {
-        // A derived row: the figures it came from are refused, the lines'
-        // GST at a fixed rate, the GST total at an open one.
-        const k = Number(/^\/taxes\/(\d+)\//.exec(f.pointers[0] ?? "")?.[1] ?? -1);
-        const fixed = f.rule === "ibr-co-14" ? groups.filter((g) => g.fixed !== undefined) : [];
-        const g = groups[k];
-        const sources =
-          g === undefined
-            ? fixed.flatMap(gstSourcesOf)
-            : g.fixed !== undefined
-              ? gstSourcesOf(g)
-              : [];
-        const message =
-          f.rule === "ibr-co-14"
-            ? `The GST total ${taxTotal} is not the GST of the lines, less allowances and plus charges: the tax breakdown derived from them sums to ${format(sum(taxes.map((row) => dec(row.amount) as Decimal)))}`
-            : `The tax breakdown row${g === undefined ? "" : percentOf(g)} derived from ${g?.fixed !== undefined ? "the GST of its lines" : "the GST total"} would be more than PINT's 1.00 from its taxable amount × rate: ${f.message.replace(/^\/taxes\/\d+\/amount is /, "the row's GST is ").replace("the formula gives", "taxable amount × rate gives")}`;
+      const k = Number(/^\/taxes\/(\d+)\//.exec(f.pointers[0] ?? "")?.[1] ?? -1);
+      // A row's base that isn't its items' sum is refused already (ibt-116).
+      if (/^aligned-ibrp-[szego]-08-aunz$/.test(f.rule) && rowsRefused.has(k)) continue;
+      if (f.rule === "ibr-co-14") {
+        // With an item's rate, from its code, in no row, the rows aren't all known.
+        if (!rowsComplete) continue;
         refuse(
           f.rule,
           "arithmetic",
           [
-            ...new Set([
-              ...sources,
-              // The GST total, or the figures it came from: for ibr-co-14
-              // always, for a row past 051 when printed or when no line's GST
-              // is the source.
-              ...(f.rule !== "ibr-co-14" && printed.tax === undefined && sources.length > 0
-                ? []
-                : printedAt(["/totals/tax"])),
-            ]),
+            "/totals/tax",
+            ...(printedRows.length > 0 ? ["/taxes"] : []),
+            ...addedRows.flatMap(itemsAt),
           ],
-          message,
+          f.message,
+        );
+        continue;
+      }
+      // A row added for a rate with none printed: the items it came from.
+      const added = addedRows[k - printedRows.length];
+      if (k >= printedRows.length && added !== undefined) {
+        refuse(
+          f.rule,
+          "arithmetic",
+          itemsAt(added),
+          `The tax breakdown row${percentOf(added)} added from its items: ${f.message.replace(/^\/taxes\/\d+\/amount is /, "its GST is ").replace("the formula gives", "taxable amount × rate gives")}`,
         );
         continue;
       }
@@ -2524,7 +2290,6 @@ export function toUbl(
   }
   let buyer: Ref | undefined = buyerEndpoint;
   const buyerAbn = abnOf(doc.buyer);
-  let buyerOwn = false;
   if (buyer === undefined) {
     if (buyerAbn !== undefined) {
       buyer = { scheme: SCHEME_ABN, value: buyerAbn.value, pointer: `/buyer/${buyerAbn.pointer}` };
@@ -2532,15 +2297,6 @@ export function toUbl(
         ibt: "ibt-049",
         value: `${SCHEME_ABN}:${buyerAbn.value}`,
         reason: "Buyer electronic address from the buyer's ABN",
-        pointer: "/buyer/endpoint",
-      });
-    } else if (ownAbn !== undefined) {
-      buyerOwn = true;
-      buyer = { scheme: SCHEME_ABN, value: ownAbn, pointer: "/buyer/endpoint" };
-      derive({
-        ibt: "ibt-049",
-        value: `${SCHEME_ABN}:${ownAbn}`,
-        reason: "Buyer electronic address from the business's own ABN",
         pointer: "/buyer/endpoint",
       });
     } else {
@@ -2569,13 +2325,8 @@ export function toUbl(
     return { scheme, value: ep.value, pointer: `${pointer}/endpoint/value` };
   }
 
-  /** The legal registration (ibt-030, ibt-047): a legal identifier, else the ABN, else the NZBN, else the own ABN. */
-  const legalFor = (
-    party: Party | undefined,
-    ptr: string,
-    ibt: string,
-    own: boolean,
-  ): Ref | undefined => {
+  /** The legal registration (ibt-030, ibt-047): a legal identifier, else the ABN, else the NZBN. */
+  const legalFor = (party: Party | undefined, ptr: string, ibt: string): Ref | undefined => {
     const index = (party?.identifiers ?? []).findIndex((id) => id.legal === true);
     if (index !== -1) {
       const id = party?.identifiers?.[index] as SchemedId;
@@ -2595,8 +2346,6 @@ export function toUbl(
       ref = { scheme: SCHEME_ABN, value: abn.value, pointer: `${ptr}/${abn.pointer}` };
     else if (nzbn !== undefined)
       ref = { scheme: SCHEME_GLN, value: nzbn.value, pointer: `${ptr}/${nzbn.pointer}` };
-    else if (own && ownAbn !== undefined)
-      ref = { scheme: SCHEME_ABN, value: ownAbn, pointer: `${ptr}/identifiers`, option: "ownAbn" };
     if (ref !== undefined) {
       derive({
         ibt,
@@ -2609,8 +2358,8 @@ export function toUbl(
   };
   const sellerLegal = omitSellerEndpoint
     ? undefined
-    : legalFor(doc.supplier, "/supplier", "ibt-030", false);
-  const buyerLegal = legalFor(doc.buyer, "/buyer", "ibt-047", buyerOwn);
+    : legalFor(doc.supplier, "/supplier", "ibt-030");
+  const buyerLegal = legalFor(doc.buyer, "/buyer", "ibt-047");
 
   const sellerCountry = countryFor(
     doc.supplier,
@@ -2650,8 +2399,8 @@ export function toUbl(
       refuse(
         ibt,
         "invalid_value",
-        [`${ptr}/address/country`, ...(by.option === undefined ? [by.pointer] : [])],
-        `The printed country ${printed} differs from ${by.option === undefined ? from : `the ${by.option} option's ABN`}, which is ${keyed}`,
+        [`${ptr}/address/country`, by.pointer],
+        `The printed country ${printed} differs from ${from}, which is ${keyed}`,
       );
       return printed;
     }
@@ -2664,16 +2413,7 @@ export function toUbl(
     return keyed;
   }
 
-  let buyerReference = doc.references?.buyer_reference;
-  if (buyerReference === undefined && doc.references?.purchase_order === undefined) {
-    buyerReference = "n/a";
-    derive({
-      ibt: "ibt-010",
-      value: "n/a",
-      reason: "No buyer reference or purchase order reference",
-      pointer: "/references/buyer_reference",
-    });
-  }
+  const buyerReference = doc.references?.buyer_reference;
 
   // Payment means: a code, else 30 with an account; none without either. A
   // credit transfer (30, 58), given or derived, needs the account id, ibt-084
@@ -2685,7 +2425,49 @@ export function toUbl(
     missing("ibt-084", `/payment/means/${j}/account/id`, "The payment account identifier", rule);
   const hasAccountId = (m: PaymentMeans) => (m.account?.id ?? "").trim() !== "";
   (doc.payment?.means ?? []).forEach((m, j) => {
-    if (isBpay(m)) {
+    if (m.wallet !== undefined) {
+      const ptr = `/payment/means/${j}`;
+      const terms = walletTerms(m as PaymentMeans & { wallet: Wallet }, doc.payment?.reference);
+      for (const k of terms.missing)
+        missing(k === "address" ? "ibt-084" : "ibt-082", `${ptr}/wallet/${k}`, `The wallet's ${k}`);
+      if (m.code !== undefined && m.code !== "ZZZ")
+        refuse(
+          "ibt-081",
+          "invalid_value",
+          [`${ptr}/code`, `${ptr}/wallet`],
+          `Payment means ${j + 1} is a wallet, written with code ZZZ; its code is ${m.code}`,
+        );
+      for (const other of ["account", "bpay"] as const)
+        if (m[other] !== undefined)
+          refuse(
+            "ibt-084",
+            "invalid_value",
+            [`${ptr}/${other}`, `${ptr}/wallet`],
+            `Payment means ${j + 1} gives a wallet and ${other === "bpay" ? "BPAY details" : "an account"}: the wallet's address is its account`,
+          );
+      writtenMeans.push({ m, j });
+      if (m.code === undefined)
+        derive({
+          ibt: "ibt-081",
+          value: "ZZZ",
+          reason: "A digital wallet",
+          pointer: `${ptr}/code`,
+        });
+      if (m.text === undefined && terms.missing.length === 0)
+        derive({
+          ibt: "ibt-082",
+          value: terms.text,
+          reason: "A digital wallet: its token and network",
+          pointer: `${ptr}/text`,
+        });
+      if (terms.paymentId !== undefined)
+        derive({
+          ibt: "ibt-083",
+          value: terms.paymentId,
+          reason: "A digital wallet's memo, with no payment reference",
+          pointer: `${ptr}/wallet/memo`,
+        });
+    } else if (isBpay(m)) {
       // A-NZ Guidance Note 02 (PINT A-NZ BIS 2.5.3): code 30, the biller code as the account.
       const filled = (v: string | undefined) => (v ?? "").trim() !== "";
       if (!filled(m.bpay?.biller_code))
@@ -2736,29 +2518,32 @@ export function toUbl(
     }
   });
   const means = writtenMeans;
-  // Payment terms: n/a when an Invoice is due with no due date or terms.
-  let paymentTerms = doc.payment?.terms;
+  // Payment terms: an Invoice with an amount due gives a due date or terms (ibr-co-25).
+  const paymentTerms = doc.payment?.terms;
   const dueD = dec(dueText);
   if (
     paymentTerms === undefined &&
+    // An invoice's rule: with no type code, whether it is one isn't known.
+    typeCode !== undefined &&
     !isCreditNote &&
     doc.due_date === undefined &&
     dueD !== undefined &&
     dueD.units > 0n
-  ) {
-    paymentTerms = "n/a";
-    derive({
-      ibt: "ibt-020",
-      value: "n/a",
-      reason: "Amount due with no due date or payment terms (aligned-ibrp-061)",
-      pointer: "/payment/terms",
-    });
-  }
+  )
+    refuse(
+      "ibr-co-25",
+      "missing_term",
+      ["/due_date", "/payment/terms"],
+      `The amount due is ${format(dueD)}, with no due date (ibt-009) and no payment terms (ibt-020): give one`,
+    );
   // Every independent check has run: one refusal never hides another. A bad
   // value hides only the checks that read it: with a figure that isn't a
   // decimal, the others run on the document without it.
   const isSource = (r: RefusalEntry) =>
-    shapeRefusals.has(r) || r.reason === "not_a_decimal" || r.reason === "too_many_decimals";
+    shapeRefusals.has(r) ||
+    codeSources.has(r) ||
+    r.reason === "not_a_decimal" ||
+    r.reason === "too_many_decimals";
   if (!decimalsOk && !secondPass) {
     const bad = refusals
       .filter((r) => r.reason === "not_a_decimal" || r.reason === "too_many_decimals")
@@ -2775,10 +2560,7 @@ export function toUbl(
   if (!secondPass) {
     const sources = refusals.filter(isSource);
     if (sources.length > 0) {
-      const follows = knockOn(
-        document,
-        sources.flatMap((r) => r.pointers),
-      );
+      const follows = knockOn(doc, sources.flatMap((r) => r.pointers).flatMap(usersOf));
       for (let i = refusals.length - 1; i >= 0; i--) {
         const r = refusals[i] as RefusalEntry;
         if (!isSource(r) && follows(r)) refusals.splice(i, 1);
@@ -2786,7 +2568,31 @@ export function toUbl(
     }
   }
   if (refusals.length > 0) {
-    return { ok: false, code: "PEPPOL_RULES_FAILED", target, refusals, warnings: report.warnings };
+    if (secondPass)
+      return {
+        ok: false,
+        code: "PEPPOL_RULES_FAILED",
+        target,
+        refusals,
+        warnings: report.warnings,
+      };
+    // Each refusal at the code its items and rows read, once.
+    const seen = new Set<string>();
+    const out: RefusalEntry[] = [];
+    for (const r of refusals) {
+      const pointers = [...new Set(r.pointers.map(external))];
+      const key = `${r.rule} ${r.reason} ${pointers.join(" ")}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      out.push({ ...r, pointers });
+    }
+    return {
+      ok: false,
+      code: "PEPPOL_RULES_FAILED",
+      target,
+      refusals: out,
+      warnings: externalWarnings(),
+    };
   }
 
   // --- Write ------------------------------------------------------------------------
@@ -2798,7 +2604,7 @@ export function toUbl(
   const fragments = peppol?.unmapped ?? [];
   const fragmentPaths = new Set(fragments.map((f) => f.path));
 
-  const taxCategory = (step: string, tax: Tax | undefined, pointer: string): Built => {
+  const taxCategory = (step: string, tax: IRow | undefined, pointer: string): Built => {
     const code = categoryCode(tax);
     return b.group(step, [
       b.leaf("cbc:ID", code, `${pointer}/rate`),
@@ -2807,7 +2613,11 @@ export function toUbl(
     ]);
   };
 
-  const allowanceCharge = (ac: AllowanceCharge, pointer: string, documentLevel: boolean): Built =>
+  const allowanceCharge = (
+    ac: LineAllowanceCharge & { tax?: ITax },
+    pointer: string,
+    documentLevel: boolean,
+  ): Built =>
     b.group(
       "cac:AllowanceCharge",
       [
@@ -3080,6 +2890,7 @@ export function toUbl(
         ),
     ...writtenMeans.map(({ m, j }, k) => {
       const ptr = `/payment/means/${j}`;
+      if (m.wallet !== undefined) return walletXml(m as PaymentMeans & { wallet: Wallet }, ptr, k);
       if (isBpay(m)) {
         const bpay = m.bpay as { biller_code: string; crn?: string };
         // PINT does not require the CRN: a missing or blank one is left out.
@@ -3087,7 +2898,7 @@ export function toUbl(
         return b.group(
           "cac:PaymentMeans",
           [
-            b.leaf("cbc:PaymentMeansCode", "30", `${ptr}/code`),
+            b.leaf("cbc:PaymentMeansCode", "30", `${ptr}/code`, { name: m.text }),
             isCreditNote && k === 0
               ? b.leaf("cbc:PaymentDueDate", doc.due_date, "/due_date")
               : undefined,
@@ -3105,7 +2916,7 @@ export function toUbl(
       return b.group(
         "cac:PaymentMeans",
         [
-          b.leaf("cbc:PaymentMeansCode", m.code ?? "30", `${ptr}/code`),
+          b.leaf("cbc:PaymentMeansCode", m.code ?? "30", `${ptr}/code`, { name: m.text }),
           isCreditNote && k === 0
             ? b.leaf("cbc:PaymentDueDate", doc.due_date, "/due_date")
             : undefined,
@@ -3128,7 +2939,7 @@ export function toUbl(
     b.group("cac:PaymentTerms", [b.leaf("cbc:Note", paymentTerms, "/payment/terms")]),
     ...acs.map((ac, i) => allowanceCharge(ac, `/allowances_charges/${i}`, true)),
     b.group("cac:TaxTotal", [
-      money("cbc:TaxAmount", taxTotal, "/totals/tax"),
+      money("cbc:TaxAmount", t.tax, "/totals/tax"),
       ...taxes.map((row, i) =>
         b.group(
           "cac:TaxSubtotal",
@@ -3142,17 +2953,40 @@ export function toUbl(
       ),
     ]),
     b.group("cac:LegalMonetaryTotal", [
-      money("cbc:LineExtensionAmount", linesTotalText, "/totals/lines"),
-      money("cbc:TaxExclusiveAmount", netTotal, "/totals/net"),
-      money("cbc:TaxInclusiveAmount", totalText, "/totals/total"),
+      money("cbc:LineExtensionAmount", t.lines, "/totals/lines"),
+      money("cbc:TaxExclusiveAmount", t.net, "/totals/net"),
+      money("cbc:TaxInclusiveAmount", t.total, "/totals/total"),
       money("cbc:AllowanceTotalAmount", t.allowances, "/totals/allowances"),
       money("cbc:ChargeTotalAmount", t.charges, "/totals/charges"),
-      money("cbc:PrepaidAmount", paidText, "/totals/paid"),
-      money("cbc:PayableRoundingAmount", roundingText, "/totals/rounding"),
+      money("cbc:PrepaidAmount", t.paid, "/totals/paid"),
+      money("cbc:PayableRoundingAmount", t.rounding, "/totals/rounding"),
       money("cbc:PayableAmount", dueText, "/totals/due"),
     ]),
     ...lines.map((line, i) => lineXml(line, i)),
   ];
+
+  /** A digital wallet's payment means: code ZZZ, its text, address and memo. */
+  function walletXml(m: PaymentMeans & { wallet: Wallet }, ptr: string, k: number): Built {
+    const terms = walletTerms(m, doc.payment?.reference);
+    return b.group(
+      "cac:PaymentMeans",
+      [
+        b.leaf("cbc:PaymentMeansCode", terms.code, `${ptr}/code`, { name: terms.text }),
+        isCreditNote && k === 0
+          ? b.leaf("cbc:PaymentDueDate", doc.due_date, "/due_date")
+          : undefined,
+        b.leaf(
+          "cbc:PaymentID",
+          terms.paymentId ?? doc.payment?.reference,
+          terms.paymentId === undefined ? "/payment/reference" : `${ptr}/wallet/memo`,
+        ),
+        b.group("cac:PayeeFinancialAccount", [
+          b.leaf("cbc:ID", terms.accountId, `${ptr}/wallet/address`),
+        ]),
+      ],
+      ptr,
+    );
+  }
 
   function locationId(id: SchemedId | undefined): Built {
     if (id === undefined) return undefined;
@@ -3168,7 +3002,7 @@ export function toUbl(
     });
   }
 
-  function lineXml(line: Line, i: number): Built {
+  function lineXml(line: ILine, i: number): Built {
     const p = `/lines/${i}`;
     let id = line.id;
     if (id === undefined) {
@@ -3207,18 +3041,8 @@ export function toUbl(
         pointer: `${p}/base_unit_code`,
       });
     }
-    let name = line.item?.name;
-    if (name === undefined && line.description !== undefined) {
-      name = line.description;
-      derive({
-        ibt: "ibt-153",
-        value: name,
-        reason: "Item name from the line description",
-        pointer: `${p}/item/name`,
-      });
-    }
     const net = lineNets[i];
-    const std = line.item?.standard_id;
+    const std = line.barcode;
     return b.group(
       lineStep,
       [
@@ -3237,24 +3061,18 @@ export function toUbl(
         ),
         b.group("cac:Item", [
           b.leaf("cbc:Description", line.description, `${p}/description`),
-          b.leaf(
-            "cbc:Name",
-            name,
-            line.item?.name === undefined ? `${p}/description` : `${p}/item/name`,
-          ),
+          b.leaf("cbc:Name", line.name, `${p}/name`),
           b.group("cac:BuyersItemIdentification", [
-            b.leaf("cbc:ID", line.item?.buyer_id, `${p}/item/buyer_id`),
+            b.leaf("cbc:ID", line.buyer_item_id, `${p}/buyer_item_id`),
           ]),
-          b.group("cac:SellersItemIdentification", [
-            b.leaf("cbc:ID", line.item?.seller_id, `${p}/item/seller_id`),
-          ]),
+          b.group("cac:SellersItemIdentification", [b.leaf("cbc:ID", line.sku, `${p}/sku`)]),
           b.group("cac:StandardItemIdentification", [
-            b.leaf("cbc:ID", std?.value, `${p}/item/standard_id/value`, {
+            b.leaf("cbc:ID", std?.value, `${p}/barcode/value`, {
               schemeID: std?.scheme === undefined ? undefined : (icdFor(std.scheme) ?? std.scheme),
             }),
           ]),
           b.group("cac:OriginCountry", [
-            b.leaf("cbc:IdentificationCode", line.item?.origin_country, `${p}/item/origin_country`),
+            b.leaf("cbc:IdentificationCode", line.origin_country, `${p}/origin_country`),
           ]),
           taxCategory("cac:ClassifiedTaxCategory", line.tax, `${p}/tax`),
         ]),
@@ -3282,9 +3100,19 @@ export function toUbl(
   const paths: Record<string, string> = {};
   walkPaths(root, `/${rootName}`, rootNs, (el, path) => {
     const pointer = b.pointers.get(el);
-    if (pointer !== undefined) paths[path] = pointer;
+    if (pointer !== undefined) paths[path] = external(pointer);
   });
 
+  // A derived rate is its code's, once.
+  const derivedSeen = new Set<string>();
+  report.derived = report.derived.flatMap((term) => {
+    const pointer = term.pointer === undefined ? undefined : external(term.pointer);
+    const key = `${term.ibt} ${pointer} ${term.value}`;
+    if (derivedSeen.has(key)) return [];
+    derivedSeen.add(key);
+    return [pointer === undefined ? term : { ...term, pointer }];
+  });
+  report.warnings = externalWarnings();
   report.mapped = b.pointers.size;
   report.preserved_unmapped = fragments.length;
   return {

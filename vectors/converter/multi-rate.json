@@ -6,7 +6,7 @@
   "covers": ["ibt-116", "ibt-117", "ibt-118", "ibt-119"],
   "document": {
     "$schema": "https://bookkee.dev/schema/invoice/v1",
-    "bookkee": "0.2",
+    "bookkee": "0.3",
     "type": "invoice",
     "currency": "AUD",
     "number": "INV-1008",
@@ -43,78 +43,83 @@
     "references": {
       "purchase_order": "PO-7781"
     },
+    "tax_codes": [
+      {
+        "id": "S10",
+        "category": "GST",
+        "rate": "standard",
+        "percent": "10"
+      },
+      {
+        "id": "Z",
+        "category": "GST",
+        "rate": "free",
+        "percent": "0"
+      },
+      {
+        "id": "E",
+        "category": "GST",
+        "rate": "input_taxed",
+        "percent": "0"
+      }
+    ],
     "lines": [
       {
         "id": "1",
+        "name": "Kettle",
         "description": "Kettle",
-        "item": {
-          "name": "Kettle"
-        },
         "quantity": "1",
-        "unit_code": "EA",
         "unit": "each",
+        "unit_code": "EA",
         "unit_price": "100.00",
         "tax": {
-          "category": "GST",
-          "rate": "standard",
-          "percent": "10"
+          "code": "S10",
+          "amount": "10.00"
         },
         "net": "100.00"
       },
       {
         "id": "2",
+        "name": "Bread",
         "description": "Bread loaf",
-        "item": {
-          "name": "Bread"
-        },
         "quantity": "2",
-        "unit_code": "EA",
         "unit": "each",
+        "unit_code": "EA",
         "unit_price": "12.50",
         "tax": {
-          "category": "GST",
-          "rate": "free",
-          "percent": "0"
+          "code": "Z",
+          "amount": "0.00"
         },
         "net": "25.00"
       },
       {
         "id": "3",
+        "name": "Rent",
         "description": "Residential rent share",
-        "item": {
-          "name": "Rent"
-        },
         "quantity": "1",
-        "unit_code": "MON",
         "unit": "month",
+        "unit_code": "MON",
         "unit_price": "40.00",
         "tax": {
-          "category": "GST",
-          "rate": "input_taxed",
-          "percent": "0"
+          "code": "E",
+          "amount": "0.00"
         },
         "net": "40.00"
       }
     ],
     "taxes": [
       {
-        "category": "GST",
-        "rate": "standard",
-        "percent": "10",
+        "code": "S10",
         "base": "100.00",
         "amount": "10.00"
       },
       {
-        "category": "GST",
-        "rate": "free",
-        "percent": "0",
+        "code": "Z",
         "base": "25.00",
         "amount": "0.00"
       },
       {
-        "category": "GST",
-        "rate": "input_taxed",
-        "percent": "0",
+        "code": "E",
         "base": "40.00",
         "amount": "0.00"
       }

@@ -6,7 +6,7 @@
   "covers": ["ibt-030", "ibt-031", "ibt-034"],
   "document": {
     "$schema": "https://bookkee.dev/schema/invoice/v1",
-    "bookkee": "0.2",
+    "bookkee": "0.3",
     "type": "invoice",
     "currency": "AUD",
     "number": "KS-0042",
@@ -48,30 +48,33 @@
     "references": {
       "purchase_order": "PO-7781"
     },
+    "tax_codes": [
+      {
+        "id": "G",
+        "category": "GST",
+        "rate": "export",
+        "percent": "0"
+      }
+    ],
     "lines": [
       {
         "id": "1",
+        "name": "Licence",
         "description": "Software licence, 12 months",
-        "item": {
-          "name": "Licence"
-        },
         "quantity": "1",
-        "unit_code": "ANN",
         "unit": "year",
+        "unit_code": "ANN",
         "unit_price": "1200.00",
         "tax": {
-          "category": "GST",
-          "rate": "export",
-          "percent": "0"
+          "code": "G",
+          "amount": "0.00"
         },
         "net": "1200.00"
       }
     ],
     "taxes": [
       {
-        "category": "GST",
-        "rate": "export",
-        "percent": "0",
+        "code": "G",
         "base": "1200.00",
         "amount": "0.00"
       }
@@ -86,7 +89,7 @@
   },
   "expect": {
     "ok": true,
-    "derived": ["ibt-034", "ibt-030", "ibt-049", "ibt-047"],
+    "derived": ["ibt-034", "ibt-049", "ibt-030", "ibt-047"],
     "warnings": []
   },
   "options": {

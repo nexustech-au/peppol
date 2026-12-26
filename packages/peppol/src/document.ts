@@ -1,9 +1,11 @@
 /**
- * The Bookkee JSON invoice document (schema 0.2), the parts this package
+ * The Bookkee JSON invoice document (schema 0.3), the parts this package
  * reads and writes. Money, quantities, prices and percents are decimal
  * strings kept at the scale printed; they are never JS numbers. Omitted means
  * not known.
  */
+
+import type { TaxCategoryCode, TaxRate } from "./codelists";
 
 /** A decimal string such as "10.00" or "-0.02". */
 export type DecimalString = string;
@@ -83,60 +85,79 @@ export interface Delivery {
   party_name?: string;
 }
 
-/** A tax category and rate. */
-export interface Tax {
-  /** The tax: "GST" (also "WET" or "LCT"). */
-  category: string;
-  /** The GST rate name; "other" when the PINT category isn't one of the five. */
-  rate?: "standard" | "free" | "input_taxed" | "export" | "out_of_scope" | "other";
-  /** The PINT category code, kept when `rate` is "other". */
-  code?: string;
-  /** Percent units: "10" is 10 %. Absent for out of scope. */
-  percent?: DecimalString;
-}
-
-/** A line's tax: its category and rate, and the line's GST when given. */
-export interface LineTax extends Tax {
-  /**
-   * The line's GST. With `net` it is form B; with `total` it is form C (see
-   * `Line`).
-   */
-  amount?: DecimalString;
-}
-
-/** A tax breakdown row (one per category and percent). */
-export interface TaxBreakdown extends Tax {
-  base?: DecimalString;
-  amount?: DecimalString;
-}
-
 /**
- * An allowance or charge. At document level it takes the forms a line does
- * (see {@link Line}), with `amount` as its GST-exclusive net (ibt-092,
- * ibt-099): `amount` and the percent (A), `amount` and `tax.amount` (B), or
- * `total` with `tax.amount` or the percent (C).
+ * A tax, declared once in `tax_codes` and referred to by its `id` from the
+ * lines, document allowances and charges, and tax breakdown rows.
  */
-export interface AllowanceCharge {
+export interface TaxCode {
+  /** Unique in the document. */
+  id: string;
+  /** The ledger's name for the tax. Not written. */
+  name?: string;
+  /** `GST`, or `other` for a tax given by its PINT category. */
+  category: "GST" | "other";
+  /** The GST rate. For category `GST`. */
+  rate?: TaxRate;
+  /**
+   * Percent units: "10" is 10 %. Required for `standard`; 0 or absent for
+   * `free`, `input_taxed` and `export`; 0 or absent, and never written, for
+   * `out_of_scope`.
+   */
+  percent?: DecimalString;
+  /** The PINT category. For category `other` only. */
+  pint_category?: TaxCategoryCode;
+}
+
+/** An item's tax: its code, and its GST when printed. */
+export interface ItemTax {
+  /** A `tax_codes` id. */
+  code: string;
+  /** The item's GST. */
+  amount?: DecimalString;
+}
+
+/** A tax breakdown row (one per code). */
+export interface TaxBreakdown {
+  /** A `tax_codes` id. */
+  code: string;
+  base: DecimalString;
+  amount: DecimalString;
+}
+
+/** A tracking category and option a ledger codes an item to. */
+export interface Tracking {
+  category: string;
+  option: string;
+}
+
+/** How the ledger codes an item. `toUbl` ignores it. */
+export interface Bookkeeping {
+  account?: string;
+  project?: string;
+  cost_centre?: string;
+  tracking?: Tracking[];
+}
+
+/** A line's allowance or charge (ibg-27, ibg-28): GST-exclusive, in the line's net. */
+export interface LineAllowanceCharge {
   kind: "allowance" | "charge";
   reason?: string;
   reason_code?: string;
-  /** GST-exclusive. */
   amount?: DecimalString;
   base?: DecimalString;
   percent?: DecimalString;
-  /** Document level only. */
-  tax?: LineTax;
-  /** Document level only: GST-inclusive, `amount` + `tax.amount`. */
-  total?: DecimalString;
 }
 
-/** The item on a line. */
-export interface Item {
-  name?: string;
-  seller_id?: string;
-  buyer_id?: string;
-  standard_id?: SchemedId;
-  origin_country?: string;
+/**
+ * A document allowance or charge (ibg-20, ibg-21). Like a line, it gives a
+ * tax code and at least two of `amount` (its net, ibt-092 or ibt-099),
+ * `tax.amount` and `total`.
+ */
+export interface AllowanceCharge extends LineAllowanceCharge {
+  tax?: ItemTax;
+  /** GST-inclusive: `amount` + `tax.amount`. */
+  total?: DecimalString;
+  bookkeeping?: Bookkeeping;
 }
 
 /** A period. */
@@ -146,29 +167,33 @@ export interface Period {
 }
 
 /**
- * An invoice line. Its figures are `net` (GST-exclusive, ibt-131),
- * `tax.amount` (the line's GST) and `total` (GST-inclusive), and a line gives
- * one of three complete forms:
- *
- * - A: `net` and `tax.percent`. A Z, E, G or O rate implies 0, so a line at
- *   those rates needs no percent and its GST is 0.00. A standard-rated line
- *   needs an explicit percent.
- * - B: `net` and `tax.amount`.
- * - C: `total`, with `tax.amount` or `tax.percent`.
- *
- * The figures a form leaves out follow by one fixed calculation per line,
- * and every figure given is checked.
+ * An invoice line. It gives a tax code and at least two of `net`
+ * (GST-exclusive, ibt-131), `tax.amount` (its GST) and `total`
+ * (GST-inclusive): the third is net + GST = total, and all three, when
+ * given, agree exactly.
  */
 export interface Line {
   id?: string;
+  /** The item's name (ibt-153). */
+  name: string;
+  /** The item's description (ibt-154). */
   description?: string;
-  item?: Item;
+  /** The seller's item id (ibt-155). */
+  sku?: string;
+  /** The buyer's item id (ibt-156). */
+  buyer_item_id?: string;
+  /** The item's standard id (ibt-157): scheme `0160` for a GTIN. */
+  barcode?: SchemedId;
+  /** ISO 3166-1 alpha-2 (ibt-159). */
+  origin_country?: string;
   order_line_ref?: string;
+  /** Absent means 1, or −1 when the net is negative. */
   quantity?: DecimalString;
   /** As printed. */
   unit?: string;
   /** UN/ECE Rec 20 (or Rec 21 with X) code. */
   unit_code?: string;
+  /** GST-exclusive. Absent means the net ÷ the quantity. */
   unit_price?: DecimalString;
   /**
    * How many units the price is for (ibt-149), above zero: 12.00 per 100
@@ -177,24 +202,28 @@ export interface Line {
   base_quantity?: DecimalString;
   /** The unit of the base quantity (ibt-150): the same as `unit_code`. */
   base_unit_code?: string;
-  allowances_charges?: AllowanceCharge[];
-  tax?: LineTax;
+  allowances_charges?: LineAllowanceCharge[];
+  tax: ItemTax;
   /** GST-exclusive (ibt-131). */
   net?: DecimalString;
   /** GST-inclusive: `net` + `tax.amount`. */
   total?: DecimalString;
   period?: Period;
+  bookkeeping?: Bookkeeping;
 }
 
-/** Document totals. */
+/**
+ * Document totals. `net`, `tax` and `total` are required; the sums of the
+ * lines, allowances and charges are their exact sums when absent.
+ */
 export interface Totals {
   lines?: DecimalString;
   allowances?: DecimalString;
   charges?: DecimalString;
-  net?: DecimalString;
-  tax?: DecimalString;
+  net: DecimalString;
+  tax: DecimalString;
   rounding?: DecimalString;
-  total?: DecimalString;
+  total: DecimalString;
   paid?: DecimalString;
   due?: DecimalString;
   converted?: unknown;
@@ -221,8 +250,27 @@ export interface PaymentMeans {
    * a missing or blank CRN is left out (PINT does not require it).
    */
   code?: string;
+  /** The payment means text (ibt-082). */
+  text?: string;
   account?: PaymentAccount;
   bpay?: { biller_code: string; crn?: string };
+  /**
+   * A digital wallet. PINT has no wallet fields: it is written as code
+   * `ZZZ`, the text "<token> on <network>" unless `text` is given, the
+   * `address` as the account id and the `memo` as the remittance reference
+   * when `payment.reference` isn't given.
+   */
+  wallet?: Wallet;
+}
+
+/** A digital wallet to pay into. */
+export interface Wallet {
+  network: string;
+  chain_id?: string;
+  token: string;
+  token_contract?: string;
+  address: string;
+  memo?: string;
 }
 
 /** Payment terms and instructions. */
@@ -269,11 +317,13 @@ export interface PeppolExtension {
 /** A Bookkee JSON document. */
 export interface BookkeeDocument {
   $schema?: string;
-  bookkee?: string;
+  /** The schema version: "0.3". Any other is refused. */
+  bookkee: string;
   id?: string;
   type?: DocumentType;
   currency?: string;
-  number?: string;
+  /** The invoice number (ibt-001). */
+  number: string;
   issue_date?: IsoDate;
   due_date?: IsoDate;
   period?: Period;
@@ -281,6 +331,8 @@ export interface BookkeeDocument {
   buyer?: Party;
   references?: References;
   delivery?: Delivery;
+  /** Each tax the document uses, at least one. */
+  tax_codes: TaxCode[];
   lines?: Line[];
   allowances_charges?: AllowanceCharge[];
   taxes?: TaxBreakdown[];
@@ -289,7 +341,8 @@ export interface BookkeeDocument {
   preceding?: PrecedingInvoice[];
   notes?: string[];
   attachments?: Attachment[];
-  bookkeeping?: unknown;
+  /** The ledger's narration. `toUbl` ignores it. */
+  narration?: string;
   evidence?: unknown;
   ext?: { "org.peppol"?: PeppolExtension; [key: string]: unknown };
 }
@@ -297,4 +350,4 @@ export interface BookkeeDocument {
 /** The schema URI toJson writes. */
 export const BOOKKEE_SCHEMA = "https://bookkee.dev/schema/invoice/v1";
 /** The schema version toJson writes. */
-export const BOOKKEE_VERSION = "0.2";
+export const BOOKKEE_VERSION = "0.3";

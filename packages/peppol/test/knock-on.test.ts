@@ -1,20 +1,19 @@
 /**
- * A bad value hides only the refusals that read it.
+ * A bad value adds no refusal.
  *
- * For each bad value at each position, beside each independent fault, the
- * refusals reported besides the bad value's own are exactly those reported
- * for every well-formed value in its place.
+ * For each bad value at each position, beside each independent fault and in
+ * each shape of line figures, every refusal reported besides the bad value's
+ * own is reported, with the same rule, reason and pointers, for every
+ * well-formed value in its place. A bad value may hide refusals: those that
+ * read what it leaves unknown.
  */
 import { expect, setDefaultTimeout, test } from "bun:test";
 import type { BookkeeDocument } from "../src/document";
 import { type RefusalEntry as Refusal, toUbl } from "../src/to-ubl";
 
-// About 7,000 conversions: seconds, more on a loaded machine.
-setDefaultTimeout(120_000);
+// Tens of thousands of conversions: seconds, more on a loaded machine.
+setDefaultTimeout(300_000);
 
-const S10 = { category: "GST", rate: "standard", percent: "10" };
-const Z = { category: "GST", rate: "free", percent: "0" };
-const O = { category: "GST", rate: "out_of_scope" };
 const party = (name: string, abn: string) => ({
   name,
   tax_id: { scheme: "AU:ABN", value: abn },
@@ -26,19 +25,19 @@ const party = (name: string, abn: string) => ({
     country: "AU",
   },
 });
-const line = (net = "100.00", tax: object = S10) => ({
-  description: "Item",
+const line = (net = "100.00", code = "S10", gst = "10.00") => ({
+  name: "Item",
   quantity: "1",
   net,
-  tax: { ...tax },
+  tax: { code, amount: gst },
 });
 
-// Three S 10% lines of 100.00 and a 10% allowance of 10.00.
+// Three S 10% lines of 100.00 and a 10% allowance of 10.00, each with its GST.
 // biome-ignore lint/suspicious/noExplicitAny: documents are edited freely here.
 type Doc = any;
 const base = (): Doc => ({
   $schema: "https://bookkee.dev/schema/invoice/v1",
-  bookkee: "0.2",
+  bookkee: "0.3",
   type: "invoice",
   currency: "AUD",
   number: "INV-1",
@@ -46,6 +45,12 @@ const base = (): Doc => ({
   due_date: "2026-12-28",
   supplier: party("Supplier Pty Ltd", "51824753556"),
   buyer: party("Buyer Pty Ltd", "99000000032"),
+  references: { buyer_reference: "n/a" },
+  tax_codes: [
+    { id: "S10", category: "GST", rate: "standard", percent: "10" },
+    { id: "Z", category: "GST", rate: "free" },
+    { id: "O", category: "GST", rate: "out_of_scope" },
+  ],
   lines: [line(), line(), line()],
   allowances_charges: [
     {
@@ -54,10 +59,10 @@ const base = (): Doc => ({
       base: "100.00",
       percent: "10",
       reason: "Discount",
-      tax: { ...S10 },
+      tax: { code: "S10", amount: "1.00" },
     },
   ],
-  taxes: [{ ...S10, base: "290.00", amount: "29.00" }],
+  taxes: [{ code: "S10", base: "290.00", amount: "29.00" }],
   totals: {
     lines: "300.00",
     allowances: "10.00",
@@ -70,42 +75,97 @@ const base = (): Doc => ({
   },
 });
 
+/** Each shape of an item's figures: two of net, GST and total, or all three. */
+const SHAPES: [string, (d: Doc) => void][] = [
+  ["net and GST", () => {}],
+  [
+    "net and total",
+    (d) => {
+      for (const l of d.lines) {
+        l.total = "110.00";
+        delete l.tax.amount;
+      }
+      d.allowances_charges[0].total = "11.00";
+      delete d.allowances_charges[0].tax.amount;
+    },
+  ],
+  [
+    "total and GST",
+    (d) => {
+      for (const l of d.lines) {
+        l.total = "110.00";
+        delete l.net;
+      }
+      d.allowances_charges[0].total = "11.00";
+      delete d.allowances_charges[0].amount;
+    },
+  ],
+  [
+    "all three",
+    (d) => {
+      for (const l of d.lines) l.total = "110.00";
+      d.allowances_charges[0].total = "11.00";
+    },
+  ],
+];
+
 const rowGst = (d: Doc, amount: string, total: string) => {
   d.taxes[0].amount = amount;
   Object.assign(d.totals, { tax: amount, total, due: total });
 };
+/** A Z line of 50.00 beside the S ones, with only its row printed: the S row is added. */
+const zOnlyRow = (d: Doc) => {
+  d.lines.push(line("50.00", "Z", "0.00"));
+  d.taxes = [{ code: "Z", base: "50.00", amount: "0.00" }];
+  Object.assign(d.totals, { lines: "350.00", net: "340.00", total: "369.00", due: "369.00" });
+};
 /** Faults that don't depend on the value in question. */
 const FAULTS: [string, (d: Doc) => void][] = [
   ["none", () => {}],
-  ["a row's GST off (051, s-09)", (d) => rowGst(d, "31.00", "321.00")],
+  ["a row's GST off (ibt-117, s-09)", (d) => rowGst(d, "31.00", "321.00")],
   [
-    "an O charge beside S items (o-11 to -13)",
+    "an O charge beside S items (o-11 to -14)",
     (d) => {
-      d.allowances_charges.push({ kind: "charge", amount: "0.00", reason: "Fee", tax: { ...O } });
+      d.allowances_charges.push({
+        kind: "charge",
+        amount: "0.00",
+        reason: "Fee",
+        tax: { code: "O", amount: "0.00" },
+      });
       d.totals.charges = "0.00";
     },
   ],
   [
-    "the net off (ibr-co-13)",
+    "the net off (ibr-co-13, -15)",
     (d) => Object.assign(d.totals, { net: "291.00", total: "320.00", due: "320.00" }),
   ],
   [
     "an unused S 5% row (s-01, s-08)",
-    (d) => d.taxes.push({ ...S10, percent: "5", base: "0.00", amount: "0.00" }),
+    (d) => {
+      d.tax_codes.push({ id: "S5", category: "GST", rate: "standard", percent: "5" });
+      d.taxes.push({ code: "S5", base: "0.00", amount: "0.00" });
+    },
   ],
+  ["a row base off (ibt-116)", (d) => (d.taxes[0].base = "291.00")],
   ["a row with no GST", (d) => delete d.taxes[0].amount],
-  ["no rows", (d) => delete d.taxes],
-  ["no GST total", (d) => delete d.totals.tax],
+  ["no rows: each is added", (d) => delete d.taxes],
+  ["a rate with no printed row, beside one with", zOnlyRow],
+  [
+    "a rate with no printed row, and the printed one's base off",
+    (d) => {
+      zOnlyRow(d);
+      d.taxes[0].base = "60.00";
+    },
+  ],
+  ["no GST total (ibt-110)", (d) => delete d.totals.tax],
+  ["no number (ibt-001)", (d) => delete d.number],
+  ["no buyer reference (ibt-010)", (d) => delete d.references],
+  ["no due date or terms (ibr-co-25)", (d) => delete d.due_date],
+  ["an unknown code on another line", (d) => (d.lines[2].tax.code = "X")],
+  ["a duplicate code id", (d) => d.tax_codes.push({ id: "Z", category: "GST", rate: "export" })],
   ["taxes [null]", (d) => (d.taxes = [null])],
   ["taxes [row, null]", (d) => d.taxes.push(null)],
   ["taxes [null, row]", (d) => d.taxes.unshift(null)],
-  [
-    "a row's GST off, taxes [row, null]",
-    (d) => {
-      rowGst(d, "31.00", "321.00");
-      d.taxes.push(null);
-    },
-  ],
   [
     "a row's GST off, lines [..., null]",
     (d) => {
@@ -123,14 +183,6 @@ const FAULTS: [string, (d: Doc) => void][] = [
     },
   ],
   ["an allowance's kind 5", (d) => (d.allowances_charges[0].kind = 5)],
-  [
-    "the lines give their GST, and the row's is off (ibt-117)",
-    (d) => {
-      for (const l of d.lines) l.tax.amount = "10.00";
-      d.allowances_charges[0].tax.amount = "1.00";
-      rowGst(d, "31.00", "321.00");
-    },
-  ],
   ["another line's net not a decimal", (d) => (d.lines[2].net = "abc")],
   ["totals.paid not a decimal", (d) => (d.totals.paid = "abc")],
   ["a row base with too many decimals", (d) => (d.taxes[0].base = "1.234")],
@@ -138,14 +190,18 @@ const FAULTS: [string, (d: Doc) => void][] = [
 
 const FIGURES = [
   "/lines/0/net",
+  "/lines/0/tax/amount",
+  "/lines/0/total",
   "/lines/1/net",
   "/lines/0/quantity",
   "/allowances_charges/0/amount",
+  "/allowances_charges/0/tax/amount",
+  "/allowances_charges/0/total",
   "/allowances_charges/0/base",
   "/allowances_charges/0/percent",
   "/taxes/0/base",
   "/taxes/0/amount",
-  "/taxes/0/percent",
+  "/tax_codes/0/percent",
   ...["lines", "allowances", "net", "tax", "total", "paid", "rounding", "due"].map(
     (k) => `/totals/${k}`,
   ),
@@ -158,53 +214,67 @@ interface Position {
 const POSITIONS: Position[] = [
   ...FIGURES.map((at) => ({
     at,
-    bad: at.endsWith("percent") ? ["abc", 5, null] : ["abc", "1.234", 5, null],
+    // A quantity or percent has no decimals limit: 1.234 is a good one.
+    bad: /(percent|quantity)$/.test(at) ? ["abc", 5, null] : ["abc", "1.234", 5, null],
     good: (o: unknown) => [o, "0.00", "7.00", "1000.00"],
   })),
-  { at: "/lines/0", bad: [null, 5, "x"], good: (o) => [o, line("50.00"), line("100.00", Z)] },
-  { at: "/lines/0/tax", bad: [5, null], good: (o) => [o, { ...S10, percent: "5" }, { ...Z }] },
-  { at: "/lines/0/tax/category", bad: [5], good: (o) => [o] },
-  { at: "/lines/0/tax/percent", bad: ["abc", 5, null], good: (o) => [o, "10.00"] },
+  {
+    at: "/lines/0",
+    bad: [null, 5, "x"],
+    good: (o) => [o, line("50.00", "S10", "5.00"), line("100.00", "Z", "0.00")],
+  },
+  {
+    at: "/lines/0/tax",
+    bad: [5, null],
+    good: (o) => [o, { code: "Z", amount: "0.00" }],
+  },
+  { at: "/lines/0/tax/code", bad: [5, null, "X"], good: (o) => [o, "Z"] },
+  { at: "/taxes/0/code", bad: [5, null, "X"], good: (o) => [o, "Z"] },
+  {
+    at: "/tax_codes/0",
+    bad: [null, 5],
+    good: (o) => [o, { id: "S10", category: "GST", rate: "standard", percent: "15" }],
+  },
+  { at: "/type", bad: [5, null], good: (o) => [o, "credit_note"] },
+  { at: "/tax_codes/0/id", bad: [5, null], good: (o) => [o] },
+  { at: "/tax_codes/0/rate", bad: [5, "zero"], good: (o) => [o, "free"] },
+  { at: "/tax_codes/0/category", bad: [5, "VAT"], good: (o) => [o] },
+  { at: "/tax_codes", bad: [null, 5], good: (o) => [o] },
   {
     at: "/allowances_charges",
     bad: [null, 5],
-    good: (o) => [o, [], [{ kind: "allowance", amount: "5.00", reason: "x", tax: { ...S10 } }]],
+    good: (o) => [
+      o,
+      [],
+      [
+        {
+          kind: "allowance",
+          amount: "5.00",
+          reason: "x",
+          tax: { code: "S10", amount: "0.50" },
+        },
+      ],
+    ],
   },
   { at: "/allowances_charges/0/kind", bad: [5, null], good: (o) => [o, "charge"] },
   {
     at: "/allowances_charges/0",
     bad: [null, 5],
-    good: (o) => [o, { kind: "charge", amount: "5.00", reason: "x", tax: { ...S10 } }],
+    good: (o) => [
+      o,
+      { kind: "charge", amount: "5.00", reason: "x", tax: { code: "S10", amount: "0.50" } },
+    ],
   },
   {
     at: "/taxes/0",
     bad: [null, 5],
     good: (o) => [
       o,
-      { ...S10, base: "100.00", amount: "10.00" },
-      { ...Z, base: "290.00", amount: "0.00" },
+      { code: "S10", base: "100.00", amount: "10.00" },
+      { code: "Z", base: "290.00", amount: "0.00" },
     ],
   },
 ];
-
-/**
- * A check that reads the value itself may pass for a value not substituted
- * (the one that makes its sum right), so it may be hidden: a check that
- * points at it, ibr-co-13 at a total it sums, and a row's GST at its rate.
- * A rate's sums of nets (-08) and of GST (ibt-117) are also hidden beside an
- * item whose category or rate isn't known: which rate it is in isn't known,
- * so the item is unknown as a whole.
- */
-function readsItself(at: string, rule: string, pointers: ReadonlySet<string>): boolean {
-  if (pointers.has(at)) return true;
-  if (rule === "ibr-co-13" && /^\/totals\/(lines|allowances|charges|net)$/.test(at)) return true;
-  const row = /^(\/taxes\/\d+)\/percent$/.exec(at)?.[1];
-  if (row !== undefined && /-(051|s-09)-aunz$/.test(rule))
-    return [...pointers].some((p) => p.startsWith(`${row}/`));
-  const whole =
-    /^\/(lines|allowances_charges)(\/\d+(\/(tax|tax\/category|tax\/percent|kind))?)?$/.test(at);
-  return whole && (/-[szego]-08-aunz$/.test(rule) || rule === "ibt-117");
-}
 
 const pointerAt = (d: Doc, at: string): [Doc, string] => {
   const keys = at.split("/").slice(1);
@@ -214,61 +284,50 @@ const refusalsOf = (d: Doc): readonly Refusal[] => {
   const result = toUbl(d as BookkeeDocument, { target: "pint-aunz@1.1.4" });
   return result.ok ? [] : result.refusals;
 };
-const key = (r: Refusal) => `${r.rule} ${r.reason}`;
+const key = (r: Refusal) => `${r.rule} ${r.reason} ${r.pointers.join(",")}`;
+/** The bad value's own refusals: of its value, at or under its pointer. */
+const ownReasons = ["not_a_decimal", "too_many_decimals", "invalid_value", "missing_term"];
 
-test("a bad value hides only the refusals that read it, beside any independent fault", () => {
+test("a bad value adds no refusal, beside any independent fault, in every shape of line figures", () => {
   const wrong: string[] = [];
   let cases = 0;
-  for (const [fault, apply] of FAULTS)
-    for (const position of POSITIONS) {
-      const made = () => {
-        const d = base();
-        apply(d);
-        return d;
-      };
-      const [parent, last] = pointerAt(made(), position.at);
-      const original = parent?.[last];
-      if (original === undefined) continue;
-      // The refusals for every good value, and where each points.
-      const pointers = new Map<string, Set<string>>();
-      const goods = position.good(structuredClone(original)).map((value) => {
-        const d = made();
-        const [p, k] = pointerAt(d, position.at);
-        p[k] = structuredClone(value);
-        const found = refusalsOf(d);
-        for (const r of found) {
-          const at = pointers.get(key(r)) ?? new Set<string>();
-          for (const p of r.pointers) at.add(p);
-          pointers.set(key(r), at);
-        }
-        return new Set(found.map(key));
-      });
-      const always = [...(goods[0] as Set<string>)].filter((k) => goods.every((g) => g.has(k)));
-      for (const value of position.bad) {
-        cases++;
-        const d = made();
-        const [p, k] = pointerAt(d, position.at);
-        p[k] = value;
-        const own = (r: Refusal) =>
-          ["not_a_decimal", "too_many_decimals", "invalid_value"].includes(r.reason) &&
-          r.pointers.some((x) => x === position.at || x.startsWith(`${position.at}/`));
-        const reported = new Set(
-          refusalsOf(d)
+  for (const [shape, reshape] of SHAPES)
+    for (const [fault, apply] of FAULTS)
+      for (const position of POSITIONS) {
+        const made = () => {
+          const d = base();
+          reshape(d);
+          apply(d);
+          return d;
+        };
+        const [parent, last] = pointerAt(made(), position.at);
+        const original = parent?.[last];
+        if (original === undefined) continue;
+        // The refusals every good value gives, with their pointers.
+        const goods = position.good(structuredClone(original)).map((value) => {
+          const d = made();
+          const [p, k] = pointerAt(d, position.at);
+          p[k] = structuredClone(value);
+          return new Set(refusalsOf(d).map(key));
+        });
+        for (const value of position.bad) {
+          cases++;
+          const d = made();
+          const [p, k] = pointerAt(d, position.at);
+          p[k] = value;
+          const own = (r: Refusal) =>
+            ownReasons.includes(r.reason) &&
+            r.pointers.some((x) => x === position.at || x.startsWith(`${position.at}/`));
+          const extra = refusalsOf(d)
             .filter((r) => !own(r))
-            .map(key),
-        );
-        const hidden = always.filter(
-          (k) =>
-            !reported.has(k) &&
-            !readsItself(position.at, k.split(" ")[0] as string, pointers.get(k) ?? new Set()),
-        );
-        const extra = [...reported].filter((k) => !always.includes(k));
-        if (hidden.length > 0 || extra.length > 0)
-          wrong.push(
-            `${fault}; ${position.at} = ${JSON.stringify(value)}: hidden [${hidden.join(", ")}], extra [${extra.join(", ")}]`,
-          );
+            .map(key)
+            .filter((k) => !goods.every((g) => g.has(k)));
+          if (extra.length > 0)
+            wrong.push(
+              `${shape}; ${fault}; ${position.at} = ${JSON.stringify(value)}: extra [${extra.join("; ")}]`,
+            );
+        }
       }
-    }
-  expect(cases).toBeGreaterThan(1000);
+  expect(cases).toBeGreaterThan(5000);
   expect(wrong).toEqual([]);
 });

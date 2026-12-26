@@ -50,7 +50,6 @@ export {
 } from "./targets";
 export { type EmbeddedFile, type ToJsonOptions, type ToJsonResult, toJson } from "./to-json";
 export {
-  hasIncludesGstStatement,
   type IgnorableRule,
   isIgnorableFailure,
   type Refusal,

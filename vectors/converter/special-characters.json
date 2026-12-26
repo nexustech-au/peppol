@@ -6,7 +6,7 @@
   "covers": ["ibt-022", "ibt-027", "ibt-154"],
   "document": {
     "$schema": "https://bookkee.dev/schema/invoice/v1",
-    "bookkee": "0.2",
+    "bookkee": "0.3",
     "type": "invoice",
     "currency": "AUD",
     "number": "INV-1012",
@@ -45,30 +45,33 @@
       "buyer_reference": "R&D <Lab>"
     },
     "notes": ["Mind the ]]> & check <tags> 'here'"],
+    "tax_codes": [
+      {
+        "id": "S10",
+        "category": "GST",
+        "rate": "standard",
+        "percent": "10"
+      }
+    ],
     "lines": [
       {
         "id": "1",
+        "name": "Pipe & fittings",
         "description": "Pipe 3/4\" & fittings <copper> 'type B'",
-        "item": {
-          "name": "Pipe & fittings"
-        },
         "quantity": "1",
-        "unit_code": "SET",
         "unit": "set",
+        "unit_code": "SET",
         "unit_price": "75.00",
         "tax": {
-          "category": "GST",
-          "rate": "standard",
-          "percent": "10"
+          "code": "S10",
+          "amount": "7.50"
         },
         "net": "75.00"
       }
     ],
     "taxes": [
       {
-        "category": "GST",
-        "rate": "standard",
-        "percent": "10",
+        "code": "S10",
         "base": "75.00",
         "amount": "7.50"
       }

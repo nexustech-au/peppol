@@ -2,7 +2,7 @@
   "$comment": "Converter test vector for @nexustech/au-einvoice. CC0-1.0: no rights reserved. Every party, number and address is fictitious; the ABNs are valid check-digit examples.",
   "license": "CC0-1.0",
   "name": "lines-and-items",
-  "description": "Line and item terms: ids, item ids, standard id, origin, order line, line period; one line with a printed unit and no id or item name.",
+  "description": "Line and item terms: ids, the item's name, description, seller and buyer ids, barcode (GTIN) and origin, order line, line period; one line with a printed unit and no id.",
   "covers": [
     "ibt-126",
     "ibt-129",
@@ -23,7 +23,7 @@
   ],
   "document": {
     "$schema": "https://bookkee.dev/schema/invoice/v1",
-    "bookkee": "0.2",
+    "bookkee": "0.3",
     "type": "invoice",
     "currency": "AUD",
     "number": "INV-1006",
@@ -64,29 +64,34 @@
       "start": "2026-11-01",
       "end": "2026-11-30"
     },
+    "tax_codes": [
+      {
+        "id": "S10",
+        "category": "GST",
+        "rate": "standard",
+        "percent": "10"
+      }
+    ],
     "lines": [
       {
         "id": "A1",
+        "name": "Wall bracket",
         "description": "Wall bracket, steel",
-        "item": {
-          "name": "Wall bracket",
-          "seller_id": "WB-100",
-          "buyer_id": "STAT-009",
-          "standard_id": {
-            "scheme": "0160",
-            "value": "09312345678907"
-          },
-          "origin_country": "AU"
+        "sku": "WB-100",
+        "buyer_item_id": "STAT-009",
+        "barcode": {
+          "scheme": "0160",
+          "value": "09312345678907"
         },
+        "origin_country": "AU",
         "order_line_ref": "3",
         "quantity": "3",
-        "unit_code": "EA",
         "unit": "each",
+        "unit_code": "EA",
         "unit_price": "20.00",
         "tax": {
-          "category": "GST",
-          "rate": "standard",
-          "percent": "10"
+          "code": "S10",
+          "amount": "6.00"
         },
         "net": "60.00",
         "period": {
@@ -95,23 +100,20 @@
         }
       },
       {
-        "description": "Installation labour",
+        "name": "Installation labour",
         "quantity": "2",
         "unit": "hrs",
         "unit_price": "85.00",
         "tax": {
-          "category": "GST",
-          "rate": "standard",
-          "percent": "10"
+          "code": "S10",
+          "amount": "17.00"
         },
         "net": "170.00"
       }
     ],
     "taxes": [
       {
-        "category": "GST",
-        "rate": "standard",
-        "percent": "10",
+        "code": "S10",
         "base": "230.00",
         "amount": "23.00"
       }
@@ -126,7 +128,7 @@
   },
   "expect": {
     "ok": true,
-    "derived": ["ibt-034", "ibt-049", "ibt-030", "ibt-047", "ibt-126", "ibt-130", "ibt-153"],
+    "derived": ["ibt-034", "ibt-049", "ibt-030", "ibt-047", "ibt-126", "ibt-130"],
     "warnings": []
   },
   "options": {

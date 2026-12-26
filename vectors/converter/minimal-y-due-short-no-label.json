@@ -6,7 +6,7 @@
   "covers": ["ibr-co-16"],
   "document": {
     "$schema": "https://bookkee.dev/schema/invoice/v1",
-    "bookkee": "0.2",
+    "bookkee": "0.3",
     "type": "invoice",
     "currency": "AUD",
     "number": "2303",
@@ -43,19 +43,29 @@
       "total": "495.00",
       "due": "295.00"
     },
+    "tax_codes": [
+      {
+        "id": "S10",
+        "category": "GST",
+        "rate": "standard",
+        "percent": "10"
+      }
+    ],
     "lines": [
       {
-        "description": "Labour and materials",
+        "name": "Labour and materials",
         "quantity": "1",
         "unit_price": "450.00",
-        "net": "450.00",
         "tax": {
-          "category": "GST",
-          "rate": "standard",
-          "percent": "10"
-        }
+          "code": "S10",
+          "amount": "45.00"
+        },
+        "net": "450.00"
       }
-    ]
+    ],
+    "references": {
+      "buyer_reference": "n/a"
+    }
   },
   "expect": {
     "ok": false,
