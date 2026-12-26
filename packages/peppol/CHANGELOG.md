@@ -56,7 +56,7 @@ Changes since 0.2.1.
   - a tax breakdown row whose GST fails `aligned-ibrp-051-aunz` as the validator runs it, with the rate rounded to a whole number, and a standard-rated row whose GST isn't within 1.00 of its taxable amount × rate (`aligned-ibrp-s-09-aunz`). At a rate below 0.5% the two can't both be met above a taxable amount of about 250.00;
   - an S row with no S item, or a Z, E, G or O category with more than one row (`aligned-ibrp-s-01-aunz`, `-z-01-aunz`, and the E, G and O rules);
   - a printed standard-rated row for a rate that no item uses (`aligned-ibrp-s-08-aunz`);
-  - a category O item or printed row beside items in other categories: an O document allowance or charge, an O row that no item uses, or O lines beside a document allowance or charge, or a printed row no item uses, in another category (`aligned-ibrp-o-11-aunz` to `-14`);
+  - a category O item or row beside anything in another category, including O lines beside lines in another category (`aligned-ibrp-o-11-aunz` to `-14`), counting the breakdown as written, with kept tax subtotals; and a kept O subtotal beside an O row, or an O category kept on a line with no O row (`aligned-ibrp-o-01-aunz`);
   - a self-billed type code (`ibr-cl-01`, `unsupported`), or a type code outside `ibr-cl-01`'s list (`invalid_value`), at `/ext/org.peppol/typeCode`;
   - a credit transfer (code 30 or 58) with no account id (`aligned-ibrp-018`, or `-016` when the id is blank), naming ibt-084;
   - a BPAY entry with a blank biller code (`aligned-ibrp-016`), naming ibt-084.

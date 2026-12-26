@@ -2569,8 +2569,8 @@ describe("what toUbl writes", () => {
     expect(identified.report.warnings).toContainEqual(
       expect.objectContaining({ code: "W_NOT_WRITTEN", pointer: "/supplier/tax_id" }),
     );
-    // One line in GST scope keeps the scheme.
-    const mixed = ok(
+    // One line in GST scope beside an O line fails PINT's O rules (o-11, o-12): refused.
+    const mixed = refused(
       doc("payment", (d) => {
         const line = d.lines?.[0] as Line;
         d.tax_codes.push({ id: "O", category: "GST", rate: "out_of_scope" });
@@ -2579,7 +2579,10 @@ describe("what toUbl writes", () => {
         d.totals = { lines: "359.80", net: "359.80", tax: "17.99", total: "377.79", due: "377.79" };
       }),
     );
-    expect(sellerTaxScheme(mixed.xml)).toContain("<cbc:ID>GST</cbc:ID>");
+    expect(refusalsOf(mixed)).toEqual([
+      ["aligned-ibrp-o-11-aunz", "invalid_value", ["/lines/1/tax", "/taxes/0", "/lines/0/tax"]],
+      ["aligned-ibrp-o-12-aunz", "invalid_value", ["/lines/1/tax", "/lines/0/tax"]],
+    ]);
     // O lines beside a charge at 10% fail PINT's O rules (o-11, o-14): refused.
     const charged = refused(
       outOfScope((d) => {

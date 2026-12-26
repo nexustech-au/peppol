@@ -1927,33 +1927,21 @@ export function toUbl(
     rateOf(ac.tax, p, ac.kind === "charge" ? "07" : "06", `Document ${ac.kind} ${i + 1}`);
   });
 
-  // A document allowance or charge in category O, or a printed O row that
-  // no item uses, beside items in another category; O lines beside a document
-  // allowance or charge, or a printed row no item uses, in another category:
-  // PINT A-NZ allows O only on its own (aligned-ibrp-o-11 to -14). O lines
-  // beside other lines, and their row, are issue #32.
+  // PINT A-NZ allows category O only on its own (aligned-ibrp-o-11 to -14):
+  // wherever an O row is written (for an O item, a printed O row, or a kept O
+  // subtotal), no row, line, allowance or charge may be in another category.
+  // The categories come from the codes, whatever the figures.
+  const kept = keptGstCategories(doc, isCreditNote ? "CreditNote" : "Invoice");
   const oItems = [...lines, ...acs].some((x) => categoryCode(x.tax) === "O");
-  // O lines beside a document allowance or charge in another category.
-  const otherAcs = acs.some((ac) => {
-    const code = categoryCode(ac.tax);
-    return code !== undefined && code !== "O";
-  });
-  // Or beside a printed row in another category that no item uses.
-  const used = new Set([...lines, ...acs].map((x) => categoryCode(x.tax)));
-  const unusedOther = (doc.taxes ?? []).some((row) => {
-    const code = categoryCode(row);
-    return code !== undefined && code !== "O" && !used.has(code);
-  });
   const outOfScope = [
-    ...(otherAcs || unusedOther
-      ? lines.flatMap((line, i) => (categoryCode(line.tax) === "O" ? [`/lines/${i}/tax`] : []))
-      : []),
+    ...lines.flatMap((line, i) => (categoryCode(line.tax) === "O" ? [`/lines/${i}/tax`] : [])),
     ...acs.flatMap((ac, i) =>
       categoryCode(ac.tax) === "O" ? [`/allowances_charges/${i}/tax`] : [],
     ),
     ...(doc.taxes ?? []).flatMap((row, k) =>
       categoryCode(row) === "O" && !oItems ? [`/taxes/${k}`] : [],
     ),
+    ...kept.rows.flatMap((row) => (row.code === "O" ? [row.pointer] : [])),
   ];
   if (outOfScope.length > 0) {
     const others = (list: readonly { tax?: ITax }[], at: string, keep: (i: number) => boolean) =>
@@ -1969,7 +1957,14 @@ export function toUbl(
       const code = categoryCode(row);
       return code !== undefined && code !== "O" ? [`/taxes/${k}`] : [];
     });
-    const allOthers = [...rowOthers, ...lineOthers, ...allowanceOthers, ...chargeOthers];
+    const keptOthers = kept.rows.flatMap((row) => (row.code === "O" ? [] : [row.pointer]));
+    const allOthers = [
+      ...rowOthers,
+      ...new Set(keptOthers),
+      ...lineOthers,
+      ...allowanceOthers,
+      ...chargeOthers,
+    ];
     for (const [rule, found, what] of [
       ["o-11", allOthers, "tax breakdown rows in another category"],
       ["o-12", lineOthers, "lines in another category"],
@@ -2330,8 +2325,9 @@ export function toUbl(
   // Each category's rows: at least one for S, exactly one for Z, E, G and O
   // (aligned-ibrp-s-01-aunz and the z-, e-, g- and o-01 rules). A category
   // with items has a row, printed or added, so only a printed row too many,
-  // or an S row with no S item, is refused. The categories come from the
-  // codes, whatever the figures.
+  // or an S row with no S item, is refused. A kept O subtotal that is written
+  // is an O row too, and an O category kept on a line is O in use. The
+  // categories come from the codes, whatever the figures.
   {
     const itemCodes = new Set(
       [...lines, ...acs].map((x) => categoryCode(x.tax)).filter((c) => c !== undefined),
@@ -2341,6 +2337,16 @@ export function toUbl(
         (c): c is string => c !== undefined,
       ),
     );
+    const keptO = kept.rows.flatMap((row) => (row.code === "O" ? [row.pointer] : []));
+    if (keptO.length > 0) codes.add("O");
+    // O kept on a line with no O row written: o-01, as a breakdown is written.
+    if (!codes.has("O") && kept.usedO.length > 0)
+      refuse(
+        "aligned-ibrp-o-01-aunz",
+        "missing_term",
+        ["/taxes", ...kept.usedO],
+        "A kept line element is in category O, but the tax breakdown has no row in category O",
+      );
     for (const code of codes) {
       const rows = printedRows.flatMap((row, k) => (categoryCode(row) === code ? [k] : []));
       // Rows for distinct codes of a category its items use are one rate,
@@ -2358,6 +2364,25 @@ export function toUbl(
           rows.map((k) => `/taxes/${k}`),
           "The tax breakdown has a row in category S, which no item is in",
         );
+        continue;
+      }
+      if (code === "O" && keptO.length > 0) {
+        // The O rows written: the printed ones (one when merged) or the one
+        // added for O items, and each kept O subtotal.
+        const own =
+          rows.length === 0
+            ? itemCodes.has("O")
+              ? ["/taxes"]
+              : []
+            : rows.map((k) => `/taxes/${k}`);
+        const count = (merged ? Math.min(own.length, 1) : own.length) + keptO.length;
+        if (count > 1)
+          refuse(
+            "aligned-ibrp-o-01-aunz",
+            "invalid_value",
+            [...own, ...new Set(keptO)],
+            `The tax breakdown has ${count} rows in category O, which PINT A-NZ allows one of`,
+          );
         continue;
       }
       if (code === "S" || rows.length <= 1 || merged) continue;
@@ -3925,4 +3950,72 @@ function sortTree(el: XmlElement, type?: string): void {
     const childType = UBL_ELEMENT_TYPE[stepName(child, "")];
     if (childType !== undefined) sortTree(child, childType);
   }
+}
+
+/**
+ * What the kept fragments that are written add to the O checks, each with
+ * its fragment's pointer. A fragment is placed under the parent its path
+ * names, if the output has it:
+ * - `rows`: the GST categories of tax breakdown rows. The output has one
+ *   TaxTotal, so these come from a whole TaxTotal under the document's
+ *   root, or a TaxSubtotal in TaxTotal[1].
+ * - `usedO`: a fragment directly under one of the document's lines that
+ *   holds a GST category O. It counts as O in use, for
+ *   aligned-ibrp-o-01-aunz, but is not a breakdown row.
+ * Any other path (another TaxTotal's subtotal, the other root, a line the
+ * document doesn't have) is never written, so it doesn't count; placing it
+ * warns. Nor does a fragment that can't be read.
+ */
+function keptGstCategories(
+  doc: IDoc,
+  root: "Invoice" | "CreditNote",
+): { rows: { code: string; pointer: string }[]; usedO: string[] } {
+  const breakdown = new RegExp(`^/${root}/cac:TaxTotal\\[(\\d+)\\](/cac:TaxSubtotal\\[\\d+\\])?$`);
+  const onLine = new RegExp(`^/${root}/cac:${root}Line\\[(\\d+)\\]/[^/]+$`);
+  const lineCount = (doc.lines ?? []).length;
+  const rows: { code: string; pointer: string }[] = [];
+  const usedO: string[] = [];
+  const child = (el: XmlElement, ns: string, local: string) =>
+    el.children.find(
+      (c): c is XmlElement => c.kind === "element" && c.ns === ns && c.local === local,
+    );
+  /** Every GST category code in a tree: TaxCategory and ClassifiedTaxCategory. */
+  const gstCodes = (el: XmlElement, out: string[]): string[] => {
+    if (el.ns === NS.cac && (el.local === "TaxCategory" || el.local === "ClassifiedTaxCategory")) {
+      const id = child(el, NS.cbc, "ID");
+      const scheme = child(el, NS.cac, "TaxScheme");
+      const schemeId = scheme === undefined ? undefined : child(scheme, NS.cbc, "ID");
+      if (
+        id !== undefined &&
+        schemeId !== undefined &&
+        textOf(schemeId)
+          .replace(/^[ \t\n\r]+|[ \t\n\r]+$/g, "")
+          .toUpperCase() === "GST"
+      )
+        out.push(textOf(id).replace(/^[ \t\n\r]+|[ \t\n\r]+$/g, ""));
+      return out;
+    }
+    for (const c of el.children) if (c.kind === "element") gstCodes(c, out);
+    return out;
+  };
+  (doc.ext?.["org.peppol"]?.unmapped ?? []).forEach((fragment, i) => {
+    // One of another shape is refused by type already.
+    if (typeof fragment?.path !== "string" || typeof fragment.xml !== "string") return;
+    const pointer = `/ext/org.peppol/unmapped/${i}`;
+    const total = breakdown.exec(fragment.path);
+    const line = onLine.exec(fragment.path);
+    const isRow = total !== null && (total[2] === undefined || total[1] === "1");
+    const isOnLine = line !== null && Number(line[1]) >= 1 && Number(line[1]) <= lineCount;
+    if (!isRow && !isOnLine) return;
+    let el: XmlElement;
+    try {
+      el = parseXml(fragment.xml);
+    } catch {
+      return; // Placing it warns.
+    }
+    const codes = gstCodes(el, []);
+    if (isRow) for (const code of codes) rows.push({ code, pointer });
+    else if (codes.includes("O")) usedO.push(pointer);
+  });
+  return { rows, usedO };
 }
