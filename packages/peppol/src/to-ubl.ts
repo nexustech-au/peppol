@@ -376,19 +376,12 @@ function abnOf(party: Party | undefined): { value: string; pointer: string } | u
   return undefined;
 }
 
+/** The party's NZBN, from its identifiers: the tax id is its GST registration. */
 function nzbnOf(party: Party | undefined): { value: string; pointer: string } | undefined {
-  // As for an ABN: the tax id, then the identifiers.
-  const candidates: { value: string; pointer: string }[] = [];
-  if (party?.tax_id?.scheme === "NZ:NZBN")
-    candidates.push({ value: party.tax_id.value, pointer: "tax_id/value" });
-  party?.identifiers?.forEach((id, i) => {
-    if (id.scheme === "NZ:NZBN")
-      candidates.push({ value: id.value, pointer: `identifiers/${i}/value` });
-  });
-  for (const c of candidates) {
-    if (!isValidNzbn(c.value)) continue;
-    const nzbn = normaliseNzbn(c.value);
-    if (nzbn !== null) return { value: nzbn, pointer: c.pointer };
+  for (const [i, id] of (party?.identifiers ?? []).entries()) {
+    if (id.scheme !== "NZ:NZBN" || !isValidNzbn(id.value)) continue;
+    const nzbn = normaliseNzbn(id.value);
+    if (nzbn !== null) return { value: nzbn, pointer: `identifiers/${i}/value` };
   }
   return undefined;
 }
@@ -732,7 +725,7 @@ function withoutFigures(
 // Each field's shape, and the business term a value outside it is refused
 // under. A decimal is checked as one later (not_a_decimal); `any` is not
 // checked.
-type Shape =
+export type Shape =
   | "string"
   /** A key this version removed: any value given is refused. */
   | "removed"
@@ -742,7 +735,7 @@ type Shape =
   | { oneOf: readonly string[] }
   | { list: Field | ((entry: Record<string, unknown>) => Field) }
   | { fields: Readonly<Record<string, Field>> };
-interface Field {
+export interface Field {
   term: string;
   shape: Shape;
   /** A field the types require: a bad value is read as blank, not absent. */
@@ -885,7 +878,7 @@ const LINE_CHARGE = acField(
 );
 const byKind = (allowance: Field, charge: Field) => (entry: Record<string, unknown>) =>
   entry.kind === "charge" ? charge : allowance;
-const DOCUMENT_SHAPE: Field = field("type", {
+export const DOCUMENT_SHAPE: Field = field("type", {
   fields: {
     $schema: text("type"),
     bookkee: always("bookkee"),
@@ -1261,28 +1254,39 @@ export function toUbl(
   const atOwnKey = new Set<RefusalEntry>();
   // Rows read as empty: no GST of theirs is summed.
   const absentRows = new Set<number>();
+  // The PINT rule that fires for a value left out or blank, where one does: a
+  // document allowance or charge with no code has no tax category (032,
+  // 037), and an electronic address with no value is no address (ibr-080,
+  // ibr-081). Elsewhere, the term.
+  const firedFor = (pointer: string, term: string): string => {
+    const ac = /^\/allowances_charges\/(\d+)\/tax\/code$/.exec(pointer)?.[1];
+    if (ac !== undefined) {
+      const acKind = (document as unknown as { allowances_charges?: { kind?: unknown }[] })
+        .allowances_charges?.[Number(ac)]?.kind;
+      return acKind === "charge" ? "aligned-ibrp-037-aunz" : "aligned-ibrp-032-aunz";
+    }
+    if (pointer === "/buyer/endpoint/value") return "ibr-080";
+    if (pointer === "/supplier/endpoint/value") return "ibr-081";
+    return term;
+  };
   const given = shaped(document, DOCUMENT_SHAPE, "", (pointer, term, kind) => {
     const row = /^\/taxes\/(\d+)$/.exec(pointer)?.[1];
     if (row !== undefined) absentRows.add(Number(row));
     if (kind === "absent")
-      missing(term, pointer, `The value at ${pointer}, which the document types require,`);
-    else if (kind === "blank") {
-      // A document allowance or charge with a blank code has no tax category:
-      // aligned-ibrp-032-aunz or -037-aunz fires.
-      const ac = /^\/allowances_charges\/(\d+)\/tax\/code$/.exec(pointer)?.[1];
-      const acKind =
-        ac === undefined
-          ? undefined
-          : (document as unknown as { allowances_charges?: { kind?: unknown }[] })
-              .allowances_charges?.[Number(ac)]?.kind;
-      const rule =
-        ac === undefined
-          ? term
-          : acKind === "charge"
-            ? "aligned-ibrp-037-aunz"
-            : "aligned-ibrp-032-aunz";
-      refuse(rule, "missing_term", [pointer], `The value at ${pointer} (${term}) is blank`);
-    } else if (kind === "removed") {
+      missing(
+        term,
+        pointer,
+        `The value at ${pointer}, which the document types require,`,
+        firedFor(pointer, term),
+      );
+    else if (kind === "blank")
+      refuse(
+        firedFor(pointer, term),
+        "missing_term",
+        [pointer],
+        `The value at ${pointer} (${term}) is blank`,
+      );
+    else if (kind === "removed") {
       refuse(
         term,
         "invalid_value",
@@ -1649,7 +1653,8 @@ export function toUbl(
   );
 
   // --- Header terms -------------------------------------------------------------
-  if (doc.number === undefined) missing("ibt-001", "/number", "The invoice number", "ibr-002");
+  // The UBL schema requires cbc:ID before any rule runs: the term.
+  if (doc.number === undefined) missing("ibt-001", "/number", "The invoice number");
   if (doc.issue_date === undefined) missing("ibt-002", "/issue_date", "The issue date");
   if (currency === undefined) missing("ibt-005", "/currency", "The currency");
   if (doc.supplier?.name === undefined)
@@ -1832,7 +1837,6 @@ export function toUbl(
           ac.kind === "charge" ? "ibt-141" : "ibt-136",
           `${p}/allowances_charges/${j}/amount`,
           "The line allowance or charge amount",
-          ac.kind === "charge" ? "ibr-043" : "ibr-041",
         );
     });
   });
@@ -2054,6 +2058,7 @@ export function toUbl(
         value: row.base,
         reason: `Tax codes ${ids} are one rate: one row, the sum of their rows' taxable amounts`,
         pointer: `/taxes/${first}/base`,
+        from: ks.map((k) => `/taxes/${k}/base`),
       });
     if (row.amount !== undefined)
       derive({
@@ -2061,6 +2066,7 @@ export function toUbl(
         value: row.amount,
         reason: `Tax codes ${ids} are one rate: one row, the sum of their rows' GST`,
         pointer: `/taxes/${first}/amount`,
+        from: ks.map((k) => `/taxes/${k}/amount`),
       });
   }
   const rowFor = (g: RateGroup): IRow => {
@@ -2268,9 +2274,11 @@ export function toUbl(
       ),
     );
     for (const code of codes) {
-      const rows = printedRows.flatMap((row, k) =>
-        categoryCode(row) === code && !mergedInto.has(k) ? [k] : [],
-      );
+      const rows = printedRows.flatMap((row, k) => (categoryCode(row) === code ? [k] : []));
+      // Rows for distinct codes of a category are one rate, merged into one
+      // row, whether or not their figures can be read.
+      const ids = rows.map((k) => printedRows[k]?.id);
+      const merged = ids.every((id) => id !== undefined) && new Set(ids).size === ids.length;
       if (code === "S" && !itemCodes.has("S")) {
         refuse(
           "aligned-ibrp-s-01-aunz",
@@ -2280,7 +2288,7 @@ export function toUbl(
         );
         continue;
       }
-      if (code === "S" || rows.length <= 1) continue;
+      if (code === "S" || rows.length <= 1 || merged) continue;
       refuse(
         `aligned-ibrp-${code.toLowerCase()}-01-aunz`,
         "invalid_value",
@@ -2416,11 +2424,18 @@ export function toUbl(
   // --- Totals --------------------------------------------------
   // The GST-exclusive total, the GST and the total are given; the sums of the
   // lines, allowances and charges are added when absent, as their exact sums.
-  // The rule that fires without it: ibr-013 and ibr-014; the GST total has none.
+  // The rule that fires without it: ibr-013 and ibr-014; the GST total has
+  // none. With no total and no amount due, the UBL has no PayableAmount,
+  // which its schema requires: the term.
   for (const [key, ibt, what, rule] of [
     ["net", "ibt-109", "The GST-exclusive total", "ibr-013"],
     ["tax", "ibt-110", "The GST total", "ibt-110"],
-    ["total", "ibt-112", "The GST-inclusive total", "ibr-014"],
+    [
+      "total",
+      "ibt-112",
+      "The GST-inclusive total",
+      printed.due === undefined ? "ibt-112" : "ibr-014",
+    ],
   ] as const) {
     if (printed[key] === undefined) missing(ibt, `/totals/${key}`, what, rule);
   }
@@ -2482,9 +2497,13 @@ export function toUbl(
     });
   // The rows each PINT row rule fired for: their base (-08) or GST (051, -09).
   const rowRuleFired = { base: new Set<number>(), gst: new Set<number>() };
+  // Each ABN or NZBN written as its digits, at its pointer.
+  const writtenIds = new Map<string, string>();
+  // Nor, with an item that can't be read, which rows were merged.
   const rowsUnknown =
     printedRows.length > 1 &&
     (!percentsRead ||
+      !allItems ||
       printedRows.some(
         (row, k) =>
           absentRows.has(k) ||
@@ -2584,6 +2603,60 @@ export function toUbl(
     if (!rows.some((k) => mayFire(k, part, group))) refusals.push(refusal);
 
   // --- Electronic addresses, legal ids and countries -------
+  // An ABN or NZBN given as an address or identifier is written as its
+  // digits, recorded where that changes it. One that isn't valid once
+  // normalised is refused under the rule that fires: ibr-120 (ABN) or
+  // ibr-068 (an NZBN, written as a GLN). A tax id is the GST registration:
+  // an NZBN there is refused.
+  const partyIds = [
+    [
+      doc.supplier,
+      "/supplier",
+      { endpoint: "ibt-034", id: "ibt-029", legal: "ibt-030", tax: "ibt-031" },
+    ],
+    [doc.buyer, "/buyer", { endpoint: "ibt-049", id: "ibt-046", legal: "ibt-047", tax: "ibt-048" }],
+  ] as const;
+  for (const [party, ptr, terms] of partyIds) {
+    if (party?.tax_id?.scheme === "NZ:NZBN")
+      refuse(
+        terms.tax,
+        "invalid_value",
+        [`${ptr}/tax_id/scheme`],
+        `${ptr === "/buyer" ? "The buyer" : "The seller"}'s tax id (${terms.tax}) is its GST registration: an NZBN belongs in identifiers`,
+      );
+    const listed: [SchemedId | undefined, string, string][] = [
+      [party?.endpoint, `${ptr}/endpoint/value`, terms.endpoint],
+      ...(party?.identifiers ?? []).map((id, i): [SchemedId, string, string] => [
+        id,
+        `${ptr}/identifiers/${i}/value`,
+        id.legal === true ? terms.legal : terms.id,
+      ]),
+    ];
+    for (const [id, at, ibt] of listed) {
+      if (id === undefined || typeof id.value !== "string") continue;
+      const abn = id.scheme === "AU:ABN";
+      if (!abn && id.scheme !== "NZ:NZBN") continue;
+      const digits = abn ? normaliseAbn(id.value) : normaliseNzbn(id.value);
+      if (digits === null || !(abn ? isValidAbn(digits) : isValidNzbn(digits))) {
+        refuse(
+          abn ? "ibr-120" : "ibr-068",
+          "invalid_value",
+          [at],
+          `${id.value} (${ibt}) isn't a valid ${abn ? "ABN" : "NZBN"}`,
+        );
+        continue;
+      }
+      if (digits === id.value) continue;
+      writtenIds.set(at, digits);
+      derive({
+        ibt,
+        value: digits,
+        reason: `The ${abn ? "ABN as its 11" : "NZBN as its 13"} digits`,
+        pointer: at,
+        from: [at],
+      });
+    }
+  }
   const sellerEndpoint = endpointFor(doc.supplier, "/supplier");
   const buyerEndpoint = endpointFor(doc.buyer, "/buyer");
   let omitSellerEndpoint = false;
@@ -2602,6 +2675,7 @@ export function toUbl(
         value: `${SCHEME_ABN}:${sellerAbn.value}`,
         reason: "Seller electronic address from the supplier's ABN",
         pointer: "/supplier/endpoint",
+        from: [`/supplier/${sellerAbn.pointer}`],
       });
     } else if (sellerNzbn !== undefined) {
       seller = {
@@ -2614,6 +2688,7 @@ export function toUbl(
         value: `${SCHEME_GLN}:${sellerNzbn.value}`,
         reason: "Seller electronic address from the supplier's NZBN",
         pointer: "/supplier/endpoint",
+        from: [`/supplier/${sellerNzbn.pointer}`],
       });
     } else if (options.validationOnly === true) {
       omitSellerEndpoint = true;
@@ -2649,6 +2724,7 @@ export function toUbl(
         value: `${SCHEME_ABN}:${buyerAbn.value}`,
         reason: "Buyer electronic address from the buyer's ABN",
         pointer: "/buyer/endpoint",
+        from: [`/buyer/${buyerAbn.pointer}`],
       });
     } else if (buyerNzbn !== undefined) {
       buyer = {
@@ -2661,6 +2737,7 @@ export function toUbl(
         value: `${SCHEME_GLN}:${buyerNzbn.value}`,
         reason: "Buyer electronic address from the buyer's NZBN",
         pointer: "/buyer/endpoint",
+        from: [`/buyer/${buyerNzbn.pointer}`],
       });
     } else {
       refuse(
@@ -2685,7 +2762,8 @@ export function toUbl(
       );
       return undefined;
     }
-    return { scheme, value: ep.value, pointer: `${pointer}/endpoint/value` };
+    const at = `${pointer}/endpoint/value`;
+    return { scheme, value: writtenIds.get(at) ?? ep.value, pointer: at };
   }
 
   /** The legal registration (ibt-030, ibt-047): a legal identifier, else the ABN, else the NZBN. */
@@ -2694,8 +2772,8 @@ export function toUbl(
     if (index !== -1) {
       const id = party?.identifiers?.[index] as SchemedId;
       const scheme = icdFor(id.scheme);
-      if (scheme !== null)
-        return { scheme, value: id.value, pointer: `${ptr}/identifiers/${index}/value` };
+      const at = `${ptr}/identifiers/${index}/value`;
+      if (scheme !== null) return { scheme, value: writtenIds.get(at) ?? id.value, pointer: at };
       warn(
         "W_NOT_WRITTEN",
         `Legal identifier scheme ${id.scheme} has no ISO 6523 code`,
@@ -2715,6 +2793,7 @@ export function toUbl(
         value: ref.value,
         reason: `Legal registration from the party's ${ref.scheme === SCHEME_ABN ? "ABN" : "NZBN"}`,
         pointer: `${ptr}/identifiers`,
+        from: [ref.pointer],
       });
     }
     return ref;
@@ -3073,12 +3152,10 @@ export function toUbl(
         );
         return;
       }
-      // An NZBN as its 13 digits, as its derived address is.
-      const nzbn =
-        id.scheme === "NZ:NZBN" && isValidNzbn(id.value) ? normaliseNzbn(id.value) : null;
+      const at = `${ptr}/identifiers/${i}/value`;
       ids.push(
         b.group("cac:PartyIdentification", [
-          b.leaf("cbc:ID", nzbn ?? id.value, `${ptr}/identifiers/${i}/value`, {
+          b.leaf("cbc:ID", writtenIds.get(at) ?? id.value, at, {
             schemeID: scheme,
           }),
         ]),

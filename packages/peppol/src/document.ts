@@ -54,7 +54,10 @@ export interface Contact {
 export interface Party {
   /** The legal (registration) name. */
   name?: string;
-  /** The tax registration the document quotes: `AU:ABN`, `NZ:GST`. */
+  /**
+   * The GST registration the document quotes: `AU:ABN` or `NZ:GST`. An NZBN
+   * isn't one, and is refused here: give it in `identifiers`.
+   */
   tax_id?: SchemedId;
   identifiers?: PartyIdentifier[];
   /** Peppol electronic address. `scheme` is an EAS code such as "0151". */
@@ -116,7 +119,10 @@ export interface ItemTax {
   amount?: DecimalString;
 }
 
-/** A tax breakdown row (one per code). */
+/**
+ * A tax breakdown row: one per code. Rows for codes of one rate are written
+ * as one, their sum.
+ */
 export interface TaxBreakdown {
   /** A `tax_codes` id. */
   code: string;

@@ -97,7 +97,7 @@ A Bookkee document is version `"0.3"` (`bookkee`). The version is read first. A 
   - for `other`, the PINT `pint_category` and its `percent`.
 - **Each line, and each document allowance or charge,** names its code in `tax: { code, amount? }`, where `amount` is its GST. A breakdown row is `{ code, base, amount }`.
 - **Each line** has a `name` (ibt-153; with none, it is refused under `ibr-025`), and may have a `description` (ibt-154), `sku` (the seller's id, ibt-155), `buyer_item_id` (ibt-156), `barcode` (ibt-157, `{ scheme, value }`) and `origin_country` (ibt-159).
-- **`totals`** gives `net`, `tax` and `total` (ibt-109, ibt-110, ibt-112): each is required, and refused when missing under `ibr-013`, `ibt-110` and `ibr-014`. `lines`, `allowances`, `charges`, `paid`, `rounding` and `due` may be left out.
+- **`totals`** gives `net`, `tax` and `total` (ibt-109, ibt-110, ibt-112): each is required, and refused when missing under `ibr-013`, `ibt-110` and `ibr-014` (`ibt-112` when `due` is missing too, as the UBL would fail its schema first). `lines`, `allowances`, `charges`, `paid`, `rounding` and `due` may be left out.
 - **`bookkeeping`** on a line, or on an allowance or charge, holds the ledger's `account`, `project`, `cost_centre` and `tracking` (`[{ category, option }]`). It is not written. A document-level `narration` is not written either.
 
 A string the document needs (the number, issue and due dates, a party's name, the buyer reference or purchase order, a line's name, the payment terms) that is blank, or only spaces, is read as left out, and refused where it is needed. A blank tax code, row code or code id is refused at it as `missing_term`.
@@ -121,8 +121,8 @@ if (result.ok) {
 
 | Term                                  | Derived from                                                                                                    |
 | ------------------------------------- | --------------------------------------------------------------------------------------------------------------- |
-| Seller address (ibt-034)              | The supplier's ABN (`0151`), else its NZBN (`0088`).                                                            |
-| Buyer address (ibt-049)               | The buyer's ABN (`0151`), else its NZBN (`0088`), from its tax id or identifiers, as digits.                    |
+| Seller address (ibt-034)              | The supplier's ABN (`0151`), else its NZBN (`0088`) from its identifiers, as digits.                            |
+| Buyer address (ibt-049)               | The buyer's ABN (`0151`), else its NZBN (`0088`) from its identifiers, as digits.                               |
 | Legal ids (ibt-030, ibt-047)          | The party's ABN, else its NZBN. PINT A-NZ requires them.                                                        |
 | Seller GST id (ibt-031)               | The ABN's 11 digits plus any 3-digit `AU:GST_BRANCH`. Left out when all is `O`, unless it's the only seller id. |
 | Countries (ibt-040, ibt-055)          | The ABN (AU) or NZBN (NZ) the party is keyed by, when no country is printed. One that differs is refused.       |
@@ -140,13 +140,15 @@ if (result.ok) {
 
 The document's number (ibt-001), buyer name (ibt-044), buyer reference (ibt-010) and payment terms are never filled in. Each is refused under the PINT rule that fires without it:
 
-- **No number**: `ibr-002` (`missing_term`).
+- **No number**: `ibt-001` (`missing_term`): the UBL would fail its schema before any rule.
 - **No buyer name**: `ibr-007` (`buyer_name_missing`).
 - **No buyer reference and no purchase order**: `aligned-ibrp-003` (`missing_term`). Give `"n/a"` as the buyer reference where there is none: it is written, and `toJson` reads it back as given.
 - **An amount due with no due date and no payment terms**: `aligned-ibrp-061` (`missing_term`), on an invoice.
 - **No ABN or NZBN for the buyer's electronic address**: `ibr-080` (`buyer_address_missing`).
 
-The other terms a document must give are refused, when missing, under the rule that fires: the seller's name (`ibr-006`), the document type (`ibr-004`), an ABN or NZBN for the seller's address (`ibr-081`, `seller_address_missing`), the seller's and buyer's countries (`ibr-009`, `ibr-010`), and a line's quantity beside a price (`ibr-022`). Where the UBL would fail its schema before any rule, the business term is named instead: an item with no net is refused under `ibt-131`, `ibt-092` or `ibt-099`.
+The other terms a document must give are refused, when missing, under the rule that fires: the seller's name (`ibr-006`), the document type (`ibr-004`), an ABN or NZBN for the seller's address (`ibr-081`, `seller_address_missing`), the seller's and buyer's countries (`ibr-009`, `ibr-010`), and a line's quantity beside a price (`ibr-022`). An electronic address given with no value is refused under `ibr-080` or `ibr-081`, and a document allowance or charge with no tax code under `aligned-ibrp-032-aunz` or `-037-aunz`. Where the UBL would fail its schema before any rule, the business term is named instead: an item with no net is refused under `ibt-131`, `ibt-092` or `ibt-099`, a line allowance or charge with no amount under `ibt-136` or `ibt-141`, and no number under `ibt-001`.
+
+An ABN or NZBN given as a party's electronic address or identifier is written as its digits (11 or 13), recorded in `report.derived` where that changes it, with the given value's pointer in `from`. One that isn't a valid ABN or NZBN is refused at it, under `ibr-120` (an ABN) or `ibr-068` (an NZBN, written as a GLN). A party's `tax_id` is its GST registration (`AU:ABN` or `NZ:GST`): one with the scheme `NZ:NZBN` is refused (`ibt-031`, `ibt-048`, `invalid_value`), as an NZBN belongs in `identifiers`. Each address or legal id built from an ABN or NZBN carries its source pointer in `from`, and so does a row merged from several.
 
 #### Prices
 
@@ -176,7 +178,7 @@ Each line, and each document allowance or charge, carries its figures:
 - `tax.amount`: its GST
 - `total`: GST-inclusive
 
-Each item gives at least two of the three, and the third is net + GST = total. One alone is refused as `missing_term`, pointing at each figure it leaves out. With only the net, the rule is `tax.amount` (the GST has no business term, and no PINT rule fires); with no net, it is the net's term (`ibt-131` for a line, `ibt-092` for an allowance, `ibt-099` for a charge), as the UBL would fail its schema first. A line allowance or charge with no amount is `ibr-041` or `ibr-043`. When all three are given, they must agree exactly (`arithmetic`, under the net's term). A figure worked out is in `report.derived`, at its pointer: the net under its business term, the GST as `tax.amount`. The total is never written, so it is never derived.
+Each item gives at least two of the three, and the third is net + GST = total. One alone is refused as `missing_term`, pointing at each figure it leaves out. With only the net, the rule is `tax.amount` (the GST has no business term, and no PINT rule fires); with no net, it is the net's term (`ibt-131` for a line, `ibt-092` for an allowance, `ibt-099` for a charge), as the UBL would fail its schema first. A line allowance or charge with no amount is refused under its term, `ibt-136` or `ibt-141`. When all three are given, they must agree exactly (`arithmetic`, under the net's term). A figure worked out is in `report.derived`, at its pointer: the net under its business term, the GST as `tax.amount`. The total is never written, so it is never derived.
 
 `toUbl` writes every given figure as given and checks it. Nothing is rounded, moved or worked out from a percent:
 
@@ -241,7 +243,7 @@ Some valid tax invoices are very light: a long description of the work, one pric
 - **No lines**: refused (`ibg-25`). No line is made from the totals.
 - **No tax code**: a line with none is refused (`aligned-ibrp-050-aunz`, naming ibt-151). None is inferred from the GST shown, from a page that shows no GST, or from the supplier's country.
 - **One figure**: a line that gives only its total is refused as missing its net and GST (`ibt-131`). The GST is never worked out from a rate.
-- **Missing totals**: the GST-exclusive total, GST total and total are required (`ibr-013`, `ibt-110`, `ibr-014`).
+- **Missing totals**: the GST-exclusive total, GST total and total are required (`ibr-013`, `ibt-110`, `ibr-014`; `ibt-112` with no amount due either).
 - **Countries**: a printed country that differs from the one the party's ABN or NZBN implies is refused (`ibt-040`, `ibt-055`), not overwritten.
 
 ```ts

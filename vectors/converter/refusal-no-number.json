@@ -2,7 +2,7 @@
   "$comment": "Converter test vector for @nexustech/au-einvoice. CC0-1.0: no rights reserved. Every party, number and address is fictitious; the ABNs are valid check-digit examples.",
   "license": "CC0-1.0",
   "name": "refusal-no-number",
-  "description": "No invoice number (ibt-001): refused (ibr-002). toUbl doesn't take one from the document's id or the caller.",
+  "description": "No invoice number: refused under its term (ibt-001), as the UBL would fail its schema first. toUbl doesn't take one from the document's id or the caller.",
   "covers": ["ibt-001"],
   "document": {
     "$schema": "https://bookkee.dev/schema/invoice/v1",
@@ -69,7 +69,7 @@
     "ok": false,
     "refusals": [
       {
-        "rule": "ibr-002",
+        "rule": "ibt-001",
         "reason": "missing_term",
         "kind": "structural"
       }

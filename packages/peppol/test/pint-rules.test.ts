@@ -14,6 +14,7 @@ import type {
   BookkeeDocument,
   ItemTax,
   Line,
+  Party,
   TaxBreakdown,
   TaxCode,
   Totals,
@@ -1038,5 +1039,99 @@ describe("written documents the validator passes, at both targets", () => {
         target,
         s08: false,
       });
+  });
+});
+
+describe("an ABN or NZBN that isn't valid: refused under the rule the validator fires", () => {
+  test("an ABN: ibr-120, at the address, identifier or legal id", () => {
+    const d = invoice([line("100.00")], [], totalsOf("100.00", "10.00", "110.00"));
+    (d.supplier as Party).identifiers = [
+      { scheme: "AU:ABN", value: "51 824 753 556" },
+      { scheme: "AU:ABN", value: "51824753556", legal: true },
+    ];
+    (d.supplier as { endpoint: unknown }).endpoint = { scheme: "AU:ABN", value: "51824753556" };
+    const xml = written(d);
+    expectPasses(xml);
+    const BAD = "51824753557";
+    for (const [at, change] of [
+      [
+        "/supplier/endpoint/value",
+        (x: BookkeeDocument) => (((x.supplier as Party).endpoint as { value: string }).value = BAD),
+      ],
+      [
+        "/supplier/identifiers/0/value",
+        (x: BookkeeDocument) =>
+          ((((x.supplier as Party).identifiers ?? [])[0] as { value: string }).value = BAD),
+      ],
+      [
+        "/supplier/identifiers/1/value",
+        (x: BookkeeDocument) =>
+          ((((x.supplier as Party).identifiers ?? [])[1] as { value: string }).value = BAD),
+      ],
+    ] as const) {
+      const bad = structuredClone(d);
+      change(bad);
+      expect(refusals(bad)).toEqual([["ibr-120", "invalid_value", [at]]]);
+    }
+    expectFires(edit(xml, /(<cbc:EndpointID schemeID="0151">)51824753556</, `$1${BAD}<`), [
+      "ibr-120",
+    ]);
+    expectFires(
+      edit(xml, /(<cac:PartyIdentification>\s*<cbc:ID schemeID="0151">)51824753556</, `$1${BAD}<`),
+      ["ibr-120"],
+    );
+    expectFires(edit(xml, /(<cbc:CompanyID schemeID="0151">)51824753556</, `$1${BAD}<`), [
+      "ibr-120",
+    ]);
+  });
+
+  test("an NZBN: ibr-068, at the address, identifier or legal id", () => {
+    const d = invoice([line("100.00")], [], totalsOf("100.00", "10.00", "110.00"));
+    d.buyer = {
+      name: "Totara Supplies Limited",
+      endpoint: { scheme: "NZ:NZBN", value: "9429 0412 34563" },
+      identifiers: [
+        { scheme: "NZ:NZBN", value: "9429041234563" },
+        { scheme: "NZ:NZBN", value: "9429041234563", legal: true },
+      ],
+      address: { country: "NZ" },
+    };
+    const xml = written(d);
+    expectPasses(xml);
+    const BAD = "9429041234564";
+    for (const [at, change] of [
+      [
+        "/buyer/endpoint/value",
+        (x: BookkeeDocument) => (((x.buyer as Party).endpoint as { value: string }).value = BAD),
+      ],
+      [
+        "/buyer/identifiers/0/value",
+        (x: BookkeeDocument) =>
+          ((((x.buyer as Party).identifiers ?? [])[0] as { value: string }).value = BAD),
+      ],
+      [
+        "/buyer/identifiers/1/value",
+        (x: BookkeeDocument) =>
+          ((((x.buyer as Party).identifiers ?? [])[1] as { value: string }).value = BAD),
+      ],
+    ] as const) {
+      const bad = structuredClone(d);
+      change(bad);
+      expect(refusals(bad)).toEqual([["ibr-068", "invalid_value", [at]]]);
+    }
+    expectFires(edit(xml, /(<cbc:EndpointID schemeID="0088">)9429041234563</, `$1${BAD}<`), [
+      "ibr-068",
+    ]);
+    expectFires(
+      edit(
+        xml,
+        /(<cac:PartyIdentification>\s*<cbc:ID schemeID="0088">)9429041234563</,
+        `$1${BAD}<`,
+      ),
+      ["ibr-068"],
+    );
+    expectFires(edit(xml, /(<cbc:CompanyID schemeID="0088">)9429041234563</, `$1${BAD}<`), [
+      "ibr-068",
+    ]);
   });
 });

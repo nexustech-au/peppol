@@ -191,6 +191,37 @@ const FAULTS: [string, (d: Doc) => void][] = [
     },
   ],
   [
+    "two Z codes, a row each (one Z row, no z-01)",
+    (d) => {
+      d.tax_codes.push({ id: "Z2", category: "GST", rate: "free" });
+      d.lines[1] = line("100.00", "Z", "0.00");
+      d.lines[2] = line("50.00", "Z2", "0.00");
+      d.taxes = [
+        { code: "S10", base: "90.00", amount: "9.00" },
+        { code: "Z", base: "100.00", amount: "0.00" },
+        { code: "Z2", base: "50.00", amount: "0.00" },
+      ];
+      Object.assign(d.totals, {
+        lines: "250.00",
+        net: "240.00",
+        tax: "9.00",
+        total: "249.00",
+        due: "249.00",
+      });
+    },
+  ],
+  [
+    "two S codes of one rate, rows off each code's items but right together",
+    (d) => {
+      d.tax_codes.push({ id: "S10x", category: "GST", rate: "standard", percent: "10" });
+      d.lines[2].tax.code = "S10x";
+      d.taxes = [
+        { code: "S10", base: "180.00", amount: "10.00" },
+        { code: "S10x", base: "110.00", amount: "19.00" },
+      ];
+    },
+  ],
+  [
     "one rate's rows split unevenly across its two codes",
     (d) => {
       d.tax_codes.push({ id: "S10x", category: "GST", rate: "standard", percent: "10" });
@@ -425,5 +456,10 @@ test("a bad value adds no refusal, beside any independent fault, in every shape 
         }
       }
   expect(cases).toBeGreaterThan(5000);
+  // Two Z codes with a row each are written, as one row: the shape is no fault.
+  const twoZ = FAULTS.find(([f]) => f.startsWith("two Z codes"))?.[1] as (d: Doc) => void;
+  const zDoc = base();
+  twoZ(zDoc);
+  expect(refusalsOf(zDoc)).toEqual([]);
   expect(wrong).toEqual([]);
 });

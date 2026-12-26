@@ -15,6 +15,11 @@ export interface DerivedTerm {
   pointer?: string;
   /** The UBL element path written (toUbl). */
   path?: string;
+  /**
+   * The given values it was made from, as JSON Pointers (toUbl): the ABN or
+   * NZBN an address or legal id came from, or the rows merged into one.
+   */
+  from?: string[];
 }
 
 /** Something the caller should know about. */

@@ -1,20 +1,31 @@
 /**
- * A wrong-typed value in any field is refused at its pointer.
+ * A wrong-typed value in any field is refused at its pointer, under its rule.
  *
  * For every field of the document (each list at its first entry, an
  * allowance and a charge both) and every value outside its type (null, a
  * number, a boolean, a string, a list, an object, each where it is wrong),
  * toUbl refuses the document with a refusal at exactly that pointer:
- * invalid_value, or not_a_decimal for a figure. Its rule is the one a `null`
- * at the same pointer gets, so every wrong type is refused alike.
+ * invalid_value under the field's business term (or group, or "type" for a
+ * field with none), or not_a_decimal under "decimal" for a figure. The table
+ * below gives each field's rule.
  *
  * A schemed value ({ scheme, value }) with its value left out is refused as
- * missing at `.../value`, at each place the document gives one.
+ * missing at `.../value`, under its rule, at each place the document gives one.
+ *
+ * The table mirrors src/to-ubl.ts's DOCUMENT_SHAPE: a guard walks both and
+ * fails when a field, at any depth, is in one and not the other.
  */
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import type { BookkeeDocument } from "../src/document";
-import { type Refusal, type RefusalEntry, type ToUblOptions, toUbl } from "../src/to-ubl";
+import {
+  DOCUMENT_SHAPE,
+  type Field,
+  type Refusal,
+  type RefusalEntry,
+  type ToUblOptions,
+  toUbl,
+} from "../src/to-ubl";
 import { VECTORS } from "./helpers";
 
 const TARGET: ToUblOptions = { target: "pint-aunz@1.1.4" };
@@ -23,130 +34,184 @@ const TARGET: ToUblOptions = { target: "pint-aunz@1.1.4" };
 type Doc = any;
 
 // --- The document's fields ---------------------------------------------------------
-// Written out from src/to-ubl.ts's DOCUMENT_SHAPE (not exported). Each field's
-// type, and for a list, the entries tested (its first, or an allowance and a
+// Each field's type and the rule a wrong-typed value there is refused under,
+// and for a list, the entries tested (its first, or an allowance and a
 // charge). Removed keys (any value refused) and `any` fields (never checked)
 // are listed so the guard below sees them, but aren't fed wrong types.
 type Spec =
-  | "string"
-  | "decimal"
-  | "boolean"
-  | "removed"
-  | "any"
-  | { oneOf: readonly string[] }
-  | { list: readonly Spec[] }
-  | { fields: Readonly<Record<string, Spec>> };
+  | { type: "string" | "decimal" | "boolean"; rule: string }
+  | { type: "removed" | "any" }
+  | { oneOf: readonly string[]; rule: string }
+  | { list: readonly Spec[]; rule: string }
+  | { fields: Readonly<Record<string, Spec>>; rule: string };
+type Fields = Record<string, Spec>;
 
-const S = "string" as const;
-const D = "decimal" as const;
-const B = "boolean" as const;
-const R = "removed" as const;
-const A = "any" as const;
-const obj = (fields: Record<string, Spec>): Spec => ({ fields });
-const list = (...entries: Spec[]): Spec => ({ list: entries });
-const oneOf = (...options: string[]): Spec => ({ oneOf: options });
+const S = (rule: string): Spec => ({ type: "string", rule });
+const B = (rule: string): Spec => ({ type: "boolean", rule });
+/** A figure: any wrong type is not_a_decimal, under the rule "decimal". */
+const D: Spec = { type: "decimal", rule: "decimal" };
+const R: Spec = { type: "removed" };
+const A: Spec = { type: "any" };
+const obj = (rule: string, fields: Fields): Spec => ({ fields, rule });
+const list = (rule: string, ...entries: Spec[]): Spec => ({ list: entries, rule });
+const oneOf = (rule: string, ...options: string[]): Spec => ({ oneOf: options, rule });
 
-const schemed = obj({ scheme: S, value: S });
-const period = obj({ start: S, end: S });
-const address = obj({ lines: list(S), locality: S, region: S, postcode: S, country: S });
-const party = obj({
-  name: S,
-  tax_id: schemed,
-  identifiers: list(obj({ scheme: S, value: S, legal: B })),
-  endpoint: schemed,
-  address,
-  contact: obj({ name: S, phone: S, email: S }),
+const schemed = (rule: string) => obj(rule, { scheme: S(rule), value: S(rule) });
+const period = (group: string, start: string, end: string) =>
+  obj(group, { start: S(start), end: S(end) });
+const address = (group: string, [line, city, region, post, country]: readonly string[]): Spec =>
+  obj(group, {
+    lines: list(line as string, S(line as string)),
+    locality: S(city as string),
+    region: S(region as string),
+    postcode: S(post as string),
+    country: S(country as string),
+  });
+const party = (
+  group: string,
+  [name, taxId, ids, endpoint]: readonly string[],
+  addr: Spec,
+  [contact, contactName, phone, email]: readonly string[],
+) =>
+  obj(group, {
+    name: S(name as string),
+    tax_id: schemed(taxId as string),
+    identifiers: list(
+      ids as string,
+      obj(ids as string, {
+        scheme: S(ids as string),
+        value: S(ids as string),
+        legal: B(ids as string),
+      }),
+    ),
+    endpoint: schemed(endpoint as string),
+    address: addr,
+    contact: obj(contact as string, {
+      name: S(contactName as string),
+      phone: S(phone as string),
+      email: S(email as string),
+    }),
+  });
+const itemTax = (rule: string) =>
+  obj(rule, { code: S(rule), amount: D, category: R, rate: R, percent: R });
+const bookkeeping = obj("type", {
+  account: S("type"),
+  project: S("type"),
+  cost_centre: S("type"),
+  tracking: list("type", obj("type", { category: S("type"), option: S("type") })),
 });
-const itemTax = obj({ code: S, amount: D, category: R, rate: R, percent: R });
-const bookkeeping = obj({
-  account: S,
-  project: S,
-  cost_centre: S,
-  tracking: list(obj({ category: S, option: S })),
-});
-const lineAc = obj({
-  kind: oneOf("allowance", "charge"),
-  reason: S,
-  reason_code: S,
+const lineAc = (group: string, reason: string, code: string): Fields => ({
+  kind: oneOf(group, "allowance", "charge"),
+  reason: S(reason),
+  reason_code: S(code),
   amount: D,
   base: D,
   percent: D,
 });
-const documentAc = obj({
-  ...(lineAc as { fields: Record<string, Spec> }).fields,
-  tax: itemTax,
-  total: D,
-  bookkeeping,
-});
+const documentAc = (reason: string, code: string, tax: string) =>
+  obj("ibg-20", {
+    ...lineAc("ibg-20", reason, code),
+    tax: itemTax(tax),
+    total: D,
+    bookkeeping,
+  });
 
-const DOCUMENT: Spec = obj({
-  $schema: S,
-  bookkee: S,
-  id: S,
-  type: S,
-  currency: S,
-  number: S,
-  issue_date: S,
-  due_date: S,
-  period,
-  supplier: party,
-  buyer: party,
-  references: obj({
-    purchase_order: S,
-    sales_order: S,
-    buyer_reference: S,
-    contract: S,
-    project: S,
-    despatch: S,
-    receipt: S,
-    tender: S,
-    customer_account: S,
-    others: list(obj({ label: S, value: S })),
+const DOCUMENT: Spec = obj("type", {
+  $schema: S("type"),
+  bookkee: S("bookkee"),
+  id: S("type"),
+  type: S("ibt-003"),
+  currency: S("ibt-005"),
+  number: S("ibt-001"),
+  issue_date: S("ibt-002"),
+  due_date: S("ibt-009"),
+  period: period("ibg-14", "ibt-073", "ibt-074"),
+  supplier: party(
+    "ibg-04",
+    ["ibt-027", "ibt-031", "ibt-029", "ibt-034"],
+    address("ibg-05", ["ibt-035", "ibt-037", "ibt-039", "ibt-038", "ibt-040"]),
+    ["ibg-06", "ibt-041", "ibt-042", "ibt-043"],
+  ),
+  buyer: party(
+    "ibg-07",
+    ["ibt-044", "ibt-048", "ibt-046", "ibt-049"],
+    address("ibg-08", ["ibt-050", "ibt-052", "ibt-054", "ibt-053", "ibt-055"]),
+    ["ibg-09", "ibt-056", "ibt-057", "ibt-058"],
+  ),
+  references: obj("type", {
+    purchase_order: S("ibt-013"),
+    sales_order: S("ibt-014"),
+    buyer_reference: S("ibt-010"),
+    contract: S("ibt-012"),
+    project: S("ibt-011"),
+    despatch: S("ibt-016"),
+    receipt: S("ibt-015"),
+    tender: S("ibt-017"),
+    customer_account: S("ibt-046"),
+    others: list("type", obj("type", { label: S("type"), value: S("type") })),
   }),
-  delivery: obj({
-    date: S,
-    location: obj({ id: schemed, address }),
-    party_name: S,
+  delivery: obj("ibg-13", {
+    date: S("ibt-072"),
+    location: obj("ibg-13", {
+      id: schemed("ibt-071"),
+      address: address("ibg-15", ["ibt-075", "ibt-077", "ibt-079", "ibt-078", "ibt-080"]),
+    }),
+    party_name: S("ibt-070"),
   }),
   lines: list(
-    obj({
-      id: S,
-      name: S,
-      description: S,
-      sku: S,
-      buyer_item_id: S,
-      barcode: schemed,
-      origin_country: S,
-      order_line_ref: S,
+    "ibg-25",
+    obj("ibg-25", {
+      id: S("ibt-126"),
+      name: S("ibt-153"),
+      description: S("ibt-154"),
+      sku: S("ibt-155"),
+      buyer_item_id: S("ibt-156"),
+      barcode: schemed("ibt-157"),
+      origin_country: S("ibt-159"),
+      order_line_ref: S("ibt-132"),
       quantity: D,
-      unit: S,
-      unit_code: S,
+      unit: S("ibt-130"),
+      unit_code: S("ibt-130"),
       unit_price: D,
       base_quantity: D,
-      base_unit_code: S,
+      base_unit_code: S("ibt-150"),
       // An allowance at 0, a charge at 1: each kind has its own terms.
-      allowances_charges: list(lineAc, lineAc),
-      tax: itemTax,
+      allowances_charges: list(
+        "ibg-27",
+        obj("ibg-27", lineAc("ibg-27", "ibt-139", "ibt-140")),
+        obj("ibg-27", lineAc("ibg-27", "ibt-144", "ibt-145")),
+      ),
+      tax: itemTax("ibt-151"),
       net: D,
       total: D,
-      period,
+      period: period("ibg-26", "ibt-134", "ibt-135"),
       bookkeeping,
       item: R,
     }),
   ),
-  allowances_charges: list(documentAc, documentAc),
+  // A wrong-typed tax code is refused under its term (ibt-095, ibt-102): a
+  // missing or blank one under the PINT rule (032, 037).
+  allowances_charges: list(
+    "ibg-20",
+    documentAc("ibt-097", "ibt-098", "ibt-095"),
+    documentAc("ibt-104", "ibt-105", "ibt-102"),
+  ),
   tax_codes: list(
-    obj({
-      id: S,
-      name: S,
-      category: oneOf("GST", "other"),
-      rate: oneOf("standard", "free", "input_taxed", "export", "out_of_scope"),
+    "tax_codes",
+    obj("tax_codes", {
+      id: S("tax_codes"),
+      name: S("tax_codes"),
+      category: oneOf("tax_codes", "GST", "other"),
+      rate: oneOf("tax_codes", "standard", "free", "input_taxed", "export", "out_of_scope"),
       percent: D,
-      pint_category: oneOf("S", "Z", "E", "G", "O"),
+      pint_category: oneOf("tax_codes", "S", "Z", "E", "G", "O"),
     }),
   ),
-  taxes: list(obj({ code: S, base: D, amount: D, category: R, rate: R, percent: R })),
-  totals: obj({
+  taxes: list(
+    "ibg-23",
+    obj("ibg-23", { code: S("ibt-118"), base: D, amount: D, category: R, rate: R, percent: R }),
+  ),
+  totals: obj("ibg-22", {
     lines: D,
     allowances: D,
     charges: D,
@@ -159,38 +224,63 @@ const DOCUMENT: Spec = obj({
     converted: A,
     prices_include_tax: R,
   }),
-  payment: obj({
-    terms: S,
-    reference: S,
+  payment: obj("ibg-16", {
+    terms: S("ibt-020"),
+    reference: S("ibt-083"),
     // An account at 0, BPAY at 1, a wallet at 2.
     means: list(
-      obj({ code: S, text: S, account: obj({ scheme: S, branch: S, id: S, name: S }) }),
-      obj({ code: S, bpay: obj({ biller_code: S, crn: S }) }),
-      obj({
-        wallet: obj({
-          network: S,
-          chain_id: S,
-          token: S,
-          token_contract: S,
-          address: S,
-          memo: S,
+      "ibg-16",
+      obj("ibg-16", {
+        code: S("ibt-081"),
+        text: S("ibt-082"),
+        account: obj("ibg-17", {
+          scheme: S("ibt-084"),
+          branch: S("ibt-086"),
+          id: S("ibt-084"),
+          name: S("ibt-085"),
+        }),
+      }),
+      obj("ibg-16", {
+        code: S("ibt-081"),
+        bpay: obj("ibg-16", { biller_code: S("ibt-084"), crn: S("ibt-083") }),
+      }),
+      obj("ibg-16", {
+        wallet: obj("ibg-16", {
+          network: S("ibt-082"),
+          chain_id: S("ibt-082"),
+          token: S("ibt-082"),
+          token_contract: S("ibt-082"),
+          address: S("ibt-084"),
+          memo: S("ibt-083"),
         }),
       }),
     ),
   }),
-  preceding: list(obj({ number: S, issue_date: S, id: S })),
-  notes: list(S),
-  attachments: list(obj({ role: S, media_type: S, sha256: S, name: S, render_layout: S })),
-  narration: S,
+  preceding: list(
+    "ibg-03",
+    obj("ibg-03", { number: S("ibt-025"), issue_date: S("ibt-026"), id: S("ibt-025") }),
+  ),
+  notes: list("ibt-022", S("ibt-022")),
+  attachments: list(
+    "ibg-24",
+    obj("ibg-24", {
+      role: S("ibg-24"),
+      media_type: S("ibg-24"),
+      sha256: S("ibg-24"),
+      name: S("ibg-24"),
+      render_layout: S("ibg-24"),
+    }),
+  ),
+  narration: S("type"),
   bookkeeping: R,
   evidence: A,
-  ext: obj({
-    "org.peppol": obj({
-      customizationId: S,
-      profileId: S,
-      typeCode: S,
-      selfBilling: B,
-      unmapped: list(obj({ path: S, xml: S })),
+  ext: obj("type", {
+    "org.peppol": obj("type", {
+      customizationId: S("ibt-024"),
+      profileId: S("ibt-023"),
+      typeCode: S("ibt-003"),
+      selfBilling: B("ibt-003"),
+      unmapped: list("type", obj("type", { path: S("type"), xml: S("type") })),
     }),
   }),
 });
@@ -199,31 +289,66 @@ type Kind = "string" | "decimal" | "boolean" | "oneOf" | "list" | "object";
 interface FieldCase {
   pointer: string;
   kind: Kind;
+  rule: string;
 }
 
 /** Every field below the root, each list entry by its index. */
 function fieldsOf(spec: Spec, pointer: string, out: FieldCase[]): FieldCase[] {
-  if (spec === "removed" || spec === "any") return out;
+  if ("type" in spec && (spec.type === "removed" || spec.type === "any")) return out;
   if (pointer !== "") {
     const kind: Kind =
-      typeof spec === "string"
-        ? spec
+      "type" in spec
+        ? (spec.type as Kind)
         : "oneOf" in spec
           ? "oneOf"
           : "list" in spec
             ? "list"
             : "object";
-    out.push({ pointer, kind });
+    out.push({ pointer, kind, rule: (spec as { rule: string }).rule });
   }
-  if (typeof spec === "string" || "oneOf" in spec) return out;
   if ("list" in spec)
     spec.list.forEach((e, i) => {
       fieldsOf(e, `${pointer}/${i}`, out);
     });
-  else for (const [k, s] of Object.entries(spec.fields)) fieldsOf(s, `${pointer}/${k}`, out);
+  else if ("fields" in spec)
+    for (const [k, s] of Object.entries(spec.fields)) fieldsOf(s, `${pointer}/${k}`, out);
   return out;
 }
 const FIELDS = fieldsOf(DOCUMENT, "", []);
+
+// --- The guard: the table against src's DOCUMENT_SHAPE ----------------------------
+// Each path (a list's entries as `*`, every entry's fields merged) and its
+// type, so a field added, removed or retyped at any depth shows.
+function specPaths(spec: Spec, path: string, out: Map<string, string>): Map<string, string> {
+  if ("type" in spec) out.set(path, spec.type);
+  else if ("oneOf" in spec) out.set(path, `oneOf:${spec.oneOf.join("|")}`);
+  else if ("list" in spec) {
+    out.set(path, "list");
+    for (const e of spec.list) specPaths(e, `${path}/*`, out);
+  } else {
+    out.set(path, "object");
+    for (const [k, s] of Object.entries(spec.fields)) specPaths(s, `${path}/${k}`, out);
+  }
+  return out;
+}
+function shapePaths(field: Field, path: string, out: Map<string, string>): Map<string, string> {
+  const { shape } = field;
+  if (typeof shape === "string") out.set(path, shape);
+  else if ("oneOf" in shape) out.set(path, `oneOf:${shape.oneOf.join("|")}`);
+  else if ("list" in shape) {
+    out.set(path, "list");
+    // An entry's shape by its kind: an allowance's and a charge's both.
+    const entries =
+      typeof shape.list === "function"
+        ? [shape.list({ kind: "allowance" }), shape.list({ kind: "charge" })]
+        : [shape.list];
+    for (const e of entries) shapePaths(e, `${path}/*`, out);
+  } else {
+    out.set(path, "object");
+    for (const [k, f] of Object.entries(shape.fields)) shapePaths(f, `${path}/${k}`, out);
+  }
+  return out;
+}
 
 // The values outside each type.
 const WRONG: Record<string, unknown> = { null: null, number: 5, boolean: true, string: "x" };
@@ -386,15 +511,27 @@ const at = (r: Refusal, pointer: string): RefusalEntry[] =>
 
 // --- Tests -------------------------------------------------------------------------
 
-test("the table covers every top-level key of BookkeeDocument", () => {
+test("the table has every field of src's DOCUMENT_SHAPE, at every depth, and no other", () => {
+  const table = specPaths(DOCUMENT, "", new Map());
+  const src = shapePaths(DOCUMENT_SHAPE, "", new Map());
+  expect(src.size).toBeGreaterThan(200);
+  const differ = (a: Map<string, string>, b: Map<string, string>) =>
+    [...a].filter(([p, t]) => b.get(p) !== t).map(([p, t]) => `${p} ${t}`);
+  expect({ onlyInSrc: differ(src, table), onlyInTable: differ(table, src) }).toEqual({
+    onlyInSrc: [],
+    onlyInTable: [],
+  });
+});
+
+test("src's DOCUMENT_SHAPE has every top-level key of BookkeeDocument", () => {
   const source = readFileSync(new URL("../src/document.ts", import.meta.url), "utf8");
   const body = /export interface BookkeeDocument \{([\s\S]*?)\n\}/.exec(source)?.[1] ?? "";
   const keys = [...body.matchAll(/^ {2}("?[\w$.]+"?)\??:/gm)].map((m) =>
     (m[1] as string).replaceAll('"', ""),
   );
   expect(keys.length).toBeGreaterThan(20);
-  const table = Object.keys((DOCUMENT as { fields: Record<string, Spec> }).fields);
-  expect(keys.filter((k) => !table.includes(k))).toEqual([]);
+  const shape = DOCUMENT_SHAPE.shape as { fields: Record<string, Field> };
+  expect(keys.filter((k) => !(k in shape.fields))).toEqual([]);
 });
 
 test("the base document gives every field a well-typed value", () => {
@@ -413,8 +550,8 @@ test("the base document gives every field a well-typed value", () => {
   }
 });
 
-const CASES = FIELDS.flatMap(({ pointer, kind }) =>
-  WRONG_FOR[kind].map((type) => ({ pointer, kind, type })),
+const CASES = FIELDS.flatMap(({ pointer, kind, rule }) =>
+  WRONG_FOR[kind].map((type) => ({ pointer, kind, rule, type })),
 );
 
 test("the table has every field and wrong type", () => {
@@ -422,40 +559,30 @@ test("the table has every field and wrong type", () => {
   expect({ fields: FIELDS.length, cases: CASES.length }).toEqual({ fields: 248, cases: 1247 });
 });
 
-describe("a wrong-typed value is refused at its pointer", () => {
-  const nullRules = new Map<string, string | undefined>();
-  const nullRule = (pointer: string) => {
-    if (!nullRules.has(pointer)) {
-      const result = toUbl(withValue(pointer, null) as BookkeeDocument, TARGET);
-      nullRules.set(pointer, result.ok ? undefined : at(result, pointer)[0]?.rule);
-    }
-    return nullRules.get(pointer);
-  };
-
-  test.each(CASES)("$pointer ($kind) given a $type", ({ pointer, kind, type }) => {
+describe("a wrong-typed value is refused at its pointer, under its rule", () => {
+  test.each(CASES)("$pointer ($kind) given a $type: $rule", ({ pointer, kind, rule, type }) => {
     const r = refused(withValue(pointer, WRONG[type]));
     const here = at(r, pointer);
     const reason = kind === "decimal" ? "not_a_decimal" : "invalid_value";
-    expect(here.map((x) => x.reason)).toEqual([reason]);
-    const rule = nullRule(pointer);
-    expect(typeof rule).toBe("string");
-    expect(here[0]?.rule).toBe(rule as string);
+    expect(here.map((x) => [x.rule, x.reason])).toEqual([[rule, reason]]);
   });
 });
 
 describe("a schemed value with its value left out is missing at .../value", () => {
-  const PLACES = [
-    "/supplier/tax_id",
-    "/supplier/endpoint",
-    "/supplier/identifiers/0",
-    "/buyer/tax_id",
-    "/buyer/endpoint",
-    "/buyer/identifiers/0",
-    "/delivery/location/id",
-    "/lines/0/barcode",
+  // Each place, its rule, and the term its message names. An electronic
+  // address with no value is no address: ibr-080, ibr-081 fire.
+  const PLACES: [string, string, string][] = [
+    ["/supplier/tax_id", "ibt-031", "ibt-031"],
+    ["/supplier/endpoint", "ibr-081", "ibt-034"],
+    ["/supplier/identifiers/0", "ibt-029", "ibt-029"],
+    ["/buyer/tax_id", "ibt-048", "ibt-048"],
+    ["/buyer/endpoint", "ibr-080", "ibt-049"],
+    ["/buyer/identifiers/0", "ibt-046", "ibt-046"],
+    ["/delivery/location/id", "ibt-071", "ibt-071"],
+    ["/lines/0/barcode", "ibt-157", "ibt-157"],
   ];
-  for (const place of PLACES) {
-    test(place, () => {
+  for (const [place, rule, term] of PLACES) {
+    test(`${place}: ${rule}`, () => {
       const d = base();
       const keys = place.slice(1).split("/");
       let ref = d;
@@ -463,7 +590,10 @@ describe("a schemed value with its value left out is missing at .../value", () =
       expect(typeof ref.value).toBe("string");
       delete ref.value;
       const here = at(refused(d), `${place}/value`);
-      expect(here.map((x) => x.reason)).toEqual(["missing_term"]);
+      expect(here.map((x) => [x.rule, x.reason])).toEqual([[rule, "missing_term"]]);
+      expect(here[0]?.message).toBe(
+        `The value at ${place}/value, which the document types require, (${term}) is missing and can't be derived`,
+      );
     });
   }
 });
