@@ -217,6 +217,28 @@ describe("taxes other than GST are refused (tax_not_gst)", () => {
     expect(toUbl(toJson(taxCurrency).document, TARGET).ok).toBe(true);
   });
 
+  test("a WET withholding tax total toJson kept is refused", () => {
+    const xml = edit(
+      INVOICE,
+      "<cac:TaxTotal>",
+      `<cac:WithholdingTaxTotal><cbc:TaxAmount currencyID="AUD">29.00</cbc:TaxAmount>${WET}</cac:WithholdingTaxTotal><cac:TaxTotal>`,
+    );
+    const { document: doc, report } = toJson(xml);
+    expect(doc.ext?.["org.peppol"]?.unmapped?.map((u) => u.path)).toEqual([
+      "/Invoice/cac:WithholdingTaxTotal[1]",
+    ]);
+    expect(report.warnings).toEqual([]);
+    expect(refused(doc).refusals).toEqual([
+      {
+        rule: "aligned-ibrp-047-aunz",
+        reason: "tax_not_gst",
+        kind: "structural",
+        pointers: ["/ext/org.peppol/unmapped/0"],
+        message: "A kept tax subtotal is WET, not GST: PINT A-NZ invoices carry GST only",
+      },
+    ]);
+  });
+
   test("a WET subtotal inside the GST tax total is refused as not GST", () => {
     const xml = edit(
       edit(
@@ -402,6 +424,8 @@ describe("taxes other than GST are refused (tax_not_gst)", () => {
       { path: "/Invoice/cac:InvoiceLine[1]/cac:TaxTotal[1]/cac:TaxSubtotal[1]", xml: subtotal },
       { path: "/CreditNote/cac:TaxTotal[1]/cac:TaxSubtotal[2]", xml: subtotal },
       { path: "/Invoice/cac:TaxTotal[1]/cac:Foo[1]/cac:TaxSubtotal[1]", xml: subtotal },
+      // A withholding tax total's contents on their own: its parent isn't written.
+      { path: "/Invoice/cac:WithholdingTaxTotal[1]/cac:TaxSubtotal[1]", xml: subtotal },
       { path: "/Invoice/cac:InvoiceLine[9]/cac:Item[1]/cac:ClassifiedTaxCategory[1]", xml: scheme },
       // Written: refused, under the rule the validator fires there.
       { path: "/Invoice/cac:TaxTotal[1]/cac:TaxSubtotal[9]", xml: subtotal, rule: "047" },
@@ -412,6 +436,12 @@ describe("taxes other than GST are refused (tax_not_gst)", () => {
         at: "/taxes/0",
       },
       { path: "/Invoice/cac:TaxTotal[2]", xml: total, rule: "047" },
+      // A whole withholding tax total, as toJson keeps it from received XML.
+      {
+        path: "/Invoice/cac:WithholdingTaxTotal[1]",
+        xml: (id: string) => total(id).replace(/cac:TaxTotal/g, "cac:WithholdingTaxTotal"),
+        rule: "047",
+      },
       { path: "/Invoice/cac:InvoiceLine[1]/cac:TaxTotal[1]", xml: total, rule: "047" },
       { path: "/Invoice/cac:AllowanceCharge[1]/cac:TaxTotal[1]", xml: total, rule: "047" },
       {
