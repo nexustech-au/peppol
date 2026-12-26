@@ -2607,8 +2607,9 @@ export function toUbl(
 
   // --- Electronic addresses, legal ids and countries -------
   // An ABN or NZBN given as an address or identifier is written as given:
-  // one that isn't its digits, or isn't valid, is refused under the rule
-  // that fires, ibr-120 (ABN) or ibr-068 (an NZBN, written as a GLN). Only
+  // one that isn't its digits (outer spaces aside, which the rules trim), or
+  // isn't valid, is refused under the rule that fires, ibr-120 (ABN) or
+  // ibr-068 (an NZBN, written as a GLN). Only
   // what the library builds from them is normalised. A tax id is the GST
   // registration: an NZBN there is refused.
   const partyIds = [
@@ -2641,7 +2642,8 @@ export function toUbl(
       if (!abn && id.scheme !== "NZ:NZBN") continue;
       const digits = abn ? normaliseAbn(id.value) : normaliseNzbn(id.value);
       const valid = digits !== null && (abn ? isValidAbn(digits) : isValidNzbn(digits));
-      if (valid && digits === id.value) continue;
+      // PINT tests the value with its outer spaces trimmed: those pass.
+      if (valid && digits === id.value.trim()) continue;
       refuse(
         abn ? "ibr-120" : "ibr-068",
         "invalid_value",

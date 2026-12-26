@@ -4250,7 +4250,7 @@ describe("the term named where the XSD fails first; ABNs and NZBNs as their digi
           name: "Totara Supplies Limited",
           identifiers: [
             { scheme: "NZ:NZBN", value: "9429 0412 34563" },
-            { scheme: "NZ:NZBN", value: " 9429041234563 ", legal: true },
+            { scheme: "NZ:NZBN", value: "9429 041234563", legal: true },
           ],
           endpoint: { scheme: "NZ:NZBN", value: "9429-0412-34563" },
           address: { country: "NZ" },
@@ -4271,7 +4271,7 @@ describe("the term named where the XSD fails first; ABNs and NZBNs as their digi
       at("ibr-120", "/supplier/identifiers/1/value", "51-824-753-556", "ibt-030"),
       at("ibr-068", "/buyer/endpoint/value", "9429-0412-34563", "ibt-049"),
       at("ibr-068", "/buyer/identifiers/0/value", "9429 0412 34563", "ibt-046"),
-      at("ibr-068", "/buyer/identifiers/1/value", " 9429041234563 ", "ibt-047"),
+      at("ibr-068", "/buyer/identifiers/1/value", "9429 041234563", "ibt-047"),
     ]);
     // Given as its digits: written as given, and nothing recorded.
     const digits = ok(

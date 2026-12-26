@@ -1005,6 +1005,30 @@ describe("written documents the validator passes, at both targets", () => {
     expectPasses(xml);
   });
 
+  test("an ABN or NZBN with only outer spaces is written as given, in every place: PINT trims them", () => {
+    const d = invoice([line("100.00")], [], totalsOf("100.00", "10.00", "110.00"));
+    (d.supplier as Party).identifiers = [
+      { scheme: "AU:ABN", value: " 51824753556" },
+      { scheme: "AU:ABN", value: "51824753556 ", legal: true },
+    ];
+    (d.supplier as { endpoint: unknown }).endpoint = { scheme: "AU:ABN", value: " 51824753556 " };
+    d.buyer = {
+      name: "Totara Supplies Limited",
+      endpoint: { scheme: "NZ:NZBN", value: " 9429041234563 " },
+      identifiers: [
+        { scheme: "NZ:NZBN", value: "9429041234563 " },
+        { scheme: "NZ:NZBN", value: " 9429041234563", legal: true },
+      ],
+      address: { country: "NZ" },
+    };
+    const xml = written(d);
+    for (const given of [" 51824753556 ", " 51824753556<", "51824753556 <", " 9429041234563 "])
+      expect(xml).toContain(given.endsWith("<") ? `>${given}` : `>${given}<`);
+    expect(xml).toContain(">9429041234563 <");
+    expect(xml).toContain("> 9429041234563<");
+    expectPasses(xml);
+  });
+
   test("an NZ buyer's NZBN given with spaces is refused (ibr-068): written as given, it fails", () => {
     const d = invoice([line("100.00")], [], totalsOf("100.00", "10.00", "110.00"));
     d.buyer = {
