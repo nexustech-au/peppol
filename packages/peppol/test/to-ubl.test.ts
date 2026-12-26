@@ -4,8 +4,7 @@
  */
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
-import { checkArithmetic, exactExclusiveOf } from "../src/arithmetic";
-import { type Decimal, format } from "../src/decimal";
+import { checkArithmetic } from "../src/arithmetic";
 import type { BookkeeDocument, PaymentMeans } from "../src/document";
 import { toJson } from "../src/to-json";
 import {
@@ -1412,6 +1411,42 @@ describe("derivations", () => {
     ]);
   });
 
+  test("a value the types require, left out, is refused as missing, never thrown on", () => {
+    const at = (change: (d: Record<string, unknown>) => void) =>
+      refused(doc("payment", (d) => change(d as unknown as Record<string, unknown>))).refusals.map(
+        (x) => [x.rule, x.reason, x.pointers],
+      );
+    const party = (d: Record<string, unknown>, key: string) => d[key] as Record<string, unknown>;
+    expect(at((d) => (party(d, "supplier").tax_id = { scheme: "AU:ABN" }))).toEqual([
+      ["ibt-031", "missing_term", ["/supplier/tax_id/value"]],
+    ]);
+    expect(at((d) => (party(d, "buyer").tax_id = { scheme: "AU:ABN" }))).toEqual([
+      ["ibt-048", "missing_term", ["/buyer/tax_id/value"]],
+    ]);
+    expect(at((d) => (party(d, "supplier").identifiers = [{ scheme: "AU:ABN" }]))).toEqual([
+      ["ibt-029", "missing_term", ["/supplier/identifiers/0/value"]],
+    ]);
+    expect(at((d) => (d.ext = { "org.peppol": { unmapped: [{}] } }))).toEqual([
+      ["type", "missing_term", ["/ext/org.peppol/unmapped/0/path"]],
+      ["type", "missing_term", ["/ext/org.peppol/unmapped/0/xml"]],
+    ]);
+    expect(
+      at((d) => (d.ext = { "org.peppol": { unmapped: [{ path: "/Invoice/cbc:Note" }] } })),
+    ).toEqual([["type", "missing_term", ["/ext/org.peppol/unmapped/0/xml"]]]);
+  });
+
+  test("a document that isn't an object is refused, never thrown on", () => {
+    for (const value of [null, 5, "x", [], true]) {
+      const r = refused(value as never);
+      expect(r.refusals.map((x) => [x.rule, x.reason, x.pointers])).toEqual([
+        ["type", "invalid_value", [""]],
+      ]);
+    }
+    // Options of null are read as none: no target, so it throws as documented.
+    expect(() => toUbl(doc("payment"), null as never)).toThrow(TypeError);
+    expect(refused(null as never, { target: "pint-aunz@1.1.3" }).target).toBe("pint-aunz@1.1.3");
+  });
+
   test("a value outside the types is refused at its pointer, alone, never thrown on", () => {
     const S10 = { category: "GST", rate: "standard", percent: "10" } as const;
     const one = (change: (d: Record<string, unknown>) => void) =>
@@ -1497,6 +1532,33 @@ describe("derivations", () => {
       [(d) => (line(d).unit_code = 5), ["ibt-130", "/lines/0/unit_code"]],
       [(d) => (line(d).unit = 5), ["ibt-130", "/lines/0/unit"]],
       [(d) => (line(d).tax = { ...S10, code: 5 }), ["ibt-151", "/lines/0/tax/code"]],
+      // An entry left out, as an object given directly can have.
+      [(d) => (d.lines as unknown[]).push(undefined), ["ibg-25", "/lines/1"]],
+      [
+        (d) => {
+          // A hole at 0.
+          const lines: unknown[] = [];
+          lines[1] = (d.lines as unknown[])[0];
+          d.lines = lines;
+        },
+        ["ibg-25", "/lines/0"],
+      ],
+      [(d) => (d.allowances_charges = [undefined]), ["ibg-20", "/allowances_charges/0"]],
+      [
+        (d) => (line(d).allowances_charges = [undefined]),
+        ["ibg-27", "/lines/0/allowances_charges/0"],
+      ],
+      [(d) => (d.taxes = [undefined]), ["ibg-23", "/taxes/0"]],
+      [(d) => (d.payment = { means: [undefined] }), ["ibg-16", "/payment/means/0"]],
+      [
+        (d) => ((d.supplier as Record<string, unknown>).identifiers = [undefined]),
+        ["ibt-029", "/supplier/identifiers/0"],
+      ],
+      [(d) => (d.preceding = [undefined]), ["ibg-03", "/preceding/0"]],
+      [
+        (d) => (d.ext = { "org.peppol": { unmapped: [undefined] } }),
+        ["type", "/ext/org.peppol/unmapped/0"],
+      ],
     ] as [(d: Record<string, unknown>) => void, [string, string]][]) {
       const r = refused(one(change));
       expect(r.refusals.map((x) => [x.rule, x.reason, x.pointers])).toEqual([
@@ -1657,7 +1719,8 @@ describe("derivations", () => {
       "aligned-ibrp-051-aunz:arithmetic",
       "aligned-ibrp-s-09-aunz:arithmetic",
     ]);
-    // Too many decimals hides the checks that read the figure, as a bad one does.
+    // Too many decimals hides the checks that read the figure, as a bad one
+    // does. The sum of allowances is missing whatever the amount.
     expect(
       of((d) => {
         d.lines = [L("100.00", S10)] as never;
@@ -1672,7 +1735,7 @@ describe("derivations", () => {
           },
         ];
       }),
-    ).toEqual(["aligned-ibrp-005:too_many_decimals"]);
+    ).toEqual(["aligned-ibrp-005:too_many_decimals", "ibt-107:missing_term"]);
     // A value outside the types hides the checks that read it: no charges
     // to sum, and no breakdown base.
     expect(
@@ -1707,7 +1770,9 @@ describe("derivations", () => {
       "aligned-ibrp-051-aunz:arithmetic",
       "aligned-ibrp-s-09-aunz:arithmetic",
     ]);
-    // A row read as empty, first or last, adds no GST: ibr-co-14 is tested.
+    // A row outside the types, first or last: its GST isn't known, so the
+    // rows' sum (ibr-co-14) isn't tested. A row in its place with GST 1.00
+    // would pass it.
     for (const order of [0, 1])
       expect(
         of((d) => {
@@ -1716,7 +1781,7 @@ describe("derivations", () => {
           d.taxes = (order === 0 ? [null, row] : [row, null]) as never;
           d.totals = { net: "150.00", tax: "15.00", total: "165.00", due: "165.00" };
         }),
-      ).toEqual(["ibg-23:invalid_value", "ibr-co-14:arithmetic"]);
+      ).toEqual(["ibg-23:invalid_value"]);
   });
 
   test("a failed move names ibr-co-10 or ibr-co-13, whichever the unmoved nets fail", () => {
@@ -2166,18 +2231,7 @@ describe("derivations", () => {
     );
   });
 
-  test("GST-exclusive arithmetic", () => {
-    const tax = { category: "GST", rate: "standard", percent: "10" } as const;
-    expect(format(exactExclusiveOf({ units: 1100n, scale: 2 }, tax) as Decimal)).toBe(
-      "10.0000000000",
-    );
-    expect(
-      exactExclusiveOf({ units: 1n, scale: 0 }, { category: "GST", rate: "standard" }),
-    ).toBeUndefined();
-    expect(exactExclusiveOf({ units: 1n, scale: 0 }, undefined)).toBeUndefined();
-    expect(
-      exactExclusiveOf({ units: 5n, scale: 0 }, { category: "GST", rate: "free", percent: "0" }),
-    ).toEqual({ units: 5n, scale: 0 });
+  test("checkArithmetic checks no formula with no terms", () => {
     expect(checkArithmetic({}, [], undefined)).toEqual([]);
   });
 

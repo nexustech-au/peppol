@@ -61,20 +61,6 @@ function samePercent(a: string | undefined, b: string | undefined): boolean {
   return compare(x, y) === 0;
 }
 
-/**
- * The GST-exclusive value of a GST-inclusive amount, unrounded (10
- * decimals): category S at p% gives amount × 100 / (100 + p); Z, E, G and O
- * give the amount. `undefined` when it can't be worked out.
- */
-export function exactExclusiveOf(amount: Decimal, tax: Tax | undefined): Decimal | undefined {
-  const code = categoryCode(tax);
-  if (code !== "S") return code === undefined ? undefined : amount;
-  const percent = dec(tax?.percent);
-  return percent === undefined
-    ? undefined
-    : divide(multiply(amount, HUNDRED), add(HUNDRED, percent), 10);
-}
-
 function sumOf(items: AllowanceCharge[], kind: AllowanceCharge["kind"]): Decimal {
   return sum(
     items
