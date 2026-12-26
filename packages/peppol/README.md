@@ -121,24 +121,24 @@ if (result.ok) {
 }
 ```
 
-| Term                                  | Derived from                                                                                                    |
-| ------------------------------------- | --------------------------------------------------------------------------------------------------------------- |
-| Seller address (ibt-034)              | The supplier's ABN (`0151`), else its NZBN (`0088`) from its identifiers, as its digits.                        |
-| Buyer address (ibt-049)               | The buyer's ABN (`0151`), else its NZBN (`0088`) from its identifiers, as its digits.                           |
-| Legal ids (ibt-030, ibt-047)          | The party's ABN, else its NZBN. PINT A-NZ requires them.                                                        |
-| Seller GST id (ibt-031)               | The ABN's 11 digits plus any 3-digit `AU:GST_BRANCH`. Left out when all is `O`, unless it's the only seller id. |
-| Countries (ibt-040, ibt-055)          | The ABN (AU) or NZBN (NZ) the party is keyed by, when no country is printed. One that differs is refused.       |
-| Payment means (ibt-081 to ibt-083)    | `30` (credit transfer) for an account with an id and no code, or for BPAY; `ZZZ` for a wallet.                  |
-| Note (ibt-022)                        | Several notes, joined with a blank line.                                                                        |
-| Line id (ibt-126)                     | The line's position.                                                                                            |
-| Unit code (ibt-130)                   | The printed unit ("Hrs" is `HUR`), else `EA`.                                                                   |
-| Quantity and price (ibt-129, ibt-146) | A line with neither is 1 (or −1) at its net. A price is the net ÷ the quantity, only where that is exact.       |
-| Base quantity unit (ibt-150)          | The line's unit code.                                                                                           |
-| Line figures                          | The net or GST an item leaves out. See [Line figures](#line-figures).                                           |
-| Tax breakdown (ibt-116 to ibt-118)    | A row for each rate in use that has none printed: the exact sums of its items.                                  |
-| Sums (ibt-106, ibt-107, ibt-108)      | The line nets, the document allowances and the document charges.                                                |
-| Amount due (ibt-115)                  | Total less paid, plus rounding.                                                                                 |
-| Zero rate (ibt-152, ibt-096, ibt-103) | `0` for a Z, E or G item whose code has no percent. An O item's rate of 0 is left out.                          |
+| Term                                  | Derived from                                                                                                                                                                  |
+| ------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Seller address (ibt-034)              | The supplier's ABN (`0151`), else its NZBN (`0088`) from its identifiers, as its digits.                                                                                      |
+| Buyer address (ibt-049)               | The buyer's ABN (`0151`), else its NZBN (`0088`) from its identifiers, as its digits.                                                                                         |
+| Legal ids (ibt-030, ibt-047)          | The party's ABN, else its NZBN. PINT A-NZ requires them.                                                                                                                      |
+| Seller GST id (ibt-031)               | `tax_id.value` as given: the ABN, or the ABN and GST branch as 14 digits. Left out when all is `O`, unless it's the only seller id. An `AU:GST_BRANCH` identifier is refused. |
+| Countries (ibt-040, ibt-055)          | The ABN (AU) or NZBN (NZ) the party is keyed by, when no country is printed. One that differs is refused.                                                                     |
+| Payment means (ibt-081 to ibt-083)    | `30` (credit transfer) for an account with an id and no code, or for BPAY; `ZZZ` for a wallet.                                                                                |
+| Note (ibt-022)                        | Several notes, joined with a blank line.                                                                                                                                      |
+| Line id (ibt-126)                     | The line's position.                                                                                                                                                          |
+| Unit code (ibt-130)                   | The printed unit ("Hrs" is `HUR`), else `EA`.                                                                                                                                 |
+| Quantity and price (ibt-129, ibt-146) | A line with neither is 1 (or −1) at its net. A price is the net ÷ the quantity, only where that is exact.                                                                     |
+| Base quantity unit (ibt-150)          | The line's unit code.                                                                                                                                                         |
+| Line figures                          | The net or GST an item leaves out. See [Line figures](#line-figures).                                                                                                         |
+| Tax breakdown (ibt-116 to ibt-118)    | A row for each rate in use that has none printed: the exact sums of its items.                                                                                                |
+| Sums (ibt-106, ibt-107, ibt-108)      | The line nets, the document allowances and the document charges.                                                                                                              |
+| Amount due (ibt-115)                  | Total less paid, plus rounding.                                                                                                                                               |
+| Zero rate (ibt-152, ibt-096, ibt-103) | `0` for a Z, E or G item whose code has no percent. An O item's rate of 0 is left out.                                                                                        |
 
 The document's number (ibt-001), buyer name (ibt-044), buyer reference (ibt-010) and payment terms are never filled in. Each is refused under the PINT rule that fires without it:
 

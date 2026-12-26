@@ -70,7 +70,8 @@ Changes since 0.2.1.
   - a buyer that would have more than one identifier, its customer account counted (`ibr-sr-16`);
   - a delivery address with no country (`ibr-057`, naming ibt-080);
   - a payment means with nothing to write (no code, account, BPAY or wallet details), at `/payment/means/N`, and a payment reference with no payment means, at `/payment/means` (`missing_term`, ibt-081). 0.2.1 left both out with a `W_NOT_WRITTEN` warning;
-  - a negative unit price (`ibr-027`): a given one at `/lines/N/unit_price`, and one worked out from the net and a given quantity at the net and the quantity. 0.2.1 moved the sign to the quantity; a given quantity is now never rewritten.
+  - a negative unit price (`ibr-027`): a given one at `/lines/N/unit_price`, and one worked out from the net and a given quantity at the net and the quantity. 0.2.1 moved the sign to the quantity; a given quantity is now never rewritten;
+  - an `AU:GST_BRANCH` identifier (`invalid_value`, under ibt-031 or ibt-048): the branch belongs in `tax_id.value`, as the ABN and the branch together (14 digits).
 - **Refused, though 0.2.1 wrote UBL that passed:**
   - a party identifier, an item's standard id or a delivery location id with no `value` (`missing_term`, under its business term). 0.2.1 wrote it without one;
   - an entry left out (`undefined`, or a hole) of the notes, an address's lines, the attachments or the other references (`invalid_value`). 0.2.1 skipped it;
@@ -92,7 +93,7 @@ Each of these was refused by 0.2.1:
 
 ### Also written differently
 
-- The seller's GST identifier (ibt-031) is written as the ABN's 11 digits, with any spaces removed, plus a 3-digit AU:GST_BRANCH when one is given.
+- Each party's GST identifier (ibt-031, ibt-048) is its `tax_id.value` as given: an ABN, or an ABN and its GST branch as 14 digits. 0.2.1 removed spaces and appended an `AU:GST_BRANCH` identifier.
 - When every line and tax breakdown row is O, the seller's GST `PartyTaxScheme` is left out, with a `W_NOT_WRITTEN` warning for `/supplier/tax_id`. It is kept when it is the seller's only identifier, so the UBL meets `ibr-co-26`.
 - The type code given for an `other` document is trimmed before the root is chosen.
 

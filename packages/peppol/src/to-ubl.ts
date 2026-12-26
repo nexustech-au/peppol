@@ -2946,6 +2946,17 @@ export function toUbl(
     [doc.buyer, "/buyer", { endpoint: "ibt-049", id: "ibt-046", legal: "ibt-047", tax: "ibt-048" }],
   ] as const;
   for (const [party, ptr, terms] of partyIds) {
+    const who = ptr === "/buyer" ? "The buyer" : "The seller";
+    // A GST branch is part of the tax id, as given: 14 digits, the ABN and the branch.
+    (party?.identifiers ?? []).forEach((id, i) => {
+      if (id?.scheme === "AU:GST_BRANCH")
+        refuse(
+          terms.tax,
+          "invalid_value",
+          [`${ptr}/identifiers/${i}/scheme`],
+          `${who}'s GST branch belongs in tax_id.value, as the ABN and the branch together (14 digits)`,
+        );
+    });
     if (party?.tax_id?.scheme === "NZ:NZBN")
       refuse(
         terms.tax,
@@ -3641,13 +3652,8 @@ export function toUbl(
         "Only the first legal identifier is written (ibr-100)",
         `${ptr}/identifiers`,
       );
-    // An ABN as its 11 digits, with the GST branch (3 digits) when one is given.
-    const branch = p?.identifiers?.find((id) => id.scheme === "AU:GST_BRANCH")?.value?.trim();
-    const abn = p?.tax_id?.scheme === "AU:ABN" ? normaliseAbn(p.tax_id.value) : null;
-    const given =
-      abn === null
-        ? p?.tax_id?.value
-        : `${abn}${branch !== undefined && /^\d{3}$/.test(branch) ? branch : ""}`;
+    // The tax id is written as given, a GST branch in it included.
+    const given = p?.tax_id?.value;
     // A seller that charges no GST at all (every line, allowance, charge and
     // breakdown row O) is not
     // GST-registered: no GST tax scheme, whether or not an ABN is given. Unless it

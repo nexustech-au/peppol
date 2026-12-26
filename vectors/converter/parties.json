@@ -43,7 +43,7 @@
       "name": "Harbour Office Supplies Pty Ltd",
       "tax_id": {
         "scheme": "AU:ABN",
-        "value": "51824753556"
+        "value": "51824753556001"
       },
       "address": {
         "lines": ["Level 2", "12 Wharf St", "Rear entrance"],
@@ -61,10 +61,6 @@
           "scheme": "AU:ABN",
           "value": "51824753556",
           "legal": true
-        },
-        {
-          "scheme": "AU:GST_BRANCH",
-          "value": "001"
         }
       ],
       "endpoint": {

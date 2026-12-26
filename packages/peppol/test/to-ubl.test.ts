@@ -2544,35 +2544,51 @@ describe("what toUbl writes", () => {
     ]);
   });
 
-  test("the seller's GST identifier is the ABN's 11 digits, with the GST branch when given", () => {
-    const spaced = (branch?: string) =>
+  test("each party's GST identifier is its tax_id as given; a GST branch identifier is refused", () => {
+    const seller = (value: string) =>
       ok(
         doc("payment", (d) => {
-          d.supplier = {
-            ...d.supplier,
-            tax_id: { scheme: "AU:ABN", value: "51 100 000 170" },
-            identifiers: branch === undefined ? [] : [{ scheme: "AU:GST_BRANCH", value: branch }],
-          };
+          d.supplier = { ...d.supplier, tax_id: { scheme: "AU:ABN", value } };
         }),
       );
-    expect(sellerTaxScheme(spaced().xml)).toContain("<cbc:CompanyID>51100000170</cbc:CompanyID>");
-    expect(sellerTaxScheme(spaced("001").xml)).toContain(
+    // Spaced, it is written as given: PINT tests no format here.
+    expect(sellerTaxScheme(seller("51 100 000 170").xml)).toContain(
+      "<cbc:CompanyID>51 100 000 170</cbc:CompanyID>",
+    );
+    // The ABN and its GST branch, as 14 digits.
+    const branch = doc("payment", (d) => {
+      d.supplier = {
+        ...d.supplier,
+        tax_id: { scheme: "AU:ABN", value: "51100000170001" },
+        endpoint: { scheme: "AU:ABN", value: "51100000170" },
+        identifiers: [{ scheme: "AU:ABN", value: "51100000170", legal: true }],
+      };
+    });
+    expect(sellerTaxScheme(ok(branch).xml)).toContain(
       "<cbc:CompanyID>51100000170001</cbc:CompanyID>",
     );
-    expect(sellerTaxScheme(spaced(" 002 ").xml)).toContain(
-      "<cbc:CompanyID>51100000170002</cbc:CompanyID>",
-    );
-    // The buyer's ABN is written as its 11 digits too.
     const buyer = ok(
       doc("payment", (d) => {
-        d.buyer = { ...d.buyer, tax_id: { scheme: "AU:ABN", value: "99 000 000 032" } };
+        d.buyer = { ...d.buyer, tax_id: { scheme: "AU:ABN", value: "89 111 111 111" } };
       }),
     );
-    expect(buyer.xml).toContain("<cbc:CompanyID>99000000032</cbc:CompanyID>");
-    expect(buyer.xml).not.toContain("99 000 000 032");
-    // A branch that is not 3 digits is not appended.
-    expect(sellerTaxScheme(spaced("12").xml)).toContain(
-      "<cbc:CompanyID>51100000170</cbc:CompanyID>",
+    expect(buyer.xml).toContain("<cbc:CompanyID>89 111 111 111</cbc:CompanyID>");
+    // A GST branch goes in tax_id.value: as an identifier, it is refused.
+    const asIdentifier = refused(
+      doc("payment", (d) => {
+        d.supplier = {
+          ...d.supplier,
+          identifiers: [{ scheme: "AU:GST_BRANCH", value: "001" }],
+        };
+        d.buyer = { ...d.buyer, identifiers: [{ scheme: "AU:GST_BRANCH", value: "002" }] };
+      }),
+    );
+    expect(refusalsOf(asIdentifier)).toEqual([
+      ["ibt-031", "invalid_value", ["/supplier/identifiers/0/scheme"]],
+      ["ibt-048", "invalid_value", ["/buyer/identifiers/0/scheme"]],
+    ]);
+    expect(asIdentifier.refusals[0]?.message).toBe(
+      "The seller's GST branch belongs in tax_id.value, as the ABN and the branch together (14 digits)",
     );
   });
 
