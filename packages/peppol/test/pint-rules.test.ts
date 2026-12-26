@@ -4,13 +4,16 @@
  * would-be output (a written document edited to the refused figure) is run
  * through it on 1.1.3 and 1.1.4, to confirm the named rule fires there.
  */
-import { describe, expect, test } from "bun:test";
+import { describe, expect, setDefaultTimeout, test } from "bun:test";
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { AllowanceCharge, BookkeeDocument, Line } from "../src/document";
 import { toUbl } from "../src/to-ubl";
 import { HAVE_ARTEFACTS, VECTORS } from "./helpers";
+
+// Each test runs the validator on several documents, at both targets.
+setDefaultTimeout(120_000);
 
 const REPO = new URL("../../../", import.meta.url).pathname;
 const VALIDATOR = join(REPO, "target/release/peppol-validate");
@@ -481,7 +484,8 @@ describe("issue #42: refused where PINT A-NZ fails", () => {
       "aligned-ibrp-048-aunz",
     ]);
     // An O row given a percent of 0 is written without it, recorded, and
-    // passes; any other percent is refused under 051, which it would fail.
+    // passes. Any other percent contradicts the category: refused at the
+    // row's rate (ibt-119), whether or not 051 would fail it written.
     const O = { category: "GST", rate: "out_of_scope" } as const;
     const oRow = (percent: string) =>
       invoice([line("1000.00", O)], [], totals, [
@@ -497,8 +501,8 @@ describe("issue #42: refused where PINT A-NZ fails", () => {
     ).toEqual([["ibt-119", ""]]);
     expectPasses(r0.xml);
     const r10 = toUbl(oRow("10"), TARGET);
-    expect(r10.ok ? [] : r10.refusals.map((x) => [x.rule, x.pointers])).toEqual([
-      ["aligned-ibrp-051-aunz", ["/taxes/0/percent"]],
+    expect(r10.ok ? [] : r10.refusals.map((x) => [x.rule, x.reason, x.pointers])).toEqual([
+      ["ibt-119", "invalid_value", ["/taxes/0/percent"]],
     ]);
     expectFires(
       edit(
@@ -508,6 +512,53 @@ describe("issue #42: refused where PINT A-NZ fails", () => {
       ),
       ["aligned-ibrp-051-aunz"],
     );
+    // At 0.4% on 100.00 PINT passes it written; it is refused all the same.
+    const small = { net: "100.00", tax: "0.00", total: "100.00", due: "100.00" };
+    const oSmall = toUbl(
+      invoice([line("100.00", O)], [], small, [
+        { ...O, percent: "0.4", base: "100.00", amount: "0.00" },
+      ]),
+      TARGET,
+    );
+    expect(oSmall.ok ? [] : oSmall.refusals.map((x) => [x.rule, x.pointers])).toEqual([
+      ["ibt-119", ["/taxes/0/percent"]],
+    ]);
+    const oSmallXml = written(
+      invoice([line("100.00", O)], [], small, [{ ...O, base: "100.00", amount: "0.00" }]),
+    );
+    expectPasses(
+      edit(
+        oSmallXml,
+        /(<cac:TaxSubtotal>[\s\S]*?<cbc:ID>O<\/cbc:ID>)/,
+        "$1<cbc:Percent>0.4</cbc:Percent>",
+      ),
+    );
+  });
+
+  test("a Z, E or G row with a rate that isn't 0 is refused at it (ibt-119), though PINT passes a small one", () => {
+    const S10 = { category: "GST", rate: "standard", percent: "10" } as const;
+    const totals = { net: "105.00", tax: "10.00", total: "115.00", due: "115.00" };
+    for (const rate of ["free", "input_taxed", "export"] as const) {
+      const ZERO = { category: "GST", rate } as const;
+      const rows = (percent: string) => [
+        { ...S10, base: "100.00", amount: "10.00" },
+        { ...ZERO, percent, base: "5.00", amount: "0.00" },
+      ];
+      const lines = [line("100.00", S10), line("5.00", { ...ZERO, percent: "0" })];
+      const r = toUbl(invoice(lines, [], totals, rows("10")), TARGET);
+      expect(r.ok ? [] : r.refusals.map((x) => [x.rule, x.reason, x.pointers])).toEqual([
+        ["ibt-119", "invalid_value", ["/taxes/1/percent"]],
+      ]);
+      const xml = written(invoice(lines, [], totals, rows("0")));
+      expectPasses(xml);
+      expectPasses(
+        edit(
+          xml,
+          /(<cac:TaxSubtotal>(?:(?!<\/cac:TaxSubtotal>)[\s\S])*?<cbc:TaxableAmount currencyID="AUD">5\.00<\/cbc:TaxableAmount>[\s\S]*?<cbc:Percent>)0(<\/cbc:Percent>)/,
+          "$110$2",
+        ),
+      );
+    }
   });
 
   test("O lines beside a printed Z, E or G row that no item uses (aligned-ibrp-o-11-aunz)", () => {
@@ -572,6 +623,23 @@ describe("issue #42: refused where PINT A-NZ fails", () => {
         both,
         /<cac:TaxSubtotal>(?:(?!<\/cac:TaxSubtotal>)[\s\S])*?<cbc:ID>S<\/cbc:ID>[\s\S]*?<\/cac:TaxSubtotal>/,
         "",
+      ),
+      ["aligned-ibrp-s-01-aunz"],
+    );
+    // An S row beside Z items only: s-01 fails it, as it does S items with no row.
+    const S10 = { category: "GST", rate: "standard", percent: "10" } as const;
+    const unused = [zRow("100.00"), { ...S10, base: "0.00", amount: "0.00" }];
+    expect(refusedRules(invoice([line("100.00", Z0)], [], totals, unused))).toContain(
+      "aligned-ibrp-s-01-aunz",
+    );
+    expectFires(
+      edit(
+        one,
+        /(<\/cac:TaxSubtotal>)/,
+        `$1${subtotal
+          .replace(">100.00<", ">0.00<")
+          .replace("<cbc:ID>Z</cbc:ID>", "<cbc:ID>S</cbc:ID>")
+          .replace(/<cbc:Percent>0<\/cbc:Percent>/, "<cbc:Percent>10</cbc:Percent>")}`,
       ),
       ["aligned-ibrp-s-01-aunz"],
     );

@@ -847,8 +847,8 @@ describe("derivations", () => {
     );
     expect(free.report.derived.find((x) => x.ibt === "ibt-110")?.value).toBe("2.62");
     // Further than a cent a rate (5 cents, or 2.00) is no split the figures
-    // set: ibg-23 at the printed GST, asking for the rows, with no knock-on
-    // ibr-co-14 on rows the library didn't write.
+    // set: ibg-23 at the printed GST, asking for the rows, and ibr-co-14,
+    // which the rows worked from the lines fail.
     for (const [tax, total] of [
       ["2.67", "28.77"],
       ["4.62", "30.72"],
@@ -861,6 +861,7 @@ describe("derivations", () => {
       );
       expect(far.refusals.map((x) => [x.rule, x.reason, x.pointers])).toEqual([
         ["ibg-23", "gst_split_unknown", ["/totals/tax"]],
+        ["ibr-co-14", "arithmetic", ["/totals/tax", "/lines"]],
       ]);
     }
     const fiveCents = refused(
@@ -1452,15 +1453,88 @@ describe("derivations", () => {
       [(d) => (line(d).tax = 5), ["ibt-151", "/lines/0/tax"]],
       [(d) => (line(d).tax = { ...S10, category: 5 }), ["ibt-151", "/lines/0/tax/category"]],
       [(d) => (line(d).tax = { ...S10, rate: [] }), ["ibt-151", "/lines/0/tax/rate"]],
-      [(d) => (line(d).description = 5), ["ibt-153", "/lines/0/description"]],
-      [(d) => (line(d).item = 5), ["ibt-153", "/lines/0/item"]],
+      [(d) => (line(d).description = 5), ["ibt-154", "/lines/0/description"]],
+      [(d) => (line(d).item = 5), ["ibg-31", "/lines/0/item"]],
       [(d) => (line(d).item = { name: 5 }), ["ibt-153", "/lines/0/item/name"]],
       [(d) => (d.totals = 5), ["ibg-22", "/totals"]],
+      [
+        (d) => charge(d, { kind: "x", reason: "F", tax: S10 }),
+        ["ibg-20", "/allowances_charges/0/kind"],
+      ],
+      [
+        (d) => (line(d).allowances_charges = [{ kind: "x", amount: "1.00" }]),
+        ["ibg-27", "/lines/0/allowances_charges/0/kind"],
+      ],
+      // Every other field: the header, parties, references, payment, notes.
+      [(d) => (d.number = 5), ["ibt-001", "/number"]],
+      [(d) => (d.issue_date = 5), ["ibt-002", "/issue_date"]],
+      [(d) => (d.due_date = []), ["ibt-009", "/due_date"]],
+      [(d) => (d.currency = 1), ["ibt-005", "/currency"]],
+      [(d) => (d.notes = "x"), ["ibt-022", "/notes"]],
+      [(d) => (d.notes = [5]), ["ibt-022", "/notes/0"]],
+      [(d) => ((d.supplier as Record<string, unknown>).name = 5), ["ibt-027", "/supplier/name"]],
+      [
+        (d) => ((d.supplier as Record<string, unknown>).address = 5),
+        ["ibg-05", "/supplier/address"],
+      ],
+      [
+        (d) => ((d.supplier as Record<string, unknown>).tax_id = { value: 5 }),
+        ["ibt-031", "/supplier/tax_id/value"],
+      ],
+      [(d) => ((d.buyer as Record<string, unknown>).name = 5), ["ibt-044", "/buyer/name"]],
+      [(d) => ((d.buyer as Record<string, unknown>).address = 5), ["ibg-08", "/buyer/address"]],
+      [(d) => (d.references = 5), ["type", "/references"]],
+      [(d) => (d.references = { purchase_order: 5 }), ["ibt-013", "/references/purchase_order"]],
+      [(d) => (d.payment = 5), ["ibg-16", "/payment"]],
+      [(d) => (d.payment = { terms: 5 }), ["ibt-020", "/payment/terms"]],
+      [(d) => (d.payment = { means: 5 }), ["ibg-16", "/payment/means"]],
+      [(d) => (d.payment = { means: [5] }), ["ibg-16", "/payment/means/0"]],
+      [
+        (d) => (d.payment = { means: [{ code: "30", account: { id: 5 } }] }),
+        ["ibt-084", "/payment/means/0/account/id"],
+      ],
+      [(d) => (line(d).id = 5), ["ibt-126", "/lines/0/id"]],
+      [(d) => (line(d).unit_code = 5), ["ibt-130", "/lines/0/unit_code"]],
+      [(d) => (line(d).unit = 5), ["ibt-130", "/lines/0/unit"]],
+      [(d) => (line(d).tax = { ...S10, code: 5 }), ["ibt-151", "/lines/0/tax/code"]],
     ] as [(d: Record<string, unknown>) => void, [string, string]][]) {
       const r = refused(one(change));
       expect(r.refusals.map((x) => [x.rule, x.reason, x.pointers])).toEqual([
         [expected[0], "invalid_value", [expected[1]]],
       ]);
+    }
+    // Nothing that reads the bad value is refused: a line's net check reads
+    // its allowances, and a party's endpoint and country can come from its
+    // tax id or identifiers.
+    const priced = refused(
+      one((d) => {
+        Object.assign(line(d), {
+          unit_price: "110.00",
+          allowances_charges: [5],
+        });
+      }),
+    );
+    expect(refusalsOf(priced)).toEqual([
+      ["ibg-27", "invalid_value", ["/lines/0/allowances_charges/0"]],
+    ]);
+    for (const [name, change, at] of [
+      [
+        "amount-only-lines",
+        (d: Record<string, unknown>) => ((d.supplier as Record<string, unknown>).tax_id = 5),
+        "/supplier/tax_id",
+      ],
+      [
+        "nz-seller",
+        (d: Record<string, unknown>) =>
+          ((d.supplier as Record<string, unknown>).identifiers = [null]),
+        "/supplier/identifiers/0",
+      ],
+    ] as [string, (d: Record<string, unknown>) => void, string][]) {
+      const r = refused(
+        doc(name, (d) => change(d as unknown as Record<string, unknown>)),
+        vector(name).options,
+      );
+      expect(r.refusals.map((x) => [x.reason, x.pointers])).toEqual([["invalid_value", [at]]]);
     }
     // A figure of the wrong type in the totals is not a decimal.
     for (const key of [
@@ -1520,6 +1594,129 @@ describe("derivations", () => {
       "aligned-ibrp-051-aunz:arithmetic",
       "aligned-ibrp-s-09-aunz:arithmetic",
     ]);
+    const L = (net: string, tax: object, extra = {}) => ({
+      description: "Item",
+      quantity: "1",
+      net,
+      tax,
+      ...extra,
+    });
+    const of = (change: (d: BookkeeDocument) => void) =>
+      refusalsOf(
+        refused(
+          doc("payment", (d) => {
+            delete d.allowances_charges;
+            delete d.taxes;
+            delete d.totals;
+            change(d);
+          }),
+        ),
+      ).map(([rule, reason]) => `${rule}:${reason}`);
+    const Z = { category: "GST", rate: "free", percent: "0" } as const;
+    // A line's price is its own: the sums still run.
+    expect(
+      of((d) => {
+        d.lines = [L("100.00", S10, { unit_price: "1e2" })] as never;
+        d.totals = { net: "99.00" };
+      }),
+    ).toEqual(["decimal:not_a_decimal", "ibr-co-13:arithmetic"]);
+    // A bad GST total beside printed rows: the rows' own checks run.
+    expect(
+      of((d) => {
+        d.lines = [L("100.00", S10)] as never;
+        d.taxes = [{ ...S10, base: "100.00", amount: "12.00" }];
+        d.totals = { tax: "x" };
+      }),
+    ).toEqual([
+      "decimal:not_a_decimal",
+      "aligned-ibrp-051-aunz:arithmetic",
+      "aligned-ibrp-s-09-aunz:arithmetic",
+    ]);
+    // An allowance's base is its own: ibr-co-11 and ibr-co-13 run.
+    expect(
+      of((d) => {
+        d.lines = [L("100.00", S10)] as never;
+        d.allowances_charges = [
+          { kind: "allowance", reason: "D", amount: "10.00", base: "abc", percent: "10", tax: S10 },
+        ];
+        d.totals = { allowances: "11.00" };
+      }),
+    ).toEqual(["decimal:not_a_decimal", "ibr-co-11:arithmetic", "ibr-co-13:arithmetic"]);
+    // A bad Z line hides the line sums and the Z rules, not the S row's.
+    expect(
+      of((d) => {
+        d.lines = [L("1x", Z), L("100.00", S10)] as never;
+        d.taxes = [
+          { ...Z, base: "5.00", amount: "0.00" },
+          { ...S10, base: "100.00", amount: "12.00" },
+        ];
+        d.totals = { lines: "106.00" };
+      }),
+    ).toEqual([
+      "decimal:not_a_decimal",
+      "aligned-ibrp-051-aunz:arithmetic",
+      "aligned-ibrp-s-09-aunz:arithmetic",
+    ]);
+    // Too many decimals hides the checks that read the figure, as a bad one does.
+    expect(
+      of((d) => {
+        d.lines = [L("100.00", S10)] as never;
+        d.allowances_charges = [
+          {
+            kind: "allowance",
+            reason: "D",
+            amount: "12.345",
+            base: "100.00",
+            percent: "10",
+            tax: S10,
+          },
+        ];
+      }),
+    ).toEqual(["aligned-ibrp-005:too_many_decimals"]);
+    // A value outside the types hides the checks that read it: no charges
+    // to sum, and no breakdown base.
+    expect(
+      of((d) => {
+        d.lines = [L("100.00", S10)] as never;
+        (d as { allowances_charges: unknown }).allowances_charges = null;
+        d.taxes = [{ ...S10, base: "110.00", amount: "11.00" }];
+        d.totals = {
+          charges: "10.00",
+          net: "110.00",
+          tax: "11.00",
+          total: "121.00",
+          due: "121.00",
+        };
+      }),
+    ).toEqual(["ibg-20:invalid_value"]);
+    expect(
+      of((d) => {
+        d.lines = [L("100.00", S10)] as never;
+        d.taxes = [{ ...S10, rate: 5, base: "100.00", amount: "10.00" }] as never;
+      }),
+    ).toEqual(["ibt-118:invalid_value"]);
+    // All the totals unreadable: no sum of them is tested.
+    expect(
+      of((d) => {
+        d.lines = [L("100.00", S10)] as never;
+        (d as { totals: unknown }).totals = 5;
+        d.taxes = [{ ...S10, base: "100.00", amount: "12.00" }];
+      }),
+    ).toEqual([
+      "ibg-22:invalid_value",
+      "aligned-ibrp-051-aunz:arithmetic",
+      "aligned-ibrp-s-09-aunz:arithmetic",
+    ]);
+    // A row read as empty, first or last, adds no GST: ibr-co-14 is tested.
+    for (const order of [0, 1])
+      expect(
+        of((d) => {
+          d.lines = [L("100.00", S10), L("50.00", S10)] as never;
+          const row = { ...S10, base: "150.00", amount: "14.00" };
+          d.taxes = (order === 0 ? [null, row] : [row, null]) as never;
+          d.totals = { net: "150.00", tax: "15.00", total: "165.00", due: "165.00" };
+        }),
+      ).toEqual(["ibg-23:invalid_value", "ibr-co-14:arithmetic"]);
   });
 
   test("a failed move names ibr-co-10 or ibr-co-13, whichever the unmoved nets fail", () => {
@@ -1566,6 +1763,16 @@ describe("derivations", () => {
       );
     }
     expect(rules(refused(two({})))).toEqual(["ibg-23:missing_term"]);
+    // A row taken from the total less the net points at the printed figures
+    // it came from, never at a GST total that wasn't printed.
+    for (const [totals, from] of [
+      [{ net: "300.00", total: "341.01" }, ["/totals/total", "/totals/net", "/taxes"]],
+      [{ total: "341.01" }, ["/totals/total", "/lines", "/taxes"]],
+    ] as [object, string[]][])
+      expect(refusalsOf(refused(two(totals)))).toEqual([
+        ["aligned-ibrp-051-aunz", "arithmetic", from],
+        ["aligned-ibrp-s-09-aunz", "arithmetic", from],
+      ]);
   });
 
   test("a rate on an O allowance or charge: 0 is left out, any other is refused", () => {
@@ -1863,7 +2070,11 @@ describe("derivations", () => {
     expect(rowsOf(ok(two("2.62")))).toEqual(["11.05/1.11", "10.05/1.51"]);
     expect(rowsOf(ok(two("2.64")))).toEqual(["11.05/1.12", "10.05/1.52"]);
     const far = refused(two("2.65"));
-    expect(refusalsOf(far)).toEqual([["ibg-23", "gst_split_unknown", ["/totals/tax"]]]);
+    // The rows worked from the lines fail ibr-co-14 too.
+    expect(refusalsOf(far)).toEqual([
+      ["ibg-23", "gst_split_unknown", ["/totals/tax"]],
+      ["ibr-co-14", "arithmetic", ["/totals/tax", "/lines"]],
+    ]);
     // A zero-rated row beside one rate leaves that rate alone: no split.
     const one = ok(
       figuresDoc([{ net: "11.05" }, { net: "5.00", tax: FREE }], { net: "16.05", tax: "1.20" }),

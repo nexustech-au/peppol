@@ -7,13 +7,16 @@
  * (`cargo build --release` at the repo root) and the artefacts are cached.
  *
  */
-import { describe, expect, test } from "bun:test";
+import { describe, expect, setDefaultTimeout, test } from "bun:test";
 import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { BookkeeDocument } from "../src/document";
 import { isIgnorableFailure, type ToUblOptions, type ToUblResult, toUbl } from "../src/to-ubl";
 import { HAVE_ARTEFACTS, VECTORS } from "./helpers";
+
+// The validator runs on every vector at each target.
+setDefaultTimeout(120_000);
 
 const REPO = new URL("../../../", import.meta.url).pathname;
 const VALIDATOR = join(REPO, "target/release/peppol-validate");

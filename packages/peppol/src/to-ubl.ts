@@ -438,6 +438,609 @@ function unsafeStrings(value: unknown, pointer: string, out: string[]): void {
   }
 }
 
+let secondPass = false;
+
+// --- Knock-ons of a bad value ------------------------------------------------
+// A value that isn't a decimal, has too many decimals or is outside the types
+// leaves some figures unknown: each is a token, a total (`total:net`), the
+// rows' amounts (`rows`) or their categories (`rowcat`), or an item's
+// figures by kind and category (`line:S`, `charge:*`). A check that reads an
+// unknown figure isn't run, so it isn't refused.
+
+const TOTAL_KEYS = [
+  "lines",
+  "allowances",
+  "charges",
+  "net",
+  "tax",
+  "total",
+  "paid",
+  "rounding",
+  "due",
+];
+/** What each total, left out, is worked out from. */
+const TOTAL_FROM: Record<string, string[]> = {
+  lines: ["line:*"],
+  allowances: ["allowance:*"],
+  charges: ["charge:*"],
+  net: ["total:lines", "total:allowances", "total:charges", "total:total", "total:tax"],
+  total: ["total:net", "total:tax"],
+  due: ["total:total", "total:paid", "total:rounding"],
+  paid: [],
+  rounding: [],
+};
+/** The totals each check of the totals reads. */
+const RULE_TOTALS: Record<string, string[]> = {
+  "ibr-co-13": ["net", "lines", "allowances", "charges"],
+  "ibr-co-15": ["net", "tax", "total"],
+  "ibr-co-16": ["due", "total", "paid", "rounding"],
+  "ibt-106": ["lines"],
+  "ibt-107": ["allowances"],
+  "ibt-108": ["charges"],
+  "ibt-109": ["net"],
+  "ibt-110": ["tax"],
+  "ibt-112": ["total"],
+  "ibt-113": ["paid"],
+  "ibt-114": ["rounding"],
+  "ibt-115": ["due"],
+};
+const ROW_RULE =
+  /^(ibt-11[6-9]|ibg-23|aligned-ibrp-0(48|51)-aunz|aligned-ibrp-([szego])-0[189]-aunz)$/;
+
+const valueAt = (v: unknown, key: string | number): unknown =>
+  typeof v === "object" && v !== null ? (v as Record<string | number, unknown>)[key] : undefined;
+/** An entry's category code, `*` when it can't be read. */
+const codeAtEntry = (entry: unknown): string => {
+  const tax = valueAt(entry, "tax");
+  const [category, rate, code] = ["category", "rate", "code"].map((k) => valueAt(tax, k));
+  if (typeof category !== "string" || (rate !== undefined && typeof rate !== "string")) return "*";
+  if (code !== undefined && typeof code !== "string") return "*";
+  return categoryCode(tax as Tax) ?? "*";
+};
+
+/** The figures a bad value at `pointer` leaves unknown. */
+function unknownAt(document: unknown, pointer: string): string[] {
+  const keys = pointer.split("/").slice(1);
+  const [list, i, key, sub] = keys;
+  if (list === "totals")
+    return i === undefined ? TOTAL_KEYS.map((k) => `total:${k}`) : [`total:${i}`];
+  if (list === "taxes") {
+    if (i === undefined) return ["rows", "rowcat", "rowbase", "rowentry"];
+    // A row's GST, its category, rate or percent, its base, or the row read
+    // as empty.
+    if (key === "amount") return ["rows"];
+    if (key === "base") return ["rowbase"];
+    return key === undefined ? ["rowentry"] : ["rowcat"];
+  }
+  const figureKey =
+    key === undefined ||
+    key === "net" ||
+    key === "amount" ||
+    key === "total" ||
+    key === "kind" ||
+    (key === "tax" && sub !== "code") ||
+    key === "allowances_charges";
+  if (list === "lines") {
+    if (i === undefined) return ["line:*"];
+    // A line's own allowances and charges are in its net, not in the totals.
+    if (!figureKey || key === "allowances_charges") return [];
+    const entry = valueAt(valueAt(document, "lines"), Number(i));
+    const known = key === "tax" && (sub === undefined || sub === "category" || sub === "rate");
+    return [`line:${key === undefined || known ? "*" : codeAtEntry(entry)}`];
+  }
+  if (list === "allowances_charges") {
+    if (i === undefined) return ["allowance:*", "charge:*"];
+    if (!figureKey) return [];
+    const entry = valueAt(valueAt(document, "allowances_charges"), Number(i));
+    const kind = valueAt(entry, "kind");
+    const kinds =
+      key !== "kind" && (kind === "allowance" || kind === "charge")
+        ? [kind]
+        : ["allowance", "charge"];
+    const known = key === "tax" && (sub === undefined || sub === "category" || sub === "rate");
+    const code = key === undefined || known ? "*" : codeAtEntry(entry);
+    return kinds.map((k) => `${k}:${code}`);
+  }
+  return [];
+}
+
+/** Whether a figure a check reads, `want`, is the unknown one, `token`. */
+function sameFigure(want: string, token: string): boolean {
+  const [wk, wc] = want.split(":");
+  const [tk, tc] = token.split(":");
+  const kind =
+    wk === tk || (wk === "item" && ["line", "allowance", "charge"].includes(tk as string));
+  return kind && (wc === tc || wc === "*" || tc === "*");
+}
+
+/**
+ * Whether `refusal` follows from the bad values at `bad` alone: it points at
+ * one, or at an item with one in its figures, or its check reads a figure one
+ * leaves unknown.
+ */
+function knockOn(document: unknown, bad: readonly string[]): (refusal: RefusalEntry) => boolean {
+  const tokens = bad.flatMap((pointer) => unknownAt(document, pointer));
+  // An item with a bad figure, tax or entry is the bad one's: its own checks
+  // are out too. Its price, quantity, base or allowance percent are its own.
+  const items = bad.flatMap((b) => {
+    if (/\/(unit_price|quantity|base_quantity|unit|unit_code|id|description|period)(\/|$)/.test(b))
+      return [];
+    if (/^\/(lines\/\d+\/)?allowances_charges\/\d+\/(base|percent|reason|reason_code)$/.test(b))
+      return [];
+    const m = /^(\/lines\/\d+(?:\/allowances_charges\/\d+)?|\/allowances_charges\/\d+)(\/|$)/.exec(
+      b,
+    );
+    return m === null ? [] : [m[1] as string];
+  });
+  // A line with no description has no item name, and a tax with no category
+  // or rate, none at all.
+  const covers = bad.flatMap((b) => {
+    // A party's endpoint and country can come from its tax id or identifiers.
+    const party = /^(\/(?:supplier|buyer))\/(?:tax_id|identifiers)(\/|$)/.exec(b)?.[1];
+    if (party !== undefined) return [`${party}/endpoint`, `${party}/address/country`];
+    const m = /^(.*)\/(?:tax\/(?:category|rate)|description)$/.exec(b);
+    return m === null ? [] : [b.endsWith("/description") ? `${m[1]}/item` : `${m[1]}/tax`];
+  });
+  // A line's net is its quantity × price ÷ base quantity, less its allowances
+  // and plus its charges (aligned-ibrp-053).
+  const netFrom = new Set(
+    bad.flatMap(
+      (b) => /^(\/lines\/\d+)\/(?:base_quantity|allowances_charges)(\/|$)/.exec(b)?.[1] ?? [],
+    ),
+  );
+  const at = [...bad, ...items, ...covers];
+  const collection = /^\/(lines|taxes|allowances_charges|totals)$|\/allowances_charges$/;
+  const about = (pointer: string) =>
+    at.some(
+      (b) =>
+        pointer === b ||
+        pointer.startsWith(`${b}/`) ||
+        (b.startsWith(`${pointer}/`) && !collection.test(pointer)),
+    );
+  const totals = valueAt(document, "totals");
+  const rows = valueAt(document, "taxes");
+  const printedRows = Array.isArray(rows) && rows.length > 0;
+  // The rows come from the GST total too when one has no GST or none is printed.
+  const rowsFromTax =
+    !printedRows || (rows as unknown[]).some((row) => valueAt(row, "amount") === undefined);
+  const expand = (figures: string[]): string[] => {
+    const out = new Set<string>();
+    const add = (figure: string) => {
+      if (out.has(figure)) return;
+      out.add(figure);
+      const name = /^total:(.*)$/.exec(figure)?.[1];
+      if (name === undefined || valueAt(totals, name) !== undefined) return;
+      const from =
+        name === "tax"
+          ? [...(printedRows ? ["rows"] : ["item:*"]), "total:total", "total:net"]
+          : (TOTAL_FROM[name] as string[]);
+      for (const f of from) add(f);
+    };
+    for (const f of figures) add(f);
+    return [...out];
+  };
+  const reads = (refusal: RefusalEntry): string[] => {
+    const rule = refusal.rule;
+    // A GST label with no amount reads no figure.
+    if (refusal.reason === "gst_amount_unread") return [];
+    if (rule === "ibr-co-10") return ["line:*"];
+    if (rule === "ibr-co-11") return ["allowance:*"];
+    if (rule === "ibr-co-12") return ["charge:*"];
+    // The rows' categories and rates decide which rows are added.
+    if (rule === "ibr-co-14")
+      return expand(["total:tax", ...(printedRows ? ["rows", "rowcat"] : ["item:*"])]);
+    const of = RULE_TOTALS[rule];
+    if (of !== undefined) return expand(of.map((k) => `total:${k}`));
+    const row = ROW_RULE.exec(rule);
+    if (row === null) return [];
+    // A row's rule reads its category's items and rows: the category from
+    // the rule, else from the row it points at.
+    const k = refusal.pointers
+      .map((p) => /^\/taxes\/(\d+)/.exec(p)?.[1])
+      .find((x) => x !== undefined);
+    const code =
+      row[3]?.toUpperCase() ??
+      (k !== undefined && Array.isArray(rows) ? categoryOfRow(rows[Number(k)]) : "*");
+    return [
+      `item:${code}`,
+      "rows",
+      "rowcat",
+      "rowbase",
+      "rowentry",
+      ...(rowsFromTax ? expand(["total:tax"]) : []),
+    ];
+  };
+  return (refusal) =>
+    refusal.pointers.some(about) ||
+    (refusal.rule === "aligned-ibrp-053" &&
+      refusal.pointers.some((p) => netFrom.has(/^\/lines\/\d+/.exec(p)?.[0] ?? ""))) ||
+    reads(refusal).some((want) => tokens.some((token) => sameFigure(want, token)));
+}
+
+const categoryOfRow = (row: unknown): string => codeAtEntry({ tax: row });
+
+/** The refusals of the document with the figures at `bad` left out. */
+function withoutFigures(
+  document: BookkeeDocument,
+  bad: readonly string[],
+  options: ToUblOptions,
+): RefusalEntry[] {
+  const clean = structuredClone(document) as unknown as Record<string, unknown>;
+  for (const pointer of bad) {
+    const keys = pointer.split("/").slice(1);
+    let at: unknown = clean;
+    for (const key of keys.slice(0, -1)) at = valueAt(at, key);
+    if (typeof at === "object" && at !== null)
+      delete (at as Record<string, unknown>)[keys.at(-1) as string];
+  }
+  secondPass = true;
+  try {
+    const result = toUbl(clean as unknown as BookkeeDocument, options);
+    return result.ok ? [] : result.refusals;
+  } finally {
+    secondPass = false;
+  }
+}
+
+// --- The document's types, for values outside them ------------------------------
+// Each field's shape, and the business term a value outside it is refused
+// under. A decimal is checked as one later (not_a_decimal); `any` is not
+// checked.
+type Shape =
+  | "string"
+  | "decimal"
+  | "boolean"
+  | "any"
+  | { oneOf: readonly string[] }
+  | { list: Field | ((entry: Record<string, unknown>) => Field) }
+  | { fields: Readonly<Record<string, Field>> };
+interface Field {
+  term: string;
+  shape: Shape;
+  /** A field the types require: a bad value is read as blank, not absent. */
+  required?: boolean;
+}
+const field = (term: string, shape: Shape): Field => ({ term, shape });
+const text = (term: string) => field(term, "string");
+const needed = (term: string): Field => ({ term, shape: "string", required: true });
+const figure = (term: string) => field(term, "decimal");
+const schemed = (term: string) =>
+  field(term, { fields: { scheme: text(term), value: needed(term) } });
+const period = (group: string, start: string, end: string) =>
+  field(group, { fields: { start: text(start), end: text(end) } });
+const address = (
+  group: string,
+  line: string,
+  city: string,
+  post: string,
+  region: string,
+  country: string,
+) =>
+  field(group, {
+    fields: {
+      lines: field(line, { list: text(line) }),
+      locality: text(city),
+      region: text(region),
+      postcode: text(post),
+      country: text(country),
+    },
+  });
+const party = (
+  group: string,
+  [name, taxId, ids, endpoint]: readonly string[],
+  addr: Field,
+  [contact, contactName, phone, email]: readonly string[],
+) =>
+  field(group, {
+    fields: {
+      name: text(name as string),
+      tax_id: schemed(taxId as string),
+      identifiers: field(ids as string, {
+        list: field(ids as string, {
+          fields: {
+            scheme: text(ids as string),
+            value: needed(ids as string),
+            legal: field(ids as string, "boolean"),
+          },
+        }),
+      }),
+      endpoint: schemed(endpoint as string),
+      address: addr,
+      contact: field(contact as string, {
+        fields: {
+          name: text(contactName as string),
+          phone: text(phone as string),
+          email: text(email as string),
+        },
+      }),
+    },
+  });
+const taxShape = (category: string, percent: string) =>
+  field(category, {
+    fields: {
+      category: text(category),
+      rate: text(category),
+      code: text(category),
+      percent: figure(percent),
+      amount: figure(category),
+    },
+  });
+// An allowance or charge, by its kind: [group, reason, reason code, amount,
+// base, percent, tax category, tax rate].
+const acField = (terms: readonly string[]) => {
+  const [group, reason, code, amount, base, percent, category, rate] = terms as string[];
+  return field(group as string, {
+    fields: {
+      kind: field(group as string, { oneOf: ["allowance", "charge"] }),
+      reason: text(reason as string),
+      reason_code: text(code as string),
+      amount: figure(amount as string),
+      base: figure(base as string),
+      percent: figure(percent as string),
+      tax: taxShape(category as string, rate as string),
+      total: figure(group as string),
+    },
+  });
+};
+const DOCUMENT_ALLOWANCE = acField([
+  "ibg-20",
+  "ibt-097",
+  "ibt-098",
+  "ibt-092",
+  "ibt-093",
+  "ibt-094",
+  "ibt-095",
+  "ibt-096",
+]);
+const DOCUMENT_CHARGE = acField([
+  "ibg-21",
+  "ibt-104",
+  "ibt-105",
+  "ibt-099",
+  "ibt-100",
+  "ibt-101",
+  "ibt-102",
+  "ibt-103",
+]);
+const LINE_ALLOWANCE = acField([
+  "ibg-27",
+  "ibt-139",
+  "ibt-140",
+  "ibt-136",
+  "ibt-137",
+  "ibt-138",
+  "ibt-151",
+  "ibt-152",
+]);
+const LINE_CHARGE = acField([
+  "ibg-28",
+  "ibt-144",
+  "ibt-145",
+  "ibt-141",
+  "ibt-142",
+  "ibt-143",
+  "ibt-151",
+  "ibt-152",
+]);
+const byKind = (allowance: Field, charge: Field) => (entry: Record<string, unknown>) =>
+  entry.kind === "charge" ? charge : allowance;
+const DOCUMENT_SHAPE: Field = field("type", {
+  fields: {
+    $schema: text("type"),
+    bookkee: text("type"),
+    id: text("ibt-001"),
+    type: text("ibt-003"),
+    currency: text("ibt-005"),
+    number: text("ibt-001"),
+    issue_date: text("ibt-002"),
+    due_date: text("ibt-009"),
+    period: period("ibg-14", "ibt-073", "ibt-074"),
+    supplier: party(
+      "ibg-04",
+      ["ibt-027", "ibt-031", "ibt-029", "ibt-034"],
+      address("ibg-05", "ibt-035", "ibt-037", "ibt-038", "ibt-039", "ibt-040"),
+      ["ibg-06", "ibt-041", "ibt-042", "ibt-043"],
+    ),
+    buyer: party(
+      "ibg-07",
+      ["ibt-044", "ibt-048", "ibt-046", "ibt-049"],
+      address("ibg-08", "ibt-050", "ibt-052", "ibt-053", "ibt-054", "ibt-055"),
+      ["ibg-09", "ibt-056", "ibt-057", "ibt-058"],
+    ),
+    references: field("type", {
+      fields: {
+        purchase_order: text("ibt-013"),
+        sales_order: text("ibt-014"),
+        buyer_reference: text("ibt-010"),
+        contract: text("ibt-012"),
+        project: text("ibt-011"),
+        despatch: text("ibt-016"),
+        receipt: text("ibt-015"),
+        tender: text("ibt-017"),
+        customer_account: text("ibt-046"),
+        others: field("type", {
+          list: field("type", { fields: { label: needed("type"), value: needed("type") } }),
+        }),
+      },
+    }),
+    delivery: field("ibg-13", {
+      fields: {
+        date: text("ibt-072"),
+        location: field("ibg-13", {
+          fields: {
+            id: schemed("ibt-071"),
+            address: address("ibg-15", "ibt-075", "ibt-077", "ibt-078", "ibt-079", "ibt-080"),
+          },
+        }),
+        party_name: text("ibt-070"),
+      },
+    }),
+    lines: field("ibg-25", {
+      list: field("ibg-25", {
+        fields: {
+          id: text("ibt-126"),
+          description: text("ibt-154"),
+          item: field("ibg-31", {
+            fields: {
+              name: text("ibt-153"),
+              seller_id: text("ibt-155"),
+              buyer_id: text("ibt-156"),
+              standard_id: schemed("ibt-157"),
+              origin_country: text("ibt-159"),
+            },
+          }),
+          order_line_ref: text("ibt-132"),
+          quantity: figure("ibt-129"),
+          unit: text("ibt-130"),
+          unit_code: text("ibt-130"),
+          unit_price: figure("ibt-146"),
+          base_quantity: figure("ibt-149"),
+          base_unit_code: text("ibt-150"),
+          allowances_charges: field("ibg-27", { list: byKind(LINE_ALLOWANCE, LINE_CHARGE) }),
+          tax: taxShape("ibt-151", "ibt-152"),
+          net: figure("ibt-131"),
+          total: figure("ibg-25"),
+          period: period("ibg-26", "ibt-134", "ibt-135"),
+        },
+      }),
+    }),
+    allowances_charges: field("ibg-20", { list: byKind(DOCUMENT_ALLOWANCE, DOCUMENT_CHARGE) }),
+    taxes: field("ibg-23", {
+      list: field("ibg-23", {
+        fields: {
+          category: text("ibt-118"),
+          rate: text("ibt-118"),
+          code: text("ibt-118"),
+          percent: figure("ibt-119"),
+          base: figure("ibt-116"),
+          amount: figure("ibt-117"),
+        },
+      }),
+    }),
+    totals: field("ibg-22", {
+      fields: Object.fromEntries([
+        ...MONEY_TOTALS.map((k) => [k, figure("ibg-22")]),
+        ["converted", field("ibg-22", "any")],
+      ]),
+    }),
+    payment: field("ibg-16", {
+      fields: {
+        terms: text("ibt-020"),
+        reference: text("ibt-083"),
+        means: field("ibg-16", {
+          list: field("ibg-16", {
+            fields: {
+              code: text("ibt-081"),
+              account: field("ibg-17", {
+                fields: {
+                  scheme: text("ibt-084"),
+                  branch: text("ibt-086"),
+                  id: needed("ibt-084"),
+                  name: text("ibt-085"),
+                },
+              }),
+              bpay: field("ibg-16", {
+                fields: { biller_code: needed("ibt-084"), crn: text("ibt-083") },
+              }),
+            },
+          }),
+        }),
+      },
+    }),
+    preceding: field("ibg-03", {
+      list: field("ibg-03", {
+        fields: { number: text("ibt-025"), issue_date: text("ibt-026"), id: text("ibt-025") },
+      }),
+    }),
+    notes: field("ibt-022", { list: text("ibt-022") }),
+    attachments: field("ibg-24", {
+      list: field("ibg-24", {
+        fields: {
+          role: needed("ibg-24"),
+          media_type: needed("ibg-24"),
+          sha256: text("ibg-24"),
+          name: text("ibg-24"),
+          render_layout: text("ibg-24"),
+        },
+      }),
+    }),
+    bookkeeping: field("type", "any"),
+    evidence: field("type", "any"),
+    ext: field("type", {
+      fields: {
+        "org.peppol": field("type", {
+          fields: {
+            customizationId: text("ibt-024"),
+            profileId: text("ibt-023"),
+            typeCode: text("ibt-003"),
+            selfBilling: field("ibt-003", "boolean"),
+            unmapped: field("type", {
+              list: field("type", { fields: { path: needed("type"), xml: needed("type") } }),
+            }),
+          },
+        }),
+      },
+    }),
+  },
+});
+
+/**
+ * The value read as `shape`: one outside it is passed to `bad` and read as
+ * absent, or a list entry as an empty one, so the others keep their pointers.
+ */
+function shaped(
+  value: unknown,
+  spec: Field,
+  pointer: string,
+  bad: (pointer: string, term: string) => void,
+  entry = false,
+): unknown {
+  if (value === undefined) return undefined;
+  const { shape, term } = spec;
+  const isObject = typeof value === "object" && value !== null && !Array.isArray(value);
+  const fail = () => {
+    bad(pointer, term);
+    return entry ? (typeof shape === "object" && "fields" in shape ? {} : "") : undefined;
+  };
+  if (shape === "any" || shape === "decimal") return value;
+  if (shape === "string") return typeof value === "string" ? value : fail();
+  if (shape === "boolean") return typeof value === "boolean" ? value : fail();
+  if ("oneOf" in shape)
+    return typeof value === "string" && shape.oneOf.includes(value) ? value : fail();
+  if ("list" in shape) {
+    if (!Array.isArray(value)) return fail();
+    let changed = false;
+    const out = value.map((x, i) => {
+      const of =
+        typeof shape.list === "function"
+          ? shape.list(typeof x === "object" && x !== null ? (x as Record<string, unknown>) : {})
+          : shape.list;
+      const y = shaped(x, of, `${pointer}/${i}`, bad, true);
+      changed ||= y !== x;
+      return y;
+    });
+    return changed ? out : value;
+  }
+  if (!isObject) return fail();
+  const record = value as Record<string, unknown>;
+  let out: Record<string, unknown> | undefined;
+  for (const [key, of] of Object.entries(shape.fields)) {
+    if (!(key in record)) continue;
+    const y = shaped(
+      record[key],
+      of,
+      `${pointer}/${key.replaceAll("~", "~0").replaceAll("/", "~1")}`,
+      bad,
+    );
+    if (y === record[key]) continue;
+    out ??= { ...record };
+    if (y === undefined && of.required) out[key] = "";
+    else if (y === undefined) delete out[key];
+    else out[key] = y;
+  }
+  return out ?? value;
+}
+
 /**
  * Convert a Bookkee JSON document to PINT A-NZ UBL 2.1, or refuse.
  *
@@ -452,95 +1055,6 @@ function unsafeStrings(value: unknown, pointer: string, out: string[]): void {
  * clock, no network. Pass `target`, or `conversionDate` to pick the version
  * mandatory that day.
  */
-let secondPass = false;
-
-/** The totals and what each, left out, is worked out from. */
-const WORKED_FROM: Record<string, string[]> = {
-  lines: ["items"],
-  net: ["items", "lines", "allowances", "charges", "total", "tax"],
-  tax: ["rows", "items", "total", "net"],
-  total: ["net", "tax"],
-  due: ["total", "paid", "rounding"],
-};
-/** The figures each sum rule tests; any other sum rule tests them all. */
-const SUM_INPUTS: Record<string, string[]> = {
-  "ibr-co-10": ["lines", "items"],
-  "ibr-co-11": ["allowances", "items"],
-  "ibr-co-12": ["charges", "items"],
-  "ibr-co-13": ["net", "lines", "allowances", "charges", "items"],
-  "ibr-co-14": ["tax", "rows", "items"],
-  "ibr-co-15": ["net", "tax", "total"],
-  "ibr-co-16": ["due", "total", "paid", "rounding"],
-};
-// The breakdown rules test the rows and the items, and the GST total when
-// the rows come from it; the other sum rules all the GST-exclusive figures.
-const ROW_FIGURES = ["items", "rows", "tax"];
-const ROW_RULE =
-  /^(ibt-11[67]|ibg-23|aligned-ibrp-0(48|51)-aunz|aligned-ibrp-[szego]-0[189]-aunz)$/;
-const OTHER_FIGURES = ["items", "rows", "lines", "allowances", "charges", "net", "tax", "total"];
-const SUM_RULE =
-  /^(ibr-co-1[0-6]|ibt-1(0[6-9]|1[0-7])|ibg-23|aligned-ibrp-0(48|51)-aunz|aligned-ibrp-[szego]-0[189]-aunz)$/;
-
-/**
- * The refusals of a document whose figures at `bad` aren't decimals, from
- * the checks that use none of them: run on the document without them.
- */
-function independentOf(
-  document: BookkeeDocument,
-  bad: readonly string[],
-  options: ToUblOptions,
-): RefusalEntry[] {
-  const clean = structuredClone(document) as unknown as Record<string, unknown>;
-  const badFigures = new Set<string>();
-  for (const pointer of bad) {
-    const keys = pointer.split("/").slice(1);
-    let at: unknown = clean;
-    for (const key of keys.slice(0, -1)) at = (at as Record<string, unknown> | undefined)?.[key];
-    if (typeof at === "object" && at !== null)
-      delete (at as Record<string, unknown>)[keys.at(-1) as string];
-    if (keys[0] === "totals") badFigures.add(keys[1] as string);
-    else if (keys[0] === "taxes") badFigures.add("rows");
-    else if (!/\/(unit_price|quantity|base_quantity)$/.test(pointer)) badFigures.add("items");
-  }
-  const printed = (document.totals ?? {}) as Record<string, unknown>;
-  const uses = (rule: string): Set<string> => {
-    const out = new Set<string>();
-    const add = (figure: string) => {
-      if (out.has(figure)) return;
-      out.add(figure);
-      if (printed[figure] === undefined) for (const from of WORKED_FROM[figure] ?? []) add(from);
-    };
-    for (const figure of SUM_INPUTS[rule] ?? (ROW_RULE.test(rule) ? ROW_FIGURES : OTHER_FIGURES))
-      add(figure);
-    return out;
-  };
-  let result: ToUblResult | Refusal;
-  secondPass = true;
-  try {
-    result = toUbl(clean as unknown as BookkeeDocument, options);
-  } finally {
-    secondPass = false;
-  }
-  if (result.ok) return [];
-  // An item with a bad figure is the bad one's: its own checks are out too.
-  const items = bad
-    .filter((b) => !/\/(unit_price|quantity|base_quantity)$/.test(b))
-    .map(
-      (b) =>
-        /^(\/lines\/\d+(?:\/allowances_charges\/\d+)?|\/allowances_charges\/\d+)\//.exec(b)?.[1],
-    )
-    .filter((b): b is string => b !== undefined);
-  const about = (pointer: string) =>
-    [...bad, ...items].some(
-      (b) => pointer === b || pointer.startsWith(`${b}/`) || b.startsWith(`${pointer}/`),
-    );
-  return result.refusals.filter(
-    (r) =>
-      !r.pointers.some(about) &&
-      !(SUM_RULE.test(r.rule) && [...uses(r.rule)].some((figure) => badFigures.has(figure))),
-  );
-}
-
 export function toUbl(
   document: BookkeeDocument,
   options: ToUblOptions = {},
@@ -643,135 +1157,23 @@ export function toUbl(
   }
 
   // A value outside the types (null, or a list, object or string of the wrong
-  // kind) is refused at its pointer (invalid_value) and read as absent, or a
-  // list entry as an empty one so the other entries keep their pointers.
-  // Nothing else is refused for it alone.
-  const shapeBad: string[] = [];
-  // The pointers whose refusals follow from a bad value alone.
-  const shapeCovered: string[] = [];
+  // kind, or a kind outside its two) is refused at its pointer
+  // (invalid_value) and read as absent, or a list entry as an empty one so the
+  // other entries keep their pointers. Nothing else is refused for it alone.
   const shapeRefusals = new Set<RefusalEntry>();
-  const rawAcs = (doc as { allowances_charges?: unknown }).allowances_charges;
-  const kindAt = (i: string) =>
-    Array.isArray(rawAcs) && (rawAcs[Number(i)] as { kind?: unknown } | null)?.kind === "charge"
-      ? "charge"
-      : "allowance";
-  // The business term the value belongs to.
-  const termAt = (pointer: string): string => {
-    let m = /^\/lines\/\d+\/allowances_charges(?:\/\d+)?(\/[a-z_]+)?/.exec(pointer);
-    if (m) return m[1] === undefined ? "ibg-27" : "ibt-151";
-    m = /^\/lines(?:\/\d+)?(\/[a-z_]+)?/.exec(pointer);
-    if (m) return m[1] === undefined ? "ibg-25" : m[1] === "/tax" ? "ibt-151" : "ibt-153";
-    m = /^\/allowances_charges(?:\/(\d+))?(\/[a-z_]+)?/.exec(pointer);
-    if (m) {
-      const charge = m[1] !== undefined && kindAt(m[1]) === "charge";
-      if (m[2] === "/tax") return charge ? "ibt-102" : "ibt-095";
-      if (m[2] === "/reason" || m[2] === "/reason_code") return charge ? "ibt-104" : "ibt-097";
-      return charge ? "ibg-21" : "ibg-20";
-    }
-    if (pointer.startsWith("/taxes")) return /^\/taxes\/\d+\//.test(pointer) ? "ibt-118" : "ibg-23";
-    return "ibg-22";
-  };
-  const badShape = (pointer: string, what: string) => {
-    shapeBad.push(pointer);
-    shapeCovered.push(pointer);
-    // A tax with no category or rate has none; a line with no description,
-    // no item name.
-    const m = /^(.*)\/(?:tax\/(?:category|rate)|description)$/.exec(pointer);
-    if (m) shapeCovered.push(pointer.endsWith("/description") ? `${m[1]}/item` : `${m[1]}/tax`);
+  // Rows read as empty: no GST of theirs is summed.
+  const absentRows = new Set<number>();
+  doc = shaped(document, DOCUMENT_SHAPE, "", (pointer, term) => {
+    const row = /^\/taxes\/(\d+)$/.exec(pointer)?.[1];
+    if (row !== undefined) absentRows.add(Number(row));
     refuse(
-      termAt(pointer),
+      term,
       "invalid_value",
       [pointer],
-      `${what} isn't a value the document types allow`,
+      `The value at ${pointer} isn't one the document types allow`,
     );
     shapeRefusals.add(refusals[refusals.length - 1] as RefusalEntry);
-  };
-  const isObject = (v: unknown): v is Record<string, unknown> =>
-    typeof v === "object" && v !== null && !Array.isArray(v);
-  const objectOr = <T>(v: unknown, pointer: string, what: string): T | undefined => {
-    if (v === undefined) return undefined;
-    if (isObject(v)) return v as T;
-    badShape(pointer, what);
-    return undefined;
-  };
-  const listOf = <T>(
-    v: unknown,
-    pointer: string,
-    what: string,
-    entry: (x: Record<string, unknown>, at: string) => T,
-  ): T[] | undefined => {
-    if (v === undefined) return undefined;
-    if (!Array.isArray(v)) {
-      badShape(pointer, what);
-      return undefined;
-    }
-    return v.map((x, i) => {
-      const at = `${pointer}/${i}`;
-      if (isObject(x)) return entry(x, at);
-      badShape(at, `${what}: entry ${i + 1}`);
-      return entry({}, at);
-    });
-  };
-  const strings = (x: Record<string, unknown>, at: string, keys: readonly string[]) => {
-    let out = x;
-    for (const key of keys) {
-      if (out[key] !== undefined && typeof out[key] !== "string") {
-        badShape(`${at}/${key}`, `The ${key.replace("_", " ")}`);
-        const { [key]: _drop, ...rest } = out;
-        out = rest;
-      }
-    }
-    return out;
-  };
-  const taxOf = (x: Record<string, unknown>, at: string) => {
-    if (!("tax" in x)) return x;
-    const tax = objectOr<Record<string, unknown>>(x.tax, `${at}/tax`, "The tax");
-    const { tax: _drop, ...rest } = x;
-    return tax === undefined
-      ? rest
-      : { ...rest, tax: strings(tax, `${at}/tax`, ["category", "rate"]) };
-  };
-  const acShape = (x: Record<string, unknown>, at: string) =>
-    taxOf(strings(x, at, ["kind", "reason", "reason_code"]), at);
-  {
-    const raw = doc as unknown as Record<string, unknown>;
-    const lines = listOf(raw.lines, "/lines", "The lines", (x, at) => {
-      let line = taxOf(strings(x, at, ["description"]), at);
-      if ("item" in line) {
-        const item = objectOr<Record<string, unknown>>(line.item, `${at}/item`, "The item");
-        const { item: _drop, ...rest } = line;
-        line = item === undefined ? rest : { ...rest, item: strings(item, `${at}/item`, ["name"]) };
-      }
-      const acs = listOf(
-        line.allowances_charges,
-        `${at}/allowances_charges`,
-        "The line's allowances and charges",
-        acShape,
-      );
-      const { allowances_charges: _drop, ...rest } = line;
-      return acs === undefined ? rest : { ...rest, allowances_charges: acs };
-    });
-    const acs = listOf(
-      raw.allowances_charges,
-      "/allowances_charges",
-      "The allowances and charges",
-      acShape,
-    );
-    const taxes = listOf(raw.taxes, "/taxes", "The tax breakdown", (x, at) =>
-      strings(x, at, ["category", "rate"]),
-    );
-    const totals = objectOr<BookkeeDocument["totals"]>(raw.totals, "/totals", "The totals");
-    if (shapeBad.length > 0) {
-      const { lines: _l, allowances_charges: _a, taxes: _t, totals: _s, ...rest } = doc;
-      doc = {
-        ...rest,
-        ...(lines === undefined ? {} : { lines: lines as unknown as Line[] }),
-        ...(acs === undefined ? {} : { allowances_charges: acs as unknown as AllowanceCharge[] }),
-        ...(taxes === undefined ? {} : { taxes: taxes as unknown as TaxBreakdown[] }),
-        ...(totals === undefined ? {} : { totals }),
-      };
-    }
-  }
+  }) as BookkeeDocument;
 
   const unsafe: string[] = [];
   const { bookkeeping: _b, evidence: _e, ext: _x, ...written } = doc;
@@ -1321,7 +1723,9 @@ export function toUbl(
       : [];
   const fixedAdded = unprinted.filter((g) => g.fixed !== undefined);
   const openAdded = unprinted.filter((g) => g.fixed === undefined);
-  const printedRowAmounts = printedRows.map((row) => dec(row.amount));
+  const printedRowAmounts = printedRows.map((row, k) =>
+    absentRows.has(k) ? ZERO_CENTS : dec(row.amount),
+  );
   // The GST total: printed, else the total less the GST-exclusive total,
   // printed or the exact sum of the items.
   const itemsNet = () =>
@@ -1648,6 +2052,14 @@ export function toUbl(
             printedAt(["/totals/tax"]),
             `The GST ${format(tax as Decimal)}${fixedGst.units === 0n ? "" : `, less ${format(fixedGst)} given by the lines,`} is ${format(abs(subtract(openGst, worked)))} from the rates' taxable amount × rate (${open.map((g) => `${format(workedOf(g))}${percentOf(g)}`).join(", ")}), more than rounding, a cent a rate, explains, so its split over the rates can't be derived: give the tax breakdown rows`,
           );
+          // The rows worked from the lines, at taxable amount × rate, sum to
+          // other than the GST total: ibr-co-14 fails on them too.
+          refuse(
+            "ibr-co-14",
+            "arithmetic",
+            [...printedAt(["/totals/tax"]), "/lines"],
+            `The GST total ${format(tax as Decimal)} is not the sum of the tax breakdown worked from the lines, ${format(add(fixedGst, worked))}`,
+          );
         }
       }
       for (const g of groups) {
@@ -1709,21 +2121,24 @@ export function toUbl(
           `Tax breakdown ${i + 1} has no category`,
         );
       const rowCode = categoryCode(row);
-      // An O row has no rate: 0 is left out; any other, written, would fail 051.
-      const oRate = rowCode === "O" ? dec(row.percent) : undefined;
-      if (oRate !== undefined && oRate.units === 0n)
+      // An O row has no rate: 0 is left out. Z, E and G rows have a rate of 0.
+      // Any other rate contradicts the category, whether or not PINT tests it.
+      const zeroRate = ["O", "Z", "E", "G"].includes(rowCode ?? "") ? dec(row.percent) : undefined;
+      if (rowCode === "O" && zeroRate !== undefined && zeroRate.units === 0n)
         derive({
           ibt: "ibt-119",
           value: "",
           reason: "Category O: a rate of 0 is left out, as PINT A-NZ gives O no rate",
           pointer: `/taxes/${i}/percent`,
         });
-      else if (oRate !== undefined)
+      else if (zeroRate !== undefined && zeroRate.units !== 0n)
         refuse(
-          "aligned-ibrp-051-aunz",
+          "ibt-119",
           "invalid_value",
           [`/taxes/${i}/percent`],
-          `Tax breakdown ${i + 1} is in category O (not subject to GST), which has no rate; its rate is ${row.percent}%`,
+          rowCode === "O"
+            ? `Tax breakdown ${i + 1} is in category O (not subject to GST), which has no rate; its rate is ${row.percent}%`
+            : `Tax breakdown ${i + 1} is in category ${rowCode}, whose rate is 0; its rate is ${row.percent}%`,
         );
       if (rowCode !== undefined && rowCode !== "O" && row.percent === undefined)
         missing(
@@ -1810,12 +2225,33 @@ export function toUbl(
     printedRows.every((row) => categoryCode(row) !== undefined)
   ) {
     const codes = [...new Set((items as Item[]).map((item) => item.code))];
+    // An S row needs S items too; a Z, E, G or O row alone passes.
+    if (!codes.includes("S") && taxes.some((row) => categoryCode(row) === "S")) codes.push("S");
+    // The given figure that puts an item in its category: its percent, else its tax.
+    const givenPercent = (item: Item) => {
+      const [, list, i, j] =
+        /^\/(lines|allowances_charges)\/(\d+)(?:\/allowances_charges\/(\d+))?/.exec(
+          item.at,
+        ) as RegExpExecArray;
+      const entry = (list === "lines" ? doc.lines : doc.allowances_charges)?.[Number(i)];
+      const tax = (
+        j === undefined ? entry : (entry as Line | undefined)?.allowances_charges?.[Number(j)]
+      )?.tax;
+      return tax?.percent === undefined ? `${item.at}/tax` : item.pointers.percent;
+    };
     for (const code of codes) {
       const rows = taxes.flatMap((row, k) => (categoryCode(row) === code ? [k] : []));
+      const of = (items as Item[]).filter((item) => item.code === code).map(givenPercent);
+      if (code === "S" && of.length === 0) {
+        refuse(
+          "aligned-ibrp-s-01-aunz",
+          "invalid_value",
+          rows.map((k) => `/taxes/${k}`),
+          "The tax breakdown has a row in category S, which no item is in",
+        );
+        continue;
+      }
       if (code === "S" ? rows.length > 0 : rows.length === 1) continue;
-      const of = (items as Item[])
-        .filter((item) => item.code === code)
-        .map((item) => item.pointers.percent);
       refuse(
         `aligned-ibrp-${code.toLowerCase()}-01-aunz`,
         rows.length === 0 ? "missing_term" : "invalid_value",
@@ -1831,7 +2267,10 @@ export function toUbl(
       ...doc,
       lines,
       allowances_charges: acs,
-      taxes,
+      // A row read as empty sums as none.
+      taxes: taxes.map((row, k) =>
+        absentRows.has(k) ? { amount: "0.00" } : row,
+      ) as TaxBreakdown[],
       totals: {
         ...t,
         net: netTotal,
@@ -1864,8 +2303,15 @@ export function toUbl(
         refuse(
           f.rule,
           "arithmetic",
-          added.fixed === undefined ? ["/totals/tax", "/taxes"] : gstSourcesOf(added),
-          `The tax breakdown row${percentOf(added)} added from ${added.fixed === undefined ? "the GST total less the other rows" : "the GST of its lines"}: ${f.message.replace(/^\/taxes\/\d+\/amount is /, "its GST is ").replace("the formula gives", "taxable amount × rate gives")}`,
+          added.fixed === undefined
+            ? [
+                ...(printed.tax !== undefined
+                  ? ["/totals/tax"]
+                  : ["/totals/total", printed.net !== undefined ? "/totals/net" : "/lines"]),
+                "/taxes",
+              ]
+            : gstSourcesOf(added),
+          `The tax breakdown row${percentOf(added)} added from ${added.fixed !== undefined ? "the GST of its lines" : printed.tax !== undefined ? "the GST total less the other rows" : "the total less the GST-exclusive total, less the other rows"}: ${f.message.replace(/^\/taxes\/\d+\/amount is /, "its GST is ").replace("the formula gives", "taxable amount × rate gives")}`,
         );
         continue;
       }
@@ -2199,29 +2645,36 @@ export function toUbl(
       pointer: "/payment/terms",
     });
   }
-  // Every independent check has run: one refusal never hides another.
-  // A figure that isn't a decimal: the checks that don't use it still run, on
-  // the document without it.
+  // Every independent check has run: one refusal never hides another. A bad
+  // value hides only the checks that read it: with a figure that isn't a
+  // decimal, the others run on the document without it.
+  const isSource = (r: RefusalEntry) =>
+    shapeRefusals.has(r) || r.reason === "not_a_decimal" || r.reason === "too_many_decimals";
   if (!decimalsOk && !secondPass) {
     const bad = refusals
       .filter((r) => r.reason === "not_a_decimal" || r.reason === "too_many_decimals")
       .flatMap((r) => r.pointers);
-    const seen = new Set(refusals.map((r) => `${r.rule} ${r.pointers.join(" ")}`));
-    for (const r of independentOf(document, bad, options)) {
-      const key = `${r.rule} ${r.pointers.join(" ")}`;
+    const seen = new Set(refusals.map((r) => `${r.rule} ${r.reason} ${r.pointers.join(" ")}`));
+    for (const r of withoutFigures(document, bad, options)) {
+      const key = `${r.rule} ${r.reason} ${r.pointers.join(" ")}`;
       if (!seen.has(key)) {
         seen.add(key);
         refusals.push(r);
       }
     }
   }
-  // A value outside the types: nothing else is refused for it alone.
-  const underBad = (pointer: string) =>
-    shapeCovered.some((bad) => pointer === bad || pointer.startsWith(`${bad}/`));
-  for (let i = refusals.length - 1; i >= 0; i--) {
-    const r = refusals[i] as RefusalEntry;
-    if (!shapeRefusals.has(r) && r.pointers.length > 0 && r.pointers.every(underBad))
-      refusals.splice(i, 1);
+  if (!secondPass) {
+    const sources = refusals.filter(isSource);
+    if (sources.length > 0) {
+      const follows = knockOn(
+        document,
+        sources.flatMap((r) => r.pointers),
+      );
+      for (let i = refusals.length - 1; i >= 0; i--) {
+        const r = refusals[i] as RefusalEntry;
+        if (!isSource(r) && follows(r)) refusals.splice(i, 1);
+      }
+    }
   }
   if (refusals.length > 0) {
     return { ok: false, code: "PEPPOL_RULES_FAILED", target, refusals, warnings: report.warnings };
