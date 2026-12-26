@@ -340,7 +340,7 @@ It writes a 0.3 document:
 
 It is tolerant. It warns instead of failing. A warning that comes from a PINT rule names it in `rule`, such as `ibr-co-15`, so you can filter on that rather than on the text.
 
-- `W_ARITH_TOTAL`: the totals don't add up (any gap is reported; a gap within the 0.02 that PINT allows in ibr-co-13, ibr-co-15 and ibr-co-16 is still valid, and its detail says so), or a breakdown row fails its rule, which the detail names, with the same checks as `toUbl`: a Z, E, G or O row whose taxable amount isn't exactly its category's line nets (`aligned-ibrp-z-08-aunz`, and e-, g- and o-08), or whose GST isn't zero (`-09`); a standard-rated row more than 1.00 from its line nets, or whose rate no item uses (`aligned-ibrp-s-08-aunz`); a row with a rate whose GST fails `aligned-ibrp-051-aunz` as the validator runs it, and a standard-rated row whose GST isn't within 1.00 of its taxable amount × rate (`aligned-ibrp-s-09-aunz`).
+- `W_ARITH_TOTAL`: the totals don't add up (any gap is reported: the validator tests them exactly), or a breakdown row fails its rule, which the detail names, with the same checks as `toUbl`: a Z, E, G or O row whose taxable amount isn't exactly its category's line nets (`aligned-ibrp-z-08-aunz`, and e-, g- and o-08), or whose GST isn't zero (`-09`); a standard-rated row more than 1.00 from its line nets, or whose rate no item uses (`aligned-ibrp-s-08-aunz`); a row with a rate whose GST fails `aligned-ibrp-051-aunz` as the validator runs it, and a standard-rated row whose GST isn't within 1.00 of its taxable amount × rate (`aligned-ibrp-s-09-aunz`).
 - `W_ARITH_LINE`: a line net isn't quantity × price ÷ base quantity + charges − allowances, within 0.02 (aligned-ibrp-053).
 - `W_GST_RATE`: a standard-rated line from an Australian seller isn't at 10%.
 - `W_TAX_CATEGORY`: a tax category PINT A-NZ doesn't use. It's kept as a code with `category: "other"` and its `pint_category`.
@@ -353,7 +353,6 @@ It is tolerant. It warns instead of failing. A warning that comes from a PINT ru
 - `W_ATTACHMENT_NOT_BASE64`: an embedded attachment that isn't valid base64, kept as printed.
 - `W_BASE_QUANTITY`: a base quantity in a unit other than the quantity's (ibr-088), or one that isn't a decimal above zero (ibr-087). The second is kept as received in `unmapped`.
 - `W_AMOUNT_FORM`: an amount UBL allows but that isn't a plain decimal, such as `+110.00`, `0110.00` or `110.`. It's written plainly (`110.00`, `110`), and the detail gives it as printed.
-- `W_ID_NO_SCHEME`: a seller identifier (`PartyIdentification/ID`) has no `schemeID`. It's kept as received in `unmapped`, not in `supplier.identifiers`, and `path` names it.
 
 A seller's valid ABN is written as its 11 digits (`"ABN 51 100 000 170"` gives `51100000170`). An ABN with a GST branch number, spaced or not, is split into the ABN and an `AU:GST_BRANCH` identifier.
 
