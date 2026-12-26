@@ -643,7 +643,7 @@ export function toJson(xml: string | Uint8Array, options: ToJsonOptions = {}): T
       });
     }
   });
-  // Any gap in a total is reported; a gap within PINT's 0.02 slack says so, as the rule still holds.
+  // Any gap in a total is reported: the totals rules (ibr-co-10 to 16) are exact.
   // The printed tax total may include the other taxes kept beside the GST breakdown:
   // ibr-co-14 holds when it is the GST rows plus them. Other taxes in a tax total of
   // their own may be in the document total: ibr-co-15 holds when it is net + tax + them.
