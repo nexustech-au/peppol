@@ -325,21 +325,29 @@ function splitCents(amount: Decimal, weights: readonly Decimal[]): Decimal[] {
 /**
  * Split a GST-inclusive document's GST leftover (the printed GST less the sum
  * of the rates' worked shares) over the rates: in proportion to G, but no
- * rate past the cents that keep its derived row within PINT's 1.00 of its
- * taxable amount × rate (aligned-ibrp-051-aunz). A row's GST d from its share
- * puts it (1 + r) × d from base × rate, so the cap is 0.98 / (1 + r), two
- * cents short for the rounding of the base. The cents past a cap go to the
- * rates with room, the largest G first. `undefined` when there is no room.
+ * rate past the room PINT leaves its derived row, `fits(i, cents)`: whether
+ * rate i's row, given that many cents of the leftover, is within 1.00 of its
+ * taxable amount × rate (aligned-ibrp-051-aunz). The cents past a rate's room
+ * go to the rates with room, the largest G first. `undefined` when no split
+ * fits.
  */
-function gstParts(difference: Decimal, rates: readonly InclusiveRate[]): Decimal[] | undefined {
+function gstParts(
+  difference: Decimal,
+  rates: readonly InclusiveRate[],
+  fits: (i: number, cents: bigint) => boolean,
+): Decimal[] | undefined {
   const parts = splitCents(
     difference,
     rates.map((r) => r.g),
   ).map((d) => d.units);
   const sign = difference.units < 0n ? -1n : 1n;
-  const caps = rates.map((r) => {
-    const unit = 10n ** BigInt(r.percent.scale);
-    return (9800n * unit) / (100n * unit + r.percent.units);
+  const whole = (difference.units < 0n ? -1n : 1n) * round(difference, 2).units;
+  // A rate's room: the most cents, in the leftover's direction, that still
+  // fit, and no more than the 1.00 its nets may move.
+  const caps = rates.map((_, i) => {
+    let c = 0n;
+    while (c < whole && c < 100n && fits(i, (c + 1n) * sign)) c += 1n;
+    return c;
   });
   let excess = 0n;
   parts.forEach((part, i) => {
@@ -362,6 +370,15 @@ function gstParts(difference: Decimal, rates: readonly InclusiveRate[]): Decimal
   return parts.map((units) => ({ units, scale: 2 }));
 }
 
+/** PINT's test of a row: |GST| within 1.00 of |base| × rate (aligned-ibrp-051-aunz). */
+function rowFits(gst: Decimal, base: Decimal, percent: Decimal): boolean {
+  const expected = round(
+    divide(multiply(abs(base), percent), HUNDRED, base.scale + percent.scale + 2),
+    2,
+  );
+  return within(abs(gst), expected, ONE);
+}
+
 /**
  * Round each exact net half-up to cents, then move the cents still missing
  * (or extra) one each to the lines with the largest rounding remainders, so
@@ -373,13 +390,21 @@ function allocateCents(exact: readonly Decimal[], target: Decimal): Decimal[] | 
   const missingCents = round(subtract(target, sum(nets)), 2).units;
   const count = missingCents < 0n ? -missingCents : missingCents;
   if (count > BigInt(nets.length)) return undefined;
+  // A line a cent would take to 0.00 goes last: a zero only when no other
+  // line can take the cent.
+  const zeroes = (i: number) => {
+    const units = (nets[i] as Decimal).units;
+    return missingCents > 0n ? units === -1n : units === 1n;
+  };
   const order = exact
-    .map((e, i) => ({ i, remainder: subtract(e, nets[i] as Decimal) }))
+    .map((e, i) => ({ i, remainder: subtract(e, nets[i] as Decimal), last: zeroes(i) }))
     .sort(
       (a, b) =>
+        Number(a.last) - Number(b.last) ||
         (missingCents > 0n
           ? compare(b.remainder, a.remainder)
-          : compare(a.remainder, b.remainder)) || a.i - b.i,
+          : compare(a.remainder, b.remainder)) ||
+        a.i - b.i,
     );
   for (let k = 0; k < Number(count); k++) {
     const { i } = order[k] as { i: number };
@@ -512,7 +537,12 @@ function breakdownOf(
         inclusive.find(
           (r) => compare(r.percent, dec(rows[i]?.percent) ?? ZERO) === 0,
         ) as InclusiveRate;
-      const parts = gstParts(difference, standard.map(rateOf));
+      const parts = gstParts(difference, standard.map(rateOf), (k, cents) => {
+        const i = standard[k] as number;
+        const rate = rateOf(i);
+        const gst = add(dec(rows[i]?.amount) as Decimal, { units: cents, scale: 2 });
+        return rowFits(gst, dec(rows[i]?.base) as Decimal, rate.percent);
+      });
       if (parts === undefined) {
         failureRule = "aligned-ibrp-051-aunz";
         failure = `The GST ${format(printedTax)} is ${format(abs(difference))} from the sum of the rates' GST shares, ${format(subtract(printedTax, difference))}: no split over the rows keeps each within PINT's 1.00 of its taxable amount × rate`;
@@ -668,9 +698,6 @@ function inclusiveRates(
   ];
   const byRate = new Map<string, { percent: Decimal; g: Decimal }>();
   let noGst = ZERO;
-  // Allowances and charges grossed up at a rate: each may print either way of
-  // its unrounded GST-inclusive value, by under a cent.
-  let grossed = 0n;
   for (const item of items) {
     const code = categoryCode(item.tax);
     if (item.amount === undefined) return undefined;
@@ -686,7 +713,6 @@ function inclusiveRates(
     const gross = item.inclusive
       ? signed
       : divide(multiply(signed, add(HUNDRED, percent)), HUNDRED, 10);
-    if (!item.inclusive) grossed += 1n;
     entry.g = add(entry.g, gross);
     byRate.set(key, entry);
   }
@@ -696,11 +722,9 @@ function inclusiveRates(
   const exactLines = add(noGst, sum(rates.map((r) => r.g)));
   const linesTotal = round(exactLines, 2);
   const total = given ?? linesTotal;
-  const slack = { units: grossed, scale: 2 };
-  const linesMeetTotal =
-    grossed === 0n
-      ? compare(exactLines, total) === 0
-      : compare(abs(subtract(exactLines, total)), slack) < 0;
+  // The total is the exact sum, or, when allowances or charges grossed up at
+  // their rate leave it short of a whole cent, that sum rounded down or up.
+  const linesMeetTotal = compare(abs(subtract(exactLines, total)), CENT) < 0;
   const only = rates[0];
   if (rates.length === 1 && only !== undefined) only.g = subtract(total, noGst);
   return {
@@ -1574,9 +1598,28 @@ export function toUbl(
       const left = subtract(taxedTarget, sum(targets));
       const rateOf = (g: Group) =>
         inclusive?.rates.find((r) => compare(r.percent, g.percent) === 0) as InclusiveRate;
+      // A rate's row base at no leftover: its nets rounded, plus its charges,
+      // less its allowances. A cent of GST moves a cent off the base.
+      const baseAt = (g: Group, j: number) => {
+        const rateAcs = acs.filter((ac) => atRate(g.percent)(ac.tax));
+        return add(
+          subtract(targets[j] as Decimal, sumOfKind(rateAcs, "allowance")),
+          sumOfKind(rateAcs, "charge"),
+        );
+      };
       const parts =
         (groups.every((g) => rateOf(g) !== undefined)
-          ? gstParts(negate(left), groups.map(rateOf))?.map(negate)
+          ? gstParts(negate(left), groups.map(rateOf), (j, cents) => {
+              const g = groups[j] as Group;
+              const rate = rateOf(g);
+              const c = { units: cents, scale: 2 };
+              // The rate's nets move no more than PINT's 1.00 either.
+              const moved = abs(subtract(subtract(targets[j] as Decimal, c), exactOf(g)));
+              return (
+                compare(moved, ONE) <= 0 &&
+                rowFits(add(rate.worked, c), subtract(baseAt(g, j), c), rate.percent)
+              );
+            })?.map(negate)
           : undefined) ?? splitCents(left, groups.map(inclusiveOf));
       targets = targets.map((t, j) => add(t, parts[j] as Decimal));
     }
@@ -1608,6 +1651,8 @@ export function toUbl(
   // The derived breakdown was refused on the given GST: its rows aren't
   // refused again.
   let breakdownRefused = false;
+  // The breakdown rows were derived, none given.
+  let rowsDerived = false;
   if (includesTax) {
     lineNets = exactNets.map((e) => (e === undefined ? undefined : round(e, 2)));
     if (allNets) {
@@ -1790,6 +1835,7 @@ export function toUbl(
         );
       }
       taxes = built.rows;
+      rowsDerived = true;
       derive({
         ibt: "ibg-23",
         value: `${taxes.length} rows`,
@@ -2059,6 +2105,18 @@ export function toUbl(
       if (exact.has(f.rule)) continue;
       // Already refused as line nets that can't meet the net.
       if (f.rule === "ibr-co-13" && netsRefused) continue;
+      // A derived row is never the cause: the given GST is refused.
+      if (f.rule === "aligned-ibrp-051-aunz" && rowsDerived) {
+        if (!breakdownRefused)
+          refuse(
+            f.rule,
+            "arithmetic",
+            ["/totals/tax"],
+            `The GST ${taxTotal} puts the breakdown row derived from it more than PINT's 1.00 from its taxable amount × rate: ${f.message.replace(/^\/taxes\/\d+\/amount is /, "the row's GST is ").replace("the formula gives", "taxable amount × rate gives")}`,
+          );
+        breakdownRefused = true;
+        continue;
+      }
       refuse(f.rule, "arithmetic", f.pointers, f.message);
     }
   }

@@ -1020,6 +1020,50 @@ describe("derivations", () => {
     expect(valuesOf(noTotal, "ibt-114")).toEqual([]);
   });
 
+  test("GST-inclusive: the lines meet a printed total exactly, or to the rounding of a part cent", () => {
+    const charges = (n: number, amount: string, total: string, allowance?: string) =>
+      toUbl(
+        inclusiveDoc(inclusiveLines("110.00", 1), { total, due: total }, (d) => {
+          d.allowances_charges = [
+            ...Array.from({ length: n }, () => ({
+              kind: "charge" as const,
+              reason: "Freight",
+              amount,
+              tax: S10,
+            })),
+            ...(allowance === undefined
+              ? []
+              : [{ kind: "allowance" as const, reason: "Discount", amount: allowance, tax: S10 }]),
+          ];
+          if (d.totals) {
+            d.totals.charges = format({
+              units: BigInt(n) * BigInt(amount.replace(".", "")),
+              scale: 2,
+            });
+            if (allowance !== undefined) d.totals.allowances = allowance;
+          }
+        }),
+        TARGET,
+      );
+    const gap = (r: ReturnType<typeof toUbl>) =>
+      r.ok ? [] : r.refusals.filter((x) => x.pointers[0] === "/totals/total").map((x) => x.rule);
+    // Two charges of 10.00 at 10%: exactly 132.00, so no room either way.
+    expect(charges(2, "10.00", "132.00").ok).toBe(true);
+    for (const total of ["132.01", "131.99"])
+      expect(gap(charges(2, "10.00", total))).toEqual(["ibr-co-13"]);
+    // A charge and an allowance of 10.00: exactly 110.00.
+    expect(gap(charges(1, "10.00", "110.01", "10.00"))).toEqual(["ibr-co-13"]);
+    // Ten charges of 1.00: exactly 121.00; 121.09 is refused, however many charges.
+    expect(gap(charges(10, "1.00", "121.09"))).toEqual(["ibr-co-13"]);
+    // Two charges of 3.05 (3.355 each): 116.71 exactly, so only 116.71.
+    expect(charges(2, "3.05", "116.71").ok).toBe(true);
+    expect(gap(charges(2, "3.05", "116.72"))).toEqual(["ibr-co-13"]);
+    // One charge of 3.05: 113.355, so 113.35 or 113.36, nothing further.
+    expect(charges(1, "3.05", "113.35").ok).toBe(true);
+    expect(charges(1, "3.05", "113.36").ok).toBe(true);
+    expect(gap(charges(1, "3.05", "113.37"))).toEqual(["ibr-co-13"]);
+  });
+
   test("GST-inclusive: allowances and charges are part of G at their rate", () => {
     // A 10% charge (GST-exclusive, as charges are) is grossed up into G.
     const charged = ok(
@@ -1158,6 +1202,18 @@ describe("derivations", () => {
     );
     // 0.50 split in proportion to G (110.00 and 230.00): 0.16 and 0.34.
     expect(netsOf(noRows)).toEqual(["99.84", "199.66"]);
+    // With a charge at 15% and no rows, the split still keeps each derived row
+    // within PINT's room, and the charge stays in that row's base.
+    const chargedNoRows = ok(
+      inclusiveDoc(
+        [...inclusiveLines("110.00", 1), ...inclusiveLines("115.00", 1, S15)],
+        { net: "209.50", tax: "27.00", total: "236.50", charges: "10.00" },
+        (d) => {
+          d.allowances_charges = [{ kind: "charge", reason: "Freight", amount: "10.00", tax: S15 }];
+        },
+      ),
+    );
+    expect(amountOf(chargedNoRows, "TaxExclusiveAmount")).toBe("209.50");
     // A derived row is never refused: GST 0.90 from the shares, split by G
     // with no row past what PINT's 1.00 allows (aligned-ibrp-051-aunz).
     const lines2 = [...inclusiveLines("141.91", 1), ...inclusiveLines("263.01", 1, S15)];
@@ -1166,6 +1222,36 @@ describe("derivations", () => {
       '<cbc:TaxAmount currencyID="AUD">13.22<',
       '<cbc:TaxAmount currencyID="AUD">34.89<',
     ]);
+    // PINT's room is about 1.00 / (1 + r) a rate: 1.75 from the shares fits.
+    const room = ok(
+      inclusiveDoc([...inclusiveLines("110.00", 1), ...inclusiveLines("115.00", 1, S15)], {
+        net: "198.25",
+        tax: "26.75",
+        total: "225.00",
+      }),
+    );
+    expect(amountOf(room, "TaxExclusiveAmount")).toBe("198.25");
+    // One rate, no printed row: a GST past PINT's room is refused at the given
+    // figure, never at the derived row.
+    const oneRate = refused(
+      inclusiveDoc(inclusiveLines("110.00", 1), { net: "99.05", tax: "10.95", total: "110.00" }),
+    );
+    expect(oneRate.refusals.map((x) => [x.rule, x.pointers])).toEqual([
+      ["aligned-ibrp-051-aunz", ["/totals/tax"]],
+    ]);
+    expect(oneRate.refusals[0]?.message).toBe(
+      "The GST 10.95 puts the breakdown row derived from it more than PINT's 1.00 from its taxable amount × rate: the row's GST is 10.95; taxable amount × rate gives 9.91",
+    );
+    // No unforced zero: 0.01 + 109.99 as 99.99 / 10.01 / 110.00 takes the cent
+    // from the large line, not the 0.01 one.
+    const noZero = ok(
+      inclusiveDoc([...inclusiveLines("0.01", 1), ...inclusiveLines("109.99", 1)], {
+        net: "99.99",
+        tax: "10.01",
+        total: "110.00",
+      }),
+    );
+    expect(netsOf(noZero)).toEqual(["0.01", "99.98"]);
     // When no split can keep both rows within 1.00, the given GST is refused.
     const over = refused(inclusiveDoc(lines2, { net: "355.01", tax: "49.91", total: "404.92" }));
     expect(over.refusals.map((x) => [x.rule, x.pointers[0]])).toContainEqual([
