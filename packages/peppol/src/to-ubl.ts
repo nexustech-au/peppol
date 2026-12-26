@@ -417,16 +417,24 @@ function rowFits(gst: Decimal, base: Decimal, percent: Decimal, sign: bigint | u
  * the nets sum to `target`. `undefined` when that needs more than one cent a
  * line.
  */
-function allocateCents(exact: readonly Decimal[], target: Decimal): Decimal[] | undefined {
+function allocateCents(
+  exact: readonly Decimal[],
+  target: Decimal,
+  limits?: readonly Decimal[],
+): Decimal[] | undefined {
   const nets = exact.map((e) => round(e, 2));
   const missingCents = round(subtract(target, sum(nets)), 2).units;
   const count = missingCents < 0n ? -missingCents : missingCents;
   if (count > BigInt(nets.length)) return undefined;
-  // A line a cent would take to 0.00 goes last: a zero only when no other
-  // line can take the cent.
+  // A line a cent would take to 0.00, or past its GST-inclusive amount in
+  // `limits`, goes last: only when no other line can take the cent.
   const zeroes = (i: number) => {
     const units = (nets[i] as Decimal).units;
-    return missingCents > 0n ? units === -1n : units === 1n;
+    if (missingCents > 0n ? units === -1n : units === 1n) return true;
+    const limit = limits?.[i];
+    if (limit === undefined) return false;
+    const next = units + (missingCents > 0n ? 1n : -1n);
+    return (next < 0n ? -next : next) > (limit.units < 0n ? -limit.units : limit.units);
   };
   const order = exact
     .map((e, i) => ({ i, remainder: subtract(e, nets[i] as Decimal), last: zeroes(i) }))
@@ -1514,7 +1522,7 @@ export function toUbl(
       : ["/totals/tax"];
   // A split refusal's pointers: the GST's figures, and the lines for ibg-23.
   const splitPointers = (rule: string) =>
-    rule === "ibg-23" ? [...gstPointers(), "/lines"] : gstPointers();
+    rule === "ibg-23" ? [...new Set([...gstPointers(), "/lines"])] : gstPointers();
   if (inclusive !== undefined) {
     const { total } = inclusive;
     if (inclusive.totalDerived) {
@@ -1579,7 +1587,11 @@ export function toUbl(
   // No split of the GST leftover over the rates keeps each derived row in
   // PINT's room with its lines' sign: the given GST is refused, not the nets.
   let noSplit: "sign" | "room" | undefined;
-  const allocateTaxed = (exact: readonly Decimal[], target: Decimal): Decimal[] | string => {
+  const allocateTaxed = (
+    exact: readonly Decimal[],
+    target: Decimal,
+    perRate = false,
+  ): Decimal[] | string => {
     const taxedAt = lines.flatMap((line, i) => (categoryCode(line.tax) === "S" ? [i] : []));
     const out = exact.map((e) => round(e, 2));
     const rest = sum(out.filter((_, i) => !taxedAt.includes(i)));
@@ -1635,15 +1647,30 @@ export function toUbl(
           );
       }
     };
-    const spread = allocateCents(
-      taxedAt.map((i) => exact[i] as Decimal),
-      taxedTarget,
-    );
-    if (spread !== undefined && !flips(spread, taxedAt)) {
+    const inclusiveAt = (i: number) => round(dec(lines[i]?.net) as Decimal, 2);
+    const spread = perRate
+      ? undefined
+      : allocateCents(
+          taxedAt.map((i) => exact[i] as Decimal),
+          taxedTarget,
+          taxedAt.map(inclusiveAt),
+        );
+    // A net past its GST-inclusive amount in size.
+    const over = () =>
+      taxedAt.some((i) => compare(abs(out[i] as Decimal), abs(dec(lines[i]?.net) as Decimal)) > 0);
+    if (!perRate && spread !== undefined && !flips(spread, taxedAt)) {
       taxedAt.forEach((i, k) => {
         out[i] = spread[k] as Decimal;
       });
       unzero();
+      // With more than one rate, the rates' split may avoid it: that is kept
+      // when it settles the nets, else this spread.
+      if (groups.length > 1 && over()) {
+        const split = allocateTaxed(exact, target, true);
+        const settled = typeof split !== "string" && noSplit === undefined;
+        noSplit = undefined;
+        if (settled) return split as Decimal[];
+      }
       warnSpread();
       return out;
     }
@@ -1698,7 +1725,8 @@ export function toUbl(
               add(rate.worked, c),
               subtract(baseAt(g, j), c),
               rate.percent,
-              ours ? rate.g.units : undefined,
+              // A printed row is written as given, of whatever sign.
+              ours && printedRows.length === 0 ? rate.g.units : undefined,
             )
           );
         })?.map(negate);
@@ -1723,7 +1751,8 @@ export function toUbl(
         rateExact.units === 0n
           ? undefined
           : g.at.map((i) => divide(multiply(exact[i] as Decimal, rateTarget), rateExact, 10));
-      const allocated = scaled === undefined ? undefined : allocateCents(scaled, rateTarget);
+      const allocated =
+        scaled === undefined ? undefined : allocateCents(scaled, rateTarget, g.at.map(inclusiveAt));
       if (allocated !== undefined)
         g.at.forEach((i, k) => {
           out[i] = allocated[k] as Decimal;

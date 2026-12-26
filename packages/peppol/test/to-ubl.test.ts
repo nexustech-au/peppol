@@ -1317,6 +1317,69 @@ describe("derivations", () => {
     expect(many("448.15").refusals.map((x) => [x.rule, x.reason, x.pointers])).toEqual([
       ["aligned-ibrp-051-aunz", "arithmetic", ["/totals/tax"]],
     ]);
+    // Printed rows are written as given, of either sign: a 10% row of 3.22 and
+    // -1.22 beside a 15% one.
+    const printedSign = ok(
+      inclusiveDoc(
+        [
+          ...inclusiveLines("2.01", 1),
+          ...inclusiveLines("1926.44", 1, S15),
+          ...inclusiveLines("802.97", 1, S15),
+        ],
+        { net: "2376.63", tax: "354.79", total: "2731.42" },
+        (d) => {
+          d.taxes = [
+            { ...S10, base: "3.22", amount: "-1.22" },
+            { ...S15, base: "2373.40", amount: "356.01" },
+          ];
+        },
+      ),
+    );
+    expect(netsOf(printedSign)).toEqual(["2.36", "1675.78", "698.49"]);
+    // No derived net past its GST-inclusive amount where the cents can go
+    // elsewhere: at the other rate (0.02 beside 128.05 at 15%) or at its own.
+    const acrossRates = ok(
+      inclusiveDoc(
+        [...inclusiveLines("0.02", 1), ...inclusiveLines("128.05", 1, S15)],
+        {
+          tax: "16.68",
+          total: "128.07",
+        },
+        (d) => {
+          delete d.totals?.net;
+        },
+      ),
+    );
+    expect(netsOf(acrossRates)).toEqual(["0.02", "111.37"]);
+    const withinRate = ok(
+      inclusiveDoc(
+        [
+          ...inclusiveLines("0.02", 1),
+          ...inclusiveLines("2.89", 1),
+          ...inclusiveLines("0.96", 1),
+          ...inclusiveLines("239.28", 1),
+        ],
+        { net: "221.08", tax: "22.07", total: "243.15" },
+      ),
+    );
+    expect(netsOf(withinRate)).toEqual(["0.02", "2.64", "0.88", "217.54"]);
+    // An ibg-23 refusal names each pointer once, with only a net printed.
+    const once = refused(
+      inclusiveDoc(
+        [...inclusiveLines("0.05", 1), ...inclusiveLines("1000.00", 1, S15)],
+        {
+          net: "871.42",
+        },
+        (d) => {
+          delete d.totals?.tax;
+          delete d.totals?.total;
+          delete d.totals?.due;
+        },
+      ),
+    );
+    expect(once.refusals.map((x) => [x.rule, x.pointers])).toEqual([
+      ["ibg-23", ["/totals/net", "/lines"]],
+    ]);
     // No unforced zero: 0.01 + 109.99 as 99.99 / 10.01 / 110.00 takes the cent
     // from the large line, not the 0.01 one.
     const noZero = ok(
