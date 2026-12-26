@@ -329,7 +329,7 @@ if (result.ok) {
 }
 ```
 
-`toJson` takes a string or UTF-8 bytes. It reads 1.1.3 and 1.1.4 the same way. Pass `target` to record it in the report, and `id` to set the document's id.
+`toJson` takes a string or UTF-8 bytes. It reads 1.1.3 and 1.1.4 the same way. Pass `target` to record it in the report, and `id` to set the document's id. Pass `currencies`, such as `["AUD"]`, to refuse a document stated in any other currency (`CURRENCY_NOT_ACCEPTED`).
 
 It writes a 0.3 document:
 
@@ -337,19 +337,25 @@ It writes a 0.3 document:
 - **Line GST**: UBL doesn't carry an item's GST, so `toJson` writes each item's `tax.amount`. A Z, E, G or O item's is 0.00. For a standard rate (its codes with the same percent), each item's GST is its net × the percent, rounded to the cent (half away from zero). While their sum is off the rate's breakdown GST, a cent is moved on one item at a time: the items whose rounding remainder lies furthest in the direction needed first, ties by order (lines, then allowances and charges). No item moves more than a cent, so each stays within 0.01 of its rounded GST, as `toUbl` checks, and no item is moved to a GST of the opposite sign to its net, or off 0.00 on a net of 0.00. Each item's GST is recorded in `report.derived`. When a cent an item can't reach the row, the rate's items get no GST, with a `W_LINE_GST` warning at the row; `toUbl` then refuses them, as each gives only its net. This is a known limit: a row whose GST is more than a cent an item off its items' rounded GST (a supplier that rounds once on the total, over many lines) can't be read into a document `toUbl` will write. The caller gives those items' GST.
 - **Payment means**: a `ZZZ` means is read as given: its code, its text (the code's name), its account and its payment id. It isn't read back as a wallet.
 
-It is tolerant. It warns instead of failing:
+It is tolerant. It warns instead of failing. A warning that comes from a PINT rule names it in `rule`, such as `ibr-co-15`, so you can filter on that rather than on the text.
 
-- `W_ARITH_TOTAL`: the totals don't add up, or a breakdown row fails its rule, which the detail names, with the same checks as `toUbl`: a Z, E, G or O row whose taxable amount isn't exactly its category's line nets (`aligned-ibrp-z-08-aunz`, and e-, g- and o-08), or whose GST isn't zero (`-09`); a standard-rated row more than 1.00 from its line nets, or whose rate no item uses (`aligned-ibrp-s-08-aunz`); a row with a rate whose GST fails `aligned-ibrp-051-aunz` as the validator runs it, and a standard-rated row whose GST isn't within 1.00 of its taxable amount × rate (`aligned-ibrp-s-09-aunz`).
+- `W_ARITH_TOTAL`: the totals don't add up (any gap is reported; a gap within the 0.02 that PINT allows in ibr-co-13, ibr-co-15 and ibr-co-16 is still valid, and its detail says so), or a breakdown row fails its rule, which the detail names, with the same checks as `toUbl`: a Z, E, G or O row whose taxable amount isn't exactly its category's line nets (`aligned-ibrp-z-08-aunz`, and e-, g- and o-08), or whose GST isn't zero (`-09`); a standard-rated row more than 1.00 from its line nets, or whose rate no item uses (`aligned-ibrp-s-08-aunz`); a row with a rate whose GST fails `aligned-ibrp-051-aunz` as the validator runs it, and a standard-rated row whose GST isn't within 1.00 of its taxable amount × rate (`aligned-ibrp-s-09-aunz`).
 - `W_ARITH_LINE`: a line net isn't quantity × price ÷ base quantity + charges − allowances, within 0.02 (aligned-ibrp-053).
 - `W_GST_RATE`: a standard-rated line from an Australian seller isn't at 10%.
 - `W_TAX_CATEGORY`: a tax category PINT A-NZ doesn't use. It's kept as a code with `category: "other"` and its `pint_category`.
-- `W_TAX_SCHEME`: a tax scheme other than `GST`, read as GST.
+- `W_TAX_SCHEME`: a tax scheme other than `GST` on a line, an allowance or charge, or a breakdown row read as the tax breakdown, read as GST.
+- `W_TAX_NOT_GST`: a tax subtotal that isn't GST, such as WET or LCT, or one whose category isn't S, Z, E, G or O. Beside a GST breakdown, it's kept as received in `unmapped`, out of `taxes`. When no GST breakdown is printed at all, the breakdown is read into `taxes` as before, and each row is warned. The GST tax total is read wherever it sits. `totals.tax` is copied as printed. When it is the GST rows plus these other taxes, that's not an ibr-co-14 gap. When the document total also includes a tax total of their own, that's not an ibr-co-15 gap.
 - `W_LINE_GST`: the items' GST at a rate can't be written. See above.
 - `W_SELF_BILLING`: a self-billed document. It can be read but not written back.
 - `W_CUSTOMIZATION`: a CustomizationID that isn't PINT A-NZ billing.
 - `W_CHARGE_INDICATOR`: a ChargeIndicator that isn't `true` or `false`, read as an allowance.
 - `W_PAYMENT_ID_VARIES`: payment means that quote different payment references; the first is mapped.
 - `W_ATTACHMENT_NOT_BASE64`: an embedded attachment that isn't valid base64, kept as printed.
+- `W_BASE_QUANTITY`: a base quantity in a unit other than the quantity's (ibr-088), or one that isn't a decimal above zero (ibr-087). The second is kept as received in `unmapped`.
+- `W_AMOUNT_FORM`: an amount UBL allows but that isn't a plain decimal, such as `+110.00`, `0110.00` or `110.`. It's written plainly (`110.00`, `110`), and the detail gives it as printed.
+- `W_ID_NO_SCHEME`: a seller identifier (`PartyIdentification/ID`) has no `schemeID`. It's kept as received in `unmapped`, not in `supplier.identifiers`, and `path` names it.
+
+A seller's valid ABN is written as its 11 digits (`"ABN 51 100 000 170"` gives `51100000170`). An ABN with a GST branch number, spaced or not, is split into the ABN and an `AU:GST_BRANCH` identifier.
 
 Elements it can't map are kept in `ext["org.peppol"].unmapped`, each as a path and its XML. `toUbl` puts them back where they were. So UBL → JSON → UBL keeps every business term.
 
@@ -444,6 +450,7 @@ isValidEndpoint("9925", "BE0123456789"); // "unknown"
 | `XML_TOO_LARGE`              | Over `maxBytes` (10 MiB) or `maxElements` (250,000).                                     |
 | `XML_TOO_DEEP`               | Nested deeper than `maxDepth` (64).                                                      |
 | `NOT_INVOICE_OR_CREDIT_NOTE` | The root isn't a UBL 2.1 `Invoice` or `CreditNote`.                                      |
+| `CURRENCY_NOT_ACCEPTED`      | The document currency isn't in the `currencies` option.                                  |
 
 ```ts
 import { PeppolXmlError, toJson } from "@nexustech/au-einvoice";

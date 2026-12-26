@@ -17,11 +17,11 @@ import { NS, type XmlAttribute, type XmlElement } from "./tree";
 
 /** Limits for {@link parseXml}. */
 export interface XmlLimits {
-  /** Largest input accepted, in bytes (UTF-8). Default 10 MiB. */
+  /** Largest input accepted, in bytes (UTF-8). Default 10 MiB. Over it: `XML_TOO_LARGE`. */
   maxBytes?: number;
-  /** Deepest element nesting accepted. Default 64. */
+  /** Deepest element nesting accepted. Default 64. Over it: `XML_TOO_DEEP`. */
   maxDepth?: number;
-  /** Most elements accepted. Default 250,000. */
+  /** Most elements accepted. Default 250,000. Over it: `XML_TOO_LARGE`. */
   maxElements?: number;
 }
 
