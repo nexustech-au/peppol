@@ -22,6 +22,14 @@ if (!HAVE_ARTEFACTS) {
 }
 
 describe.skipIf(!HAVE_ARTEFACTS)("every official example round-trips UBL → JSON → UBL", () => {
+  test("leafFacts, for a failing round trip's diff, gives each leaf's path, text and attributes, sorted", () => {
+    expect(leafFacts('<a><c x="1"> 2 </c><b>t</b><d><e/></d></a>')).toEqual([
+      "/b = t",
+      "/c = 2 @x=1",
+      "/d/e =",
+    ]);
+  });
+
   test("all 38 examples are present (17 invoices and 2 credit notes per version)", () => {
     expect(examples.length).toBe(38);
   });

@@ -458,6 +458,13 @@ describe("taxes other than GST are refused (tax_not_gst)", () => {
         at: "/allowances_charges/0/tax",
       },
     ];
+    // A whole allowance or charge kept as received: its own ChargeIndicator names the rule.
+    const kept = (indicator: string) => (id: string) =>
+      `<cac:AllowanceCharge ${NS_ATTRS}><cbc:ChargeIndicator>${indicator}</cbc:ChargeIndicator><cbc:Amount currencyID="AUD">0.00</cbc:Amount>${category(id).replace(` ${NS_ATTRS}`, "")}</cac:AllowanceCharge>`;
+    cases.push(
+      { path: "/Invoice/cac:AllowanceCharge[9]", xml: kept("true"), rule: "037" },
+      { path: "/Invoice/cac:AllowanceCharge[9]", xml: kept("false"), rule: "032" },
+    );
     expect(rows).toBeLessThan(9);
     for (const { path, xml, rule, at } of cases) {
       // With GST, the fragment is placed exactly when it's written.
