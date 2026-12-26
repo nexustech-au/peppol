@@ -275,15 +275,20 @@ export function toJson(xml: string | Uint8Array, options: ToJsonOptions = {}): T
     const printed = r.value(el, "xml");
     if (printed === undefined || el === undefined) return printed;
     const cur = r.peekAttr(el, "currencyID");
+    // Another currency is warned with every position ibr-126 tests (see below).
     if (cur === undefined || cur === currency) r.useAttr(el, "currencyID");
-    // Every amount toJson reads is one ibr-126 tests: the document's tax total's too.
-    else
-      report.warnings.push({
-        code: "W_CURRENCY",
-        rule: "ibr-126",
-        detail: `[ibr-126] ${el.local} ${printed} is in ${cur}, not the document currency ${currency ?? "(none given)"}: its currency is kept as received`,
-        path: pathOf(r, el),
-      });
+    // PINT A-NZ reads some amounts as raw text: padding that it counts is warned.
+    const raw = textOf(el);
+    if (raw !== printed) {
+      const rules = rawTextRules(el.local, parent?.local, raw, printed, cur, options.target);
+      if (rules.length > 0)
+        report.warnings.push({
+          code: "W_AMOUNT_TRIMMED",
+          rule: rules[0],
+          detail: `[${rules.join(", ")}] ${el.local} "${raw}" is padded, which PINT A-NZ reads as part of the amount: read as ${printed}`,
+          path: pathOf(r, el),
+        });
+    }
     return printed;
   };
 
@@ -834,6 +839,52 @@ export function toJson(xml: string | Uint8Array, options: ToJsonOptions = {}): T
     });
   }
 
+  // ibr-126: every amount it tests is in the document currency, as printed. A padded
+  // currency code fails it (and ibr-co-15) for every amount: it is warned once.
+  const currencyEl = r.one(root, cbc("DocumentCurrencyCode"));
+  if (currency !== undefined && currencyEl !== undefined && textOf(currencyEl) !== currency)
+    report.warnings.push({
+      code: "W_CURRENCY",
+      rule: "ibr-126",
+      detail: `[ibr-126] The document currency "${textOf(currencyEl)}" is padded: PINT A-NZ compares it as printed with each amount's currencyID (and ibr-co-15 fails); read as ${currency}`,
+      path: pathOf(r, currencyEl),
+    });
+  else {
+    const tested = new Set(IBR_126_AMOUNTS);
+    if (options.target !== "pint-aunz@1.1.3") for (const n of IBR_126_AMOUNTS_114) tested.add(n);
+    const inTaxTotal = new Set(["TaxAmount", "TaxableAmount"]);
+    const scanAmounts = (el: XmlElement, ancestors: XmlElement[]) => {
+      if (el.ns === NS.cac && el.local === "ItemPriceExtension") return;
+      let isTested = el.ns === NS.cbc && tested.has(el.local);
+      if (el.ns === NS.cbc && inTaxTotal.has(el.local)) {
+        // TaxTotal/TaxAmount, or TaxTotal/TaxSubtotal/(TaxableAmount | TaxAmount), of a
+        // tax total whose own TaxAmount is in the document currency.
+        const parent = ancestors.at(-1);
+        const total =
+          parent?.local === "TaxTotal" && el.local === "TaxAmount"
+            ? parent
+            : parent?.local === "TaxSubtotal" && ancestors.at(-2)?.local === "TaxTotal"
+              ? ancestors.at(-2)
+              : undefined;
+        const own = total?.children.find(
+          (c): c is XmlElement =>
+            c.kind === "element" && c.ns === NS.cbc && c.local === "TaxAmount",
+        );
+        isTested = own !== undefined && r.peekAttr(own, "currencyID") === currency;
+      }
+      const cur = isTested ? r.peekAttr(el, "currencyID") : undefined;
+      if (isTested && cur !== currency)
+        report.warnings.push({
+          code: "W_CURRENCY",
+          rule: "ibr-126",
+          detail: `[ibr-126] ${el.local} ${xmlTrim(textOf(el))} is in ${cur ?? "(no currency)"}, not the document currency ${currency ?? "(none given)"}: its currency is kept as received`,
+          path: pathOf(r, el),
+        });
+      for (const c of el.children) if (c.kind === "element") scanAmounts(c, [...ancestors, el]);
+    };
+    scanAmounts(root, []);
+  }
+
   // An ABN or GLN (an NZBN is one) that fails its check, where PINT tests it: an
   // electronic address, a party identifier or a company id, by its schemeID.
   const checkIds = (el: XmlElement, parent: XmlElement | undefined) => {
@@ -980,7 +1031,7 @@ function partyOf(
 ): Party | undefined {
   if (el === undefined) return undefined;
   const endpointEl = r.one(el, cbc("EndpointID"));
-  const endpointValue = r.value(endpointEl);
+  const endpointValue = r.value(endpointEl, "xml");
   const endpointScheme = endpointValue === undefined ? undefined : r.attr(endpointEl, "schemeID");
   const identifiers: PartyIdentifier[] = [];
   for (const pi of r.all(el, cac("PartyIdentification"))) {
@@ -988,7 +1039,7 @@ function partyOf(
     // No scheme (or a blank one): a buyer's id is the seller-assigned one (ibt-046);
     // a seller's is kept with no scheme. A blank schemeID isn't read, so it's kept as received.
     const noScheme = (r.peekAttr(idEl, "schemeID") ?? "").trim() === "";
-    const value = r.value(idEl);
+    const value = r.value(idEl, "xml");
     if (value === undefined) continue;
     identifiers.push(
       !noScheme
@@ -1005,7 +1056,7 @@ function partyOf(
   const schemeId = xmlTrim(textOf(r.one(r.one(pts, cac("TaxScheme")), cbc("ID")) ?? el));
   const companyText = textOf(r.one(pts, cbc("CompanyID")) ?? el).trim();
   if (pts !== undefined && schemeId.toUpperCase() === "GST" && companyText !== "") {
-    const company = r.get(pts, cbc("CompanyID")) as string;
+    const company = r.code(pts, cbc("CompanyID")) as string;
     r.get(pts, cac("TaxScheme"), cbc("ID"));
     taxId = taxIdOf(company, address?.country);
   }
@@ -1013,7 +1064,7 @@ function partyOf(
   const legal = r.one(el, cac("PartyLegalEntity"));
   const name = r.get(legal, cbc("RegistrationName"));
   const legalIdEl = r.one(legal, cbc("CompanyID"));
-  const legalId = r.value(legalIdEl);
+  const legalId = r.value(legalIdEl, "xml");
   if (legalId !== undefined) {
     const scheme = r.attr(legalIdEl, "schemeID");
     identifiers.push(
@@ -1047,7 +1098,7 @@ function deliveryOf(r: Reader, el: XmlElement | undefined): Delivery | undefined
   if (el === undefined) return undefined;
   const location = r.one(el, cac("DeliveryLocation"));
   const idEl = r.one(location, cbc("ID"));
-  const idValue = r.value(idEl);
+  const idValue = r.value(idEl, "xml");
   const idScheme = idValue === undefined ? undefined : r.attr(idEl, "schemeID");
   return tidy<Delivery>({
     date: r.get(el, cbc("ActualDeliveryDate")),
@@ -1487,4 +1538,77 @@ function collectUnmapped(
   };
   walk(r.root);
   return out;
+}
+
+/** The amounts ibr-126 tests wherever they are, at both targets, and those 1.1.4 adds. */
+const IBR_126_AMOUNTS = [
+  "Amount",
+  "BaseAmount",
+  "PriceAmount",
+  "LineExtensionAmount",
+  "TaxExclusiveAmount",
+  "TaxInclusiveAmount",
+  "AllowanceTotalAmount",
+  "ChargeTotalAmount",
+  "PrepaidAmount",
+  "PayableRoundingAmount",
+  "PayableAmount",
+];
+const IBR_126_AMOUNTS_114 = ["PaidAmount", "PerUnitAmount"];
+
+/** The rule each monetary total (and the tax total's amount) is tested under as raw text. */
+const RAW_TOTAL_RULES: Readonly<Record<string, string>> = {
+  PayableAmount: "ibr-091",
+  AllowanceTotalAmount: "ibr-121",
+  ChargeTotalAmount: "ibr-122",
+  TaxExclusiveAmount: "ibr-123",
+  TaxInclusiveAmount: "ibr-125",
+};
+
+/**
+ * The rules a padded amount fails on its raw text, which its trimmed value passes:
+ * aligned-ibrp-005 (any amount but a price) and, on a monetary total or the tax
+ * total's amount, ibr-091 or ibr-121 to -125. Both count the characters after the
+ * point (2 at 1.1.3, the currency's decimals at 1.1.4); 1.1.4's totals refuse any
+ * whitespace. With no target, either version's.
+ */
+function rawTextRules(
+  name: string,
+  parent: string | undefined,
+  raw: string,
+  printed: string,
+  currency: string | undefined,
+  target: Target | undefined,
+): string[] {
+  const total =
+    parent === "LegalMonetaryTotal"
+      ? RAW_TOTAL_RULES[name]
+      : parent === "TaxTotal" && name === "TaxAmount"
+        ? "ibr-124"
+        : undefined;
+  const at113 = target !== "pint-aunz@1.1.4";
+  const at114 = target !== "pint-aunz@1.1.3";
+  const decimals = (text: string) => {
+    const point = text.indexOf(".");
+    return point === -1 ? 0 : text.length - point - 1;
+  };
+  const counts = (allowed: number) => decimals(raw) > allowed && decimals(printed) <= allowed;
+  const rules: string[] = [];
+  if (total !== undefined && ((at114 && /[ \t\n\r]/.test(raw)) || (at113 && counts(2))))
+    rules.push(total);
+  if (
+    name.endsWith("Amount") &&
+    !name.endsWith("PriceAmount") &&
+    ((at113 && counts(2)) || (at114 && counts(rawDecimals(currency))))
+  )
+    rules.push("aligned-ibrp-005");
+  return rules;
+}
+
+/** The decimals aligned-ibrp-005 allows at 1.1.4, as PINT's u:currencyDecimals gives them. */
+function rawDecimals(currency: string | undefined): number {
+  const code = xmlTrim(currency ?? "").toUpperCase();
+  if (["BHD", "IQD", "JOD", "KWD", "LYD", "OMR", "TND"].includes(code)) return 3;
+  if (["CLF", "UYW"].includes(code)) return 4;
+  return 2;
 }

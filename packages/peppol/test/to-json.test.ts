@@ -920,6 +920,136 @@ describe("toJson maps the document", () => {
     expect(indicator).not.toHaveProperty("rule");
   });
 
+  test("an ABN or GLN that fails its check is warned W_IDENTIFIER, read under its code's scheme", () => {
+    const sellerId = (icd: string, value: string) =>
+      edit(
+        INVOICE,
+        /(<cac:AccountingSupplierParty>\s*<cac:Party>\s*<cbc:EndpointID[^>]*>[^<]*<\/cbc:EndpointID>)/,
+        `$1<cac:PartyIdentification><cbc:ID schemeID="${icd}">${value}</cbc:ID></cac:PartyIdentification>`,
+      );
+    const cases = [
+      ["0151", "51824753557", "AU:ABN", "ibr-120"],
+      ["0151", "51824753556", "AU:ABN", undefined],
+      ["0088", "9429000000001", "NZ:NZBN", "ibr-068"],
+      ["0088", "9429000000000", "NZ:NZBN", undefined],
+      ["0088", "4012345000000", "GLN", "ibr-068"],
+      ["0088", "4012345000009", "GLN", undefined],
+    ] as const;
+    for (const [icd, value, scheme, rule] of cases) {
+      const { document, report } = toJson(sellerId(icd, value));
+      expect(document.supplier?.identifiers?.[0]).toEqual({ scheme, value });
+      const warned = report.warnings.filter((w) => w.code === "W_IDENTIFIER");
+      expect(warned.map((w) => [w.rule, w.path])).toEqual(
+        rule === undefined
+          ? []
+          : [
+              [
+                rule,
+                "/Invoice/cac:AccountingSupplierParty[1]/cac:Party[1]/cac:PartyIdentification[1]/cbc:ID[1]",
+              ],
+            ],
+      );
+    }
+  });
+
+  test("an identifier is trimmed of XML whitespace only: a no-break space is kept, and warned", () => {
+    const xml = edit(
+      INVOICE,
+      ">51824753556</cbc:EndpointID>",
+      ">51824753556\u00a0</cbc:EndpointID>",
+    );
+    const { document, report } = toJson(xml);
+    expect(document.supplier?.endpoint?.value).toBe("51824753556\u00a0");
+    expect(report.warnings.map((w) => [w.code, w.rule])).toContainEqual([
+      "W_IDENTIFIER",
+      "ibr-120",
+    ]);
+    const spaced = toJson(
+      edit(INVOICE, ">51824753556</cbc:EndpointID>", ">\n 51824753556\t</cbc:EndpointID>"),
+    );
+    expect(spaced.document.supplier?.endpoint?.value).toBe("51824753556");
+    expect(spaced.report.warnings).toEqual([]);
+  });
+
+  test("an amount in another currency is warned wherever ibr-126 tests it, kept amounts too, by target", () => {
+    const cases = [
+      [
+        edit(
+          INVOICE,
+          /(<cbc:PriceAmount[^>]*>[^<]*<\/cbc:PriceAmount>)/,
+          '$1<cac:AllowanceCharge><cbc:ChargeIndicator>false</cbc:ChargeIndicator><cbc:Amount currencyID="NZD">1.00</cbc:Amount><cbc:BaseAmount currencyID="NZD">10.00</cbc:BaseAmount></cac:AllowanceCharge>',
+        ),
+        ["cac:AllowanceCharge[1]/cbc:Amount[1]", "cac:AllowanceCharge[1]/cbc:BaseAmount[1]"],
+        true,
+      ],
+      [
+        edit(
+          INVOICE,
+          /(<cac:TaxSubtotal>[\s\S]*?)(<cac:TaxCategory>)/,
+          '$1<cbc:PerUnitAmount currencyID="NZD">1.00</cbc:PerUnitAmount>$2',
+        ),
+        ["cbc:PerUnitAmount[1]"],
+        false,
+      ],
+      [
+        edit(
+          INVOICE,
+          /(<cac:TaxTotal>)/,
+          '<cac:PrepaidPayment><cbc:ID>P1</cbc:ID><cbc:PaidAmount currencyID="NZD">1.00</cbc:PaidAmount></cac:PrepaidPayment>$1',
+        ),
+        ["cbc:PaidAmount[1]"],
+        false,
+      ],
+    ] as const;
+    for (const [xml, ends, both] of cases)
+      for (const target of ["pint-aunz@1.1.3", "pint-aunz@1.1.4", undefined] as const) {
+        const warned = toJson(xml, target === undefined ? {} : { target }).report.warnings.filter(
+          (w) => w.code === "W_CURRENCY",
+        );
+        const expected = both || target !== "pint-aunz@1.1.3" ? ends.length : 0;
+        expect({ target, n: warned.length }).toEqual({ target, n: expected });
+        for (const [i, w] of warned.entries())
+          expect(w.path?.endsWith(ends[i] as string)).toBe(true);
+      }
+  });
+
+  test("a padded document currency or amount is trimmed, and warned under the raw-text rule it fails", () => {
+    const cur = toJson(
+      edit(INVOICE, "<cbc:DocumentCurrencyCode>AUD<", "<cbc:DocumentCurrencyCode> AUD <"),
+    );
+    expect(cur.document.currency).toBe("AUD");
+    expect(cur.report.warnings.map((w) => [w.code, w.rule, w.path])).toEqual([
+      ["W_CURRENCY", "ibr-126", "/Invoice/cbc:DocumentCurrencyCode[1]"],
+    ]);
+    const rules = (xml: string, target?: "pint-aunz@1.1.3" | "pint-aunz@1.1.4") =>
+      toJson(xml, target === undefined ? {} : { target })
+        .report.warnings.filter((w) => w.code === "W_AMOUNT_TRIMMED")
+        .map((w) => w.detail.match(/^\[([^\]]*)\]/)?.[1]);
+    const trail = edit(INVOICE, ">197.89</cbc:PayableAmount>", ">197.89 </cbc:PayableAmount>");
+    expect(toJson(trail).document.totals?.due).toBe("197.89");
+    expect(rules(trail)).toEqual(["ibr-091, aligned-ibrp-005"]);
+    expect(rules(trail, "pint-aunz@1.1.3")).toEqual(["ibr-091, aligned-ibrp-005"]);
+    // 1.1.4's totals refuse any whitespace; 1.1.3 counts only what follows the point.
+    const lead = edit(INVOICE, ">197.89</cbc:PayableAmount>", "> 197.89</cbc:PayableAmount>");
+    expect(rules(lead, "pint-aunz@1.1.4")).toEqual(["ibr-091"]);
+    expect(rules(lead, "pint-aunz@1.1.3")).toEqual([]);
+    // A price isn't tested on its raw text.
+    expect(rules(edit(INVOICE, /(<cbc:PriceAmount[^>]*>)([^<]+)</, "$1$2 <"))).toEqual([]);
+    // At 1.1.4 a three-decimal currency allows one more character after the point.
+    const bhd = edit(
+      edit(INVOICE, /currencyID="AUD"/g, 'currencyID="BHD"'),
+      "<cbc:DocumentCurrencyCode>AUD<",
+      "<cbc:DocumentCurrencyCode>BHD<",
+    );
+    const line = edit(
+      bhd,
+      /(<cac:InvoiceLine>[\s\S]*?<cbc:LineExtensionAmount[^>]*>)([^<]+)</,
+      "$1$2 <",
+    );
+    expect(rules(line, "pint-aunz@1.1.4")).toEqual([]);
+    expect(rules(line, "pint-aunz@1.1.3")).toEqual(["aligned-ibrp-005"]);
+  });
+
   test("is pure: the same input gives the same output", () => {
     expect(JSON.stringify(toJson(INVOICE))).toBe(JSON.stringify(toJson(INVOICE)));
   });

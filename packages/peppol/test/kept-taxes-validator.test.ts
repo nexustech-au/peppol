@@ -35,6 +35,14 @@ const RULES = new Set([
   "ibr-126",
   "ibr-068",
   "ibr-120",
+  "aligned-ibrp-005",
+  "ibr-co-15",
+  "ibr-091",
+  "ibr-121",
+  "ibr-122",
+  "ibr-123",
+  "ibr-124",
+  "ibr-125",
 ]);
 
 function written(name: string): string {
@@ -512,6 +520,84 @@ describe.skipIf(!READY)(
             (w) => w.code === "W_UNMAPPED_REFUSED",
           ),
         }).toEqual({ name: example.name, warned: [] });
+    });
+
+    test("toJson warns of ibr-126 exactly where the validator fires it, kept amounts too, at each target", () => {
+      const cases = [
+        edit(
+          PAYMENT,
+          /(<cbc:PriceAmount[^>]*>[^<]*<\/cbc:PriceAmount>)/,
+          '$1<cac:AllowanceCharge><cbc:ChargeIndicator>false</cbc:ChargeIndicator><cbc:Amount currencyID="NZD">1.00</cbc:Amount><cbc:BaseAmount currencyID="NZD">10.00</cbc:BaseAmount></cac:AllowanceCharge>',
+        ),
+        edit(
+          PAYMENT,
+          /(<cac:TaxSubtotal>[\s\S]*?)(<cac:TaxCategory>)/,
+          '$1<cbc:PerUnitAmount currencyID="NZD">1.00</cbc:PerUnitAmount>$2',
+        ),
+        edit(
+          PAYMENT,
+          /(<cac:TaxTotal>)/,
+          '<cac:PrepaidPayment><cbc:ID>P1</cbc:ID><cbc:PaidAmount currencyID="NZD">1.00</cbc:PaidAmount></cac:PrepaidPayment>$1',
+        ),
+        edit(PAYMENT, /(<cbc:PayableAmount currencyID=")AUD/, "$1NZD"),
+      ];
+      for (const xml of cases)
+        for (const target of TARGETS) {
+          const fired = validate(xml, target).fired.includes("ibr-126");
+          const warned = toJson(xml, { target }).report.warnings.some((w) => w.rule === "ibr-126");
+          expect({ target, warned }).toEqual({ target, warned: fired });
+        }
+    });
+
+    test("a padded amount is warned under exactly the raw-text rules the validator fires, at each target", () => {
+      const RAW = [
+        "aligned-ibrp-005",
+        "ibr-091",
+        "ibr-121",
+        "ibr-122",
+        "ibr-123",
+        "ibr-124",
+        "ibr-125",
+      ];
+      const pads = [(t: string) => ` ${t}`, (t: string) => `${t} `, (t: string) => `\n ${t}\t`];
+      for (const m of PAYMENT.matchAll(/<cbc:([A-Za-z]*Amount)( [^>]*)?>([^<]*)</g))
+        for (const pad of pads) {
+          const at = m.index as number;
+          const xml =
+            PAYMENT.slice(0, at) +
+            m[0].replace(`>${m[3]}<`, `>${pad(m[3] as string)}<`) +
+            PAYMENT.slice(at + m[0].length);
+          for (const target of TARGETS) {
+            const fired = validate(xml, target).fired.filter((r) => RAW.includes(r));
+            const warned = toJson(xml, { target })
+              .report.warnings.filter((w) => w.code === "W_AMOUNT_TRIMMED")
+              .flatMap((w) => (w.detail.match(/^\[([^\]]*)\]/)?.[1] ?? "").split(", "))
+              .sort();
+            const name = `${m[1]} ${JSON.stringify(pad("x"))}`;
+            expect({ name, target, warned }).toEqual({ name, target, warned: fired });
+          }
+        }
+    });
+
+    test("a padded document currency fails ibr-126 and ibr-co-15 in the source, and is warned under ibr-126", () => {
+      const xml = edit(PAYMENT, /(<cbc:DocumentCurrencyCode>)([^<]+)</, "$1 $2 <");
+      for (const target of TARGETS) {
+        expect(validate(xml, target).fired).toEqual(
+          expect.arrayContaining(["ibr-126", "ibr-co-15"]),
+        );
+        expect(toJson(xml, { target }).report.warnings.map((w) => [w.code, w.rule])).toEqual([
+          ["W_CURRENCY", "ibr-126"],
+        ]);
+      }
+    });
+
+    test("an ABN with a no-break space fails ibr-120 in the source, is warned, and isn't written back passing", () => {
+      const xml = edit(PAYMENT, /(<cbc:EndpointID schemeID="0151">)([^<]+)</, "$1$2\u00a0<");
+      for (const target of TARGETS) expect(validate(xml, target).fired).toContain("ibr-120");
+      const { document, report } = toJson(xml);
+      expect(report.warnings.map((w) => w.rule)).toContain("ibr-120");
+      const back = toUbl(document, { target: "pint-aunz@1.1.4" });
+      if (back.ok) for (const target of TARGETS) expect(validate(back.xml, target).ok).toBe(false);
     });
 
     test("an amount in another xs:decimal form round-trips as given, and passes on both targets", () => {
