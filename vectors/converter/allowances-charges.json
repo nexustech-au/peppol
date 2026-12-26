@@ -24,7 +24,7 @@
   ],
   "document": {
     "$schema": "https://bookkee.dev/schema/invoice/v1",
-    "bookkee": "0.2",
+    "bookkee": "0.3",
     "type": "invoice",
     "currency": "AUD",
     "number": "INV-1005",
@@ -70,9 +70,8 @@
         "base": "100.00",
         "percent": "10",
         "tax": {
-          "category": "GST",
-          "rate": "standard",
-          "percent": "10"
+          "code": "S10",
+          "amount": "1.00"
         }
       },
       {
@@ -81,39 +80,41 @@
         "reason_code": "FC",
         "amount": "15.00",
         "tax": {
-          "category": "GST",
-          "rate": "standard",
-          "percent": "10"
+          "code": "S10",
+          "amount": "1.50"
         }
+      }
+    ],
+    "tax_codes": [
+      {
+        "id": "S10",
+        "category": "GST",
+        "rate": "standard",
+        "percent": "10"
       }
     ],
     "lines": [
       {
         "id": "1",
+        "name": "Office chair",
         "description": "Office chair",
-        "item": {
-          "name": "Office chair"
-        },
         "quantity": "2",
-        "unit_code": "EA",
         "unit": "each",
+        "unit_code": "EA",
         "unit_price": "50.00",
         "tax": {
-          "category": "GST",
-          "rate": "standard",
-          "percent": "10"
+          "code": "S10",
+          "amount": "10.00"
         },
         "net": "100.00"
       },
       {
         "id": "2",
+        "name": "Footrest",
         "description": "Footrest",
-        "item": {
-          "name": "Footrest"
-        },
         "quantity": "1",
-        "unit_code": "EA",
         "unit": "each",
+        "unit_code": "EA",
         "unit_price": "60.00",
         "allowances_charges": [
           {
@@ -124,18 +125,15 @@
           }
         ],
         "tax": {
-          "category": "GST",
-          "rate": "standard",
-          "percent": "10"
+          "code": "S10",
+          "amount": "5.50"
         },
         "net": "55.00"
       }
     ],
     "taxes": [
       {
-        "category": "GST",
-        "rate": "standard",
-        "percent": "10",
+        "code": "S10",
         "base": "160.00",
         "amount": "16.00"
       }

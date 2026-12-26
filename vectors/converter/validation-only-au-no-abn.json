@@ -10,7 +10,7 @@
   },
   "document": {
     "$schema": "https://bookkee.dev/schema/invoice/v1",
-    "bookkee": "0.2",
+    "bookkee": "0.3",
     "type": "invoice",
     "currency": "AUD",
     "number": "HB-17",
@@ -43,28 +43,32 @@
     "references": {
       "purchase_order": "PO-7781"
     },
+    "tax_codes": [
+      {
+        "id": "O",
+        "category": "GST",
+        "rate": "out_of_scope"
+      }
+    ],
     "lines": [
       {
         "id": "1",
+        "name": "Honey",
         "description": "Honey 500 g",
-        "item": {
-          "name": "Honey"
-        },
         "quantity": "6",
-        "unit_code": "EA",
         "unit": "each",
+        "unit_code": "EA",
         "unit_price": "12.00",
         "tax": {
-          "category": "GST",
-          "rate": "out_of_scope"
+          "code": "O",
+          "amount": "0.00"
         },
         "net": "72.00"
       }
     ],
     "taxes": [
       {
-        "category": "GST",
-        "rate": "out_of_scope",
+        "code": "O",
         "base": "72.00",
         "amount": "0.00"
       }

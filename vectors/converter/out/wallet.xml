@@ -2,7 +2,7 @@
 <Invoice xmlns="urn:oasis:names:specification:ubl:schema:xsd:Invoice-2" xmlns:cac="urn:oasis:names:specification:ubl:schema:xsd:CommonAggregateComponents-2" xmlns:cbc="urn:oasis:names:specification:ubl:schema:xsd:CommonBasicComponents-2">
   <cbc:CustomizationID>urn:peppol:pint:billing-1@aunz-1</cbc:CustomizationID>
   <cbc:ProfileID>urn:peppol:bis:billing</cbc:ProfileID>
-  <cbc:ID>INV-1016</cbc:ID>
+  <cbc:ID>INV-1008</cbc:ID>
   <cbc:IssueDate>2026-11-28</cbc:IssueDate>
   <cbc:DueDate>2026-12-28</cbc:DueDate>
   <cbc:InvoiceTypeCode>380</cbc:InvoiceTypeCode>
@@ -58,11 +58,21 @@
       </cac:PartyLegalEntity>
     </cac:Party>
   </cac:AccountingCustomerParty>
+  <cac:PaymentMeans>
+    <cbc:PaymentMeansCode name="USDC on ethereum">ZZZ</cbc:PaymentMeansCode>
+    <cbc:PaymentID>INV-1008</cbc:PaymentID>
+    <cac:PayeeFinancialAccount>
+      <cbc:ID>0x0000000000000000000000000000000000000001</cbc:ID>
+    </cac:PayeeFinancialAccount>
+  </cac:PaymentMeans>
+  <cac:PaymentTerms>
+    <cbc:Note>Within 30 days</cbc:Note>
+  </cac:PaymentTerms>
   <cac:TaxTotal>
-    <cbc:TaxAmount currencyID="AUD">2.72</cbc:TaxAmount>
+    <cbc:TaxAmount currencyID="AUD">10.00</cbc:TaxAmount>
     <cac:TaxSubtotal>
-      <cbc:TaxableAmount currencyID="AUD">27.28</cbc:TaxableAmount>
-      <cbc:TaxAmount currencyID="AUD">2.72</cbc:TaxAmount>
+      <cbc:TaxableAmount currencyID="AUD">100.00</cbc:TaxableAmount>
+      <cbc:TaxAmount currencyID="AUD">10.00</cbc:TaxAmount>
       <cac:TaxCategory>
         <cbc:ID>S</cbc:ID>
         <cbc:Percent>10</cbc:Percent>
@@ -71,20 +81,42 @@
         </cac:TaxScheme>
       </cac:TaxCategory>
     </cac:TaxSubtotal>
+    <cac:TaxSubtotal>
+      <cbc:TaxableAmount currencyID="AUD">25.00</cbc:TaxableAmount>
+      <cbc:TaxAmount currencyID="AUD">0.00</cbc:TaxAmount>
+      <cac:TaxCategory>
+        <cbc:ID>Z</cbc:ID>
+        <cbc:Percent>0</cbc:Percent>
+        <cac:TaxScheme>
+          <cbc:ID>GST</cbc:ID>
+        </cac:TaxScheme>
+      </cac:TaxCategory>
+    </cac:TaxSubtotal>
+    <cac:TaxSubtotal>
+      <cbc:TaxableAmount currencyID="AUD">40.00</cbc:TaxableAmount>
+      <cbc:TaxAmount currencyID="AUD">0.00</cbc:TaxAmount>
+      <cac:TaxCategory>
+        <cbc:ID>E</cbc:ID>
+        <cbc:Percent>0</cbc:Percent>
+        <cac:TaxScheme>
+          <cbc:ID>GST</cbc:ID>
+        </cac:TaxScheme>
+      </cac:TaxCategory>
+    </cac:TaxSubtotal>
   </cac:TaxTotal>
   <cac:LegalMonetaryTotal>
-    <cbc:LineExtensionAmount currencyID="AUD">27.28</cbc:LineExtensionAmount>
-    <cbc:TaxExclusiveAmount currencyID="AUD">27.28</cbc:TaxExclusiveAmount>
-    <cbc:TaxInclusiveAmount currencyID="AUD">30.00</cbc:TaxInclusiveAmount>
-    <cbc:PayableAmount currencyID="AUD">30.00</cbc:PayableAmount>
+    <cbc:LineExtensionAmount currencyID="AUD">165.00</cbc:LineExtensionAmount>
+    <cbc:TaxExclusiveAmount currencyID="AUD">165.00</cbc:TaxExclusiveAmount>
+    <cbc:TaxInclusiveAmount currencyID="AUD">175.00</cbc:TaxInclusiveAmount>
+    <cbc:PayableAmount currencyID="AUD">175.00</cbc:PayableAmount>
   </cac:LegalMonetaryTotal>
   <cac:InvoiceLine>
     <cbc:ID>1</cbc:ID>
     <cbc:InvoicedQuantity unitCode="EA">1</cbc:InvoicedQuantity>
-    <cbc:LineExtensionAmount currencyID="AUD">9.10</cbc:LineExtensionAmount>
+    <cbc:LineExtensionAmount currencyID="AUD">100.00</cbc:LineExtensionAmount>
     <cac:Item>
-      <cbc:Description>Tea towel</cbc:Description>
-      <cbc:Name>Tea towel</cbc:Name>
+      <cbc:Description>Kettle</cbc:Description>
+      <cbc:Name>Kettle</cbc:Name>
       <cac:ClassifiedTaxCategory>
         <cbc:ID>S</cbc:ID>
         <cbc:Percent>10</cbc:Percent>
@@ -94,45 +126,45 @@
       </cac:ClassifiedTaxCategory>
     </cac:Item>
     <cac:Price>
-      <cbc:PriceAmount currencyID="AUD">9.10</cbc:PriceAmount>
+      <cbc:PriceAmount currencyID="AUD">100.00</cbc:PriceAmount>
     </cac:Price>
   </cac:InvoiceLine>
   <cac:InvoiceLine>
     <cbc:ID>2</cbc:ID>
-    <cbc:InvoicedQuantity unitCode="EA">1</cbc:InvoicedQuantity>
-    <cbc:LineExtensionAmount currencyID="AUD">9.09</cbc:LineExtensionAmount>
+    <cbc:InvoicedQuantity unitCode="EA">2</cbc:InvoicedQuantity>
+    <cbc:LineExtensionAmount currencyID="AUD">25.00</cbc:LineExtensionAmount>
     <cac:Item>
-      <cbc:Description>Oven mitt</cbc:Description>
-      <cbc:Name>Oven mitt</cbc:Name>
+      <cbc:Description>Bread loaf</cbc:Description>
+      <cbc:Name>Bread</cbc:Name>
       <cac:ClassifiedTaxCategory>
-        <cbc:ID>S</cbc:ID>
-        <cbc:Percent>10</cbc:Percent>
+        <cbc:ID>Z</cbc:ID>
+        <cbc:Percent>0</cbc:Percent>
         <cac:TaxScheme>
           <cbc:ID>GST</cbc:ID>
         </cac:TaxScheme>
       </cac:ClassifiedTaxCategory>
     </cac:Item>
     <cac:Price>
-      <cbc:PriceAmount currencyID="AUD">9.09</cbc:PriceAmount>
+      <cbc:PriceAmount currencyID="AUD">12.50</cbc:PriceAmount>
     </cac:Price>
   </cac:InvoiceLine>
   <cac:InvoiceLine>
     <cbc:ID>3</cbc:ID>
-    <cbc:InvoicedQuantity unitCode="EA">1</cbc:InvoicedQuantity>
-    <cbc:LineExtensionAmount currencyID="AUD">9.09</cbc:LineExtensionAmount>
+    <cbc:InvoicedQuantity unitCode="MON">1</cbc:InvoicedQuantity>
+    <cbc:LineExtensionAmount currencyID="AUD">40.00</cbc:LineExtensionAmount>
     <cac:Item>
-      <cbc:Description>Apron</cbc:Description>
-      <cbc:Name>Apron</cbc:Name>
+      <cbc:Description>Residential rent share</cbc:Description>
+      <cbc:Name>Rent</cbc:Name>
       <cac:ClassifiedTaxCategory>
-        <cbc:ID>S</cbc:ID>
-        <cbc:Percent>10</cbc:Percent>
+        <cbc:ID>E</cbc:ID>
+        <cbc:Percent>0</cbc:Percent>
         <cac:TaxScheme>
           <cbc:ID>GST</cbc:ID>
         </cac:TaxScheme>
       </cac:ClassifiedTaxCategory>
     </cac:Item>
     <cac:Price>
-      <cbc:PriceAmount currencyID="AUD">9.09</cbc:PriceAmount>
+      <cbc:PriceAmount currencyID="AUD">40.00</cbc:PriceAmount>
     </cac:Price>
   </cac:InvoiceLine>
 </Invoice>

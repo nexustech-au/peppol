@@ -2,7 +2,7 @@
   "$comment": "Converter test vector for @nexustech/au-einvoice. CC0-1.0: no rights reserved. Every party, number and address is fictitious; the ABNs are valid check-digit examples.",
   "license": "CC0-1.0",
   "name": "amount-only-lines",
-  "description": "A captured receipt: lines with only an amount, a refund, a line with a quantity and no price, a negative price; no tax breakdown, due date, terms or amount due; two notes; a bank account with no code; no buyer name or address, and no seller country.",
+  "description": "A captured receipt: lines with only an amount and its GST, a refund, a line with a quantity and no price (100.00 ÷ 4 is exact), a negative price; no tax breakdown, due date or amount due; terms given as n/a; two notes; a bank account with no code; no buyer address, and no seller country.",
   "covers": [
     "ibt-020",
     "ibt-022",
@@ -18,7 +18,7 @@
   ],
   "document": {
     "$schema": "https://bookkee.dev/schema/invoice/v1",
-    "bookkee": "0.2",
+    "bookkee": "0.3",
     "type": "invoice",
     "currency": "AUD",
     "number": "8813",
@@ -37,6 +37,7 @@
       }
     },
     "buyer": {
+      "name": "Example Cafe Pty Ltd",
       "tax_id": {
         "scheme": "AU:ABN",
         "value": "99000000032"
@@ -45,46 +46,50 @@
     "references": {
       "purchase_order": "PO-7781"
     },
+    "tax_codes": [
+      {
+        "id": "S10",
+        "category": "GST",
+        "rate": "standard",
+        "percent": "10"
+      }
+    ],
     "lines": [
       {
-        "description": "Call-out fee",
-        "net": "40.00",
+        "name": "Call-out fee",
         "tax": {
-          "category": "GST",
-          "rate": "standard",
-          "percent": "10"
-        }
+          "code": "S10",
+          "amount": "4.00"
+        },
+        "net": "40.00"
       },
       {
-        "description": "Refund of last visit's overcharge",
-        "net": "-15.00",
+        "name": "Refund of last visit's overcharge",
         "tax": {
-          "category": "GST",
-          "rate": "standard",
-          "percent": "10"
-        }
+          "code": "S10",
+          "amount": "-1.50"
+        },
+        "net": "-15.00"
       },
       {
-        "description": "Labour",
-        "quantity": "3",
+        "name": "Labour",
+        "quantity": "4",
         "unit": "hrs",
-        "net": "100.00",
         "tax": {
-          "category": "GST",
-          "rate": "standard",
-          "percent": "10"
-        }
+          "code": "S10",
+          "amount": "10.00"
+        },
+        "net": "100.00"
       },
       {
-        "description": "Returned part",
+        "name": "Returned part",
         "quantity": "1",
         "unit_price": "-5.00",
-        "net": "-5.00",
         "tax": {
-          "category": "GST",
-          "rate": "standard",
-          "percent": "10"
-        }
+          "code": "S10",
+          "amount": "-0.50"
+        },
+        "net": "-5.00"
       }
     ],
     "notes": ["Thank you for your business", "Please quote the invoice number"],
@@ -98,7 +103,8 @@
             "name": "Harbour Office Supplies"
           }
         }
-      ]
+      ],
+      "terms": "n/a"
     },
     "totals": {
       "lines": "120.00",
@@ -110,44 +116,37 @@
   "expect": {
     "ok": true,
     "derived": [
-      "ibg-23",
-      "ibt-020",
-      "ibt-022",
-      "ibt-030",
-      "ibt-034",
-      "ibt-040",
-      "ibt-044",
-      "ibt-047",
-      "ibt-049",
-      "ibt-055",
-      "ibt-081",
-      "ibt-115",
+      "ibt-118",
       "ibt-116",
       "ibt-117",
-      "ibt-126",
-      "ibt-126",
-      "ibt-126",
-      "ibt-126",
       "ibt-129",
+      "ibt-146",
       "ibt-129",
+      "ibt-146",
+      "ibt-146",
       "ibt-129",
-      "ibt-130",
-      "ibt-130",
-      "ibt-130",
-      "ibt-130",
       "ibt-146",
-      "ibt-146",
-      "ibt-146",
-      "ibt-146",
-      "ibt-153",
-      "ibt-153",
-      "ibt-153",
-      "ibt-153"
+      "ibt-115",
+      "ibt-034",
+      "ibt-049",
+      "ibt-030",
+      "ibt-047",
+      "ibt-040",
+      "ibt-055",
+      "ibt-081",
+      "ibt-022",
+      "ibt-126",
+      "ibt-130",
+      "ibt-126",
+      "ibt-130",
+      "ibt-126",
+      "ibt-130",
+      "ibt-126",
+      "ibt-130"
     ],
     "warnings": []
   },
   "options": {
-    "target": "pint-aunz@1.1.4",
-    "ownName": "Example Cafe Pty Ltd"
+    "target": "pint-aunz@1.1.4"
   }
 }

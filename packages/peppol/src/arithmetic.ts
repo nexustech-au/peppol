@@ -19,7 +19,50 @@ import {
   within,
   ZERO,
 } from "./decimal";
-import type { AllowanceCharge, BookkeeDocument, Tax } from "./document";
+import type { LineAllowanceCharge, TaxCode, Totals } from "./document";
+
+/**
+ * The parts of a document the totals formulas read; any total may be absent.
+ * Each item's and row's `tax` (a row is its own) is read by `taxOf`: by
+ * default, its `code` looked up in `tax_codes`.
+ */
+export interface CheckedDocument {
+  tax_codes?: readonly TaxCode[];
+  lines?: readonly ({ tax?: unknown } | undefined)[];
+  allowances_charges?: readonly (LineAllowanceCharge & { tax?: unknown })[];
+  taxes?: readonly { base?: string; amount?: string }[];
+  totals?: Partial<Totals>;
+}
+
+/**
+ * A tax as `toUbl` reads it from its code: the scheme (always GST in PINT
+ * A-NZ), the rate name, the PINT category for a code given by it, and the
+ * percent.
+ */
+export interface ResolvedTax {
+  category: string;
+  rate?: TaxRate | "other";
+  code?: string;
+  percent?: string;
+}
+
+/** The tax a `tax_codes` id names, or `undefined` when there is none. */
+export function taxOfCode(
+  codes: readonly TaxCode[] | undefined,
+  id: string | undefined,
+): ResolvedTax | undefined {
+  if (id === undefined || !Array.isArray(codes)) return undefined;
+  const found = codes.find((c) => typeof c === "object" && c !== null && c.id === id);
+  if (found === undefined) return undefined;
+  const tax: ResolvedTax = {
+    category: "GST",
+    rate: found.category === "other" ? "other" : found.rate,
+  };
+  if (found.category === "other" && found.pint_category !== undefined)
+    tax.code = found.pint_category;
+  if (found.percent !== undefined) tax.percent = found.percent;
+  return tax;
+}
 
 /** A formula that does not hold. */
 export interface ArithmeticFailure {
@@ -35,7 +78,7 @@ const HUNDRED: Decimal = { units: 100n, scale: 0 };
 const EXACT_CATEGORIES: ReadonlySet<string> = new Set(["Z", "E", "G", "O"]);
 
 /** The PINT category code of a tax, or `undefined`. */
-export function categoryCode(tax: Tax | undefined): string | undefined {
+export function categoryCode(tax: Partial<ResolvedTax> | undefined): string | undefined {
   if (tax === undefined) return undefined;
   if (tax.rate === "other" || tax.rate === undefined) return tax.code;
   return TAX_CATEGORY_BY_RATE[tax.rate as TaxRate];
@@ -61,7 +104,7 @@ function samePercent(a: string | undefined, b: string | undefined): boolean {
   return compare(x, y) === 0;
 }
 
-function sumOf(items: AllowanceCharge[], kind: AllowanceCharge["kind"]): Decimal {
+function sumOf(items: readonly LineAllowanceCharge[], kind: LineAllowanceCharge["kind"]): Decimal {
   return sum(
     items
       .filter((ac) => ac.kind === kind)
@@ -78,13 +121,15 @@ function sumOf(items: AllowanceCharge[], kind: AllowanceCharge["kind"]): Decimal
  * validator tests them exactly, so toUbl passes zero.
  */
 export function checkArithmetic(
-  doc: BookkeeDocument,
+  doc: CheckedDocument,
   lineNets: readonly (Decimal | undefined)[],
   linesTotal: Decimal | undefined,
   slack: Decimal = CENTS_2,
+  taxOf: (ref: unknown) => ResolvedTax | undefined = (ref) =>
+    taxOfCode(doc.tax_codes, (ref as { code?: string } | undefined)?.code),
 ): ArithmeticFailure[] {
   const failures: ArithmeticFailure[] = [];
-  const t = doc.totals ?? {};
+  const t: Partial<Totals> = doc.totals ?? {};
   const acs = doc.allowances_charges ?? [];
   const nets = lineNets.filter((d): d is Decimal => d !== undefined);
   const allNets = nets.length === lineNets.length && nets.length > 0;
@@ -153,7 +198,8 @@ export function checkArithmetic(
   }
 
   taxes.forEach((row, index) => {
-    const code = categoryCode(row);
+    const rowTax = taxOf(row);
+    const code = categoryCode(rowTax);
     // PINT A-NZ's exact categories: z-, e-, g- and o-08 and -09; S has 1.00.
     // A code outside the five (such as K) fails only the code list
     // (aligned-ibrp-cl-01-aunz), so no row rule is tested for it.
@@ -163,15 +209,17 @@ export function checkArithmetic(
     const pointer = `/taxes/${index}`;
     // A row with no rate fails aligned-ibrp-048-aunz, unless it is O; PINT's
     // s-08 then tests no rate, so the S row isn't tested against its lines.
-    const unrated = code !== "O" && dec(row.percent) === undefined;
+    const unrated = code !== "O" && dec(rowTax?.percent) === undefined;
     if (code !== undefined && rowBase !== undefined && allNets && !(code === "S" && unrated)) {
-      const inCategory = (tax: Tax | undefined) =>
+      const inCategory = (ref: unknown) => {
         // z-, e-, g- and o-08 sum the category's items whatever their rate.
-        categoryCode(tax) === code && (exact || samePercent(tax?.percent, row.percent));
+        const tax = taxOf(ref);
+        return categoryCode(tax) === code && (exact || samePercent(tax?.percent, rowTax?.percent));
+      };
       const lines = (doc.lines ?? [])
-        .map((line, i) => (inCategory(line.tax) ? lineNets[i] : undefined))
+        .map((line, i) => (inCategory(line?.tax) ? lineNets[i] : undefined))
         .filter((d): d is Decimal => d !== undefined);
-      const docAcs = acs.filter((ac) => inCategory(ac.tax));
+      const docAcs = acs.filter((ac) => inCategory(ac?.tax));
       const expected = add(
         subtract(sum(lines), sumOf(docAcs, "allowance")),
         sumOf(docAcs, "charge"),
@@ -204,7 +252,7 @@ export function checkArithmetic(
     // rounds to 0; otherwise it is within 1.00 of round(base × rate) / 100.
     // XPath's round takes halves up, toward +∞.
     if (amount !== undefined && rowBase !== undefined) {
-      const percent = code === "O" ? undefined : dec(row.percent);
+      const percent = code === "O" ? undefined : dec(rowTax?.percent);
       const roundedRate = percent === undefined ? undefined : xpathRound(percent);
       const expected =
         roundedRate === undefined || roundedRate.units === 0n
@@ -246,7 +294,7 @@ export interface LineNetTerms {
   price: Decimal;
   /** Above zero; `undefined` means 1. */
   baseQuantity?: Decimal | undefined;
-  allowances?: readonly AllowanceCharge[] | undefined;
+  allowances?: readonly LineAllowanceCharge[] | undefined;
 }
 
 /**

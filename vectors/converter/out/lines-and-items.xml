@@ -125,7 +125,6 @@
     <cbc:InvoicedQuantity unitCode="HUR">2</cbc:InvoicedQuantity>
     <cbc:LineExtensionAmount currencyID="AUD">170.00</cbc:LineExtensionAmount>
     <cac:Item>
-      <cbc:Description>Installation labour</cbc:Description>
       <cbc:Name>Installation labour</cbc:Name>
       <cac:ClassifiedTaxCategory>
         <cbc:ID>S</cbc:ID>

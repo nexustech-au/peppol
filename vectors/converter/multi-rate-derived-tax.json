@@ -2,11 +2,11 @@
   "$comment": "Converter test vector for @nexustech/au-einvoice. CC0-1.0: no rights reserved. Every party, number and address is fictitious; the ABNs are valid check-digit examples.",
   "license": "CC0-1.0",
   "name": "multi-rate-derived-tax",
-  "description": "Two standard rates, a zero-rated line and a freight charge, with no tax breakdown: one row per category and rate, each its taxable amount × rate, and the cent of rounding between those (2.62) and the printed GST (2.63) goes to the 15% row, whose 1.5075 rounded the other way less than the 10% row's 1.105.",
+  "description": "Two standard rates, a zero-rated line and a freight charge, each with its GST, and no tax breakdown: one row per category and rate, each the sum of its items' nets and GST. The tea's GST, 1.52, is 10.05 × 15% = 1.5075 rounded up a cent, as printed, within 0.01 of its rounded rate.",
   "covers": ["ibt-110", "ibt-116", "ibt-117", "ibt-118", "ibt-119"],
   "document": {
     "$schema": "https://bookkee.dev/schema/invoice/v1",
-    "bookkee": "0.2",
+    "bookkee": "0.3",
     "type": "invoice",
     "currency": "AUD",
     "number": "INV-1017",
@@ -43,55 +43,66 @@
     "references": {
       "purchase_order": "PO-7781"
     },
+    "tax_codes": [
+      {
+        "id": "S10",
+        "category": "GST",
+        "rate": "standard",
+        "percent": "10"
+      },
+      {
+        "id": "S15",
+        "category": "GST",
+        "rate": "standard",
+        "percent": "15"
+      },
+      {
+        "id": "Z",
+        "category": "GST",
+        "rate": "free",
+        "percent": "0"
+      }
+    ],
     "lines": [
       {
         "id": "1",
+        "name": "Kettle",
         "description": "Kettle",
-        "item": {
-          "name": "Kettle"
-        },
         "quantity": "1",
-        "unit_code": "EA",
         "unit": "each",
+        "unit_code": "EA",
         "unit_price": "10.05",
         "tax": {
-          "category": "GST",
-          "rate": "standard",
-          "percent": "10"
+          "code": "S10",
+          "amount": "1.01"
         },
         "net": "10.05"
       },
       {
         "id": "2",
+        "name": "Tea",
         "description": "Imported tea",
-        "item": {
-          "name": "Tea"
-        },
         "quantity": "1",
-        "unit_code": "EA",
         "unit": "each",
+        "unit_code": "EA",
         "unit_price": "10.05",
         "tax": {
-          "category": "GST",
-          "rate": "standard",
-          "percent": "15"
+          "code": "S15",
+          "amount": "1.52"
         },
         "net": "10.05"
       },
       {
         "id": "3",
+        "name": "Bread",
         "description": "Bread",
-        "item": {
-          "name": "Bread"
-        },
         "quantity": "1",
-        "unit_code": "EA",
         "unit": "each",
+        "unit_code": "EA",
         "unit_price": "5.00",
         "tax": {
-          "category": "GST",
-          "rate": "free",
-          "percent": "0"
+          "code": "Z",
+          "amount": "0.00"
         },
         "net": "5.00"
       }
@@ -103,9 +114,8 @@
         "reason_code": "FC",
         "amount": "1.00",
         "tax": {
-          "category": "GST",
-          "rate": "standard",
-          "percent": "10"
+          "code": "S10",
+          "amount": "0.10"
         }
       }
     ],
@@ -121,17 +131,19 @@
   "expect": {
     "ok": true,
     "derived": [
-      "ibg-23",
-      "ibt-030",
+      "ibt-118",
+      "ibt-116",
+      "ibt-117",
+      "ibt-118",
+      "ibt-116",
+      "ibt-117",
+      "ibt-118",
+      "ibt-116",
+      "ibt-117",
       "ibt-034",
-      "ibt-047",
       "ibt-049",
-      "ibt-116",
-      "ibt-116",
-      "ibt-116",
-      "ibt-117",
-      "ibt-117",
-      "ibt-117"
+      "ibt-030",
+      "ibt-047"
     ],
     "warnings": []
   },

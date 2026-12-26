@@ -80,7 +80,6 @@
     <cbc:InvoicedQuantity unitCode="EA">1</cbc:InvoicedQuantity>
     <cbc:LineExtensionAmount currencyID="NZD">400.00</cbc:LineExtensionAmount>
     <cac:Item>
-      <cbc:Description>Plumbing labour and materials</cbc:Description>
       <cbc:Name>Plumbing labour and materials</cbc:Name>
       <cac:ClassifiedTaxCategory>
         <cbc:ID>S</cbc:ID>

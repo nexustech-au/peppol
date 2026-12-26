@@ -118,6 +118,12 @@ const NOT_IN_UBL = [
   /^\/lines\/\d+\/(total|tax\/amount)$/,
 ];
 
+/**
+ * A wallet's fields, which UBL has no place for: toJson reads its ZZZ means
+ * back as given, an account id and a text, and its memo as the payment id.
+ */
+const WALLET_WRITTEN = /^\/payment\/(means\/\d+\/(wallet\/.*|account\/id|text)|reference)$/;
+
 describe("converter vectors (vectors/converter)", () => {
   test("there is a vector for each mapping group, each kind of refusal, and the named cases", () => {
     const names = vectors.map((v) => v.name);
@@ -192,8 +198,10 @@ describe("converter vectors (vectors/converter)", () => {
     const back = toJson(result.xml).document;
     const before = leaves(vector.document);
     const after = leaves(back);
+    const hasWallet = (vector.document.payment?.means ?? []).some((m) => m.wallet !== undefined);
     const allowed = (pointer: string) =>
       NOT_IN_UBL.some((re) => re.test(pointer)) ||
+      (hasWallet && WALLET_WRITTEN.test(pointer)) ||
       notWritten.some((p) => pointer.startsWith(`${p}/`)) ||
       derived.some((p) => pointer === p || pointer.startsWith(`${p}/`));
     const differences: string[] = [];

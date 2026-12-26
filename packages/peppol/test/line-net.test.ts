@@ -23,6 +23,13 @@ interface PriceCase {
   written: { quantity: string; price: string };
 }
 
+/** A line with no price whose net ÷ quantity isn't exact: refused as missing `term`. */
+interface RefusedCase {
+  name: string;
+  line: PriceCase["line"];
+  term: string;
+}
+
 interface CheckCase {
   name: string;
   quantity: string;
@@ -39,7 +46,6 @@ const money = (c: number) => (c < 0 ? "-" : "") + (Math.abs(c) / 100).toFixed(2)
 
 function documentFor(c: PriceCase["line"]): BookkeeDocument {
   const doc = structuredClone(base.document) as unknown as BookkeeDocument;
-  const S = { category: "GST", rate: "standard", percent: "10" } as const;
   const lineAcs = [
     ...(c.allowances ?? []).map((amount) => ({
       kind: "allowance" as const,
@@ -48,34 +54,33 @@ function documentFor(c: PriceCase["line"]): BookkeeDocument {
     })),
     ...(c.charges ?? []).map((amount) => ({ kind: "charge" as const, amount, reason: "Freight" })),
   ];
+  const net = cents(c.net);
+  const tax = Math.sign(net) * Math.round(Math.abs(net) / 10);
   doc.lines = [
     {
-      description: "Vector line",
+      name: "Vector line",
       net: c.net,
-      tax: S,
+      tax: { code: "S10", amount: money(tax) },
       ...(c.quantity === undefined ? {} : { quantity: c.quantity }),
       ...(c.price === undefined ? {} : { unit_price: c.price }),
       ...(c.base_quantity === undefined ? {} : { base_quantity: c.base_quantity }),
       ...(lineAcs.length === 0 ? {} : { allowances_charges: lineAcs }),
     },
   ];
-  const net = cents(c.net);
-  const tax = Math.sign(net) * Math.round(Math.abs(net) / 10);
   doc.totals = { net: money(net), tax: money(tax), total: money(net + tax) };
-  doc.taxes = [
-    { category: "GST", rate: "standard", percent: "10", base: money(net), amount: money(tax) },
-  ];
+  doc.taxes = [{ code: "S10", base: money(net), amount: money(tax) }];
   return doc;
 }
 
 describe("line-net vectors (vectors/line-net.json)", () => {
   test("the file is versioned, licensed and shipped", () => {
-    expect(vectorFile.version).toBe(1);
+    expect(vectorFile.version).toBe(2);
     expect(vectorFile.license).toBe("CC0-1.0");
     expect(pkg.files).toContain("vectors");
     expect(pkg.exports).toHaveProperty(["./vectors/line-net.json"]);
     expect(vectorFile.check.some((c) => c.pass)).toBe(true);
     expect(vectorFile.check.some((c) => !c.pass)).toBe(true);
+    expect(vectorFile.refused.length).toBeGreaterThan(0);
   });
 
   test.each((vectorFile.price as PriceCase[]).map((v) => [v.name, v] as const))("%s", (_n, v) => {
@@ -86,6 +91,16 @@ describe("line-net vectors (vectors/line-net.json)", () => {
     expect(line.match(/<cbc:PriceAmount[^>]*>([^<]+)</)?.[1]).toBe(v.written.price);
     expect(line.match(/<cbc:BaseQuantity[^>]*>([^<]+)</)?.[1]).toBe(v.line.base_quantity);
   });
+
+  test.each((vectorFile.refused as RefusedCase[]).map((v) => [v.name, v] as const))(
+    "%s",
+    (_n, v) => {
+      const result = toUbl(documentFor(v.line), base.options as { target: "pint-aunz@1.1.4" });
+      expect(result.ok ? [] : result.refusals.map((r) => [r.rule, r.reason, r.pointers])).toEqual([
+        [v.term, "missing_term", ["/lines/0/unit_price"]],
+      ]);
+    },
+  );
 
   test.each(vectorFile.check.map((v) => [`check: ${v.name}`, v as CheckCase] as const))(
     "%s",

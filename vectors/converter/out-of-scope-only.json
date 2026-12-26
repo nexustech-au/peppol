@@ -6,7 +6,7 @@
   "covers": ["ibt-118", "ibt-151"],
   "document": {
     "$schema": "https://bookkee.dev/schema/invoice/v1",
-    "bookkee": "0.2",
+    "bookkee": "0.3",
     "type": "invoice",
     "currency": "AUD",
     "number": "INV-1009",
@@ -46,28 +46,32 @@
     "references": {
       "purchase_order": "PO-7781"
     },
+    "tax_codes": [
+      {
+        "id": "O",
+        "category": "GST",
+        "rate": "out_of_scope"
+      }
+    ],
     "lines": [
       {
         "id": "1",
+        "name": "Lawn mowing",
         "description": "Lawn mowing",
-        "item": {
-          "name": "Lawn mowing"
-        },
         "quantity": "4",
-        "unit_code": "HUR",
         "unit": "hour",
+        "unit_code": "HUR",
         "unit_price": "45.00",
         "tax": {
-          "category": "GST",
-          "rate": "out_of_scope"
+          "code": "O",
+          "amount": "0.00"
         },
         "net": "180.00"
       }
     ],
     "taxes": [
       {
-        "category": "GST",
-        "rate": "out_of_scope",
+        "code": "O",
         "base": "180.00",
         "amount": "0.00"
       }

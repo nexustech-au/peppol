@@ -6,15 +6,23 @@ import { isValidAbn, isValidNzGstNumber, parseGstBranchNumber } from "@nexustech
 import { checkArithmetic, lineNetHolds, lineNetOf } from "./arithmetic";
 import { decodeBase64, sha256Hex } from "./bytes";
 import {
+  currencyMinorUnits,
   SELF_BILLED_TYPE_CODES,
   TAX_RATE_BY_CATEGORY,
   type TaxCategoryCode,
   unitLabel,
 } from "./codelists";
-import { compare, type Decimal, format, parseDecimal, round } from "./decimal";
-
-const TEN: Decimal = { units: 10n, scale: 0 };
-
+import {
+  add,
+  compare,
+  type Decimal,
+  format,
+  multiply,
+  parseDecimal,
+  round,
+  subtract,
+  sum,
+} from "./decimal";
 import {
   type Address,
   type AllowanceCharge,
@@ -25,7 +33,9 @@ import {
   type Contact,
   type Delivery,
   type DocumentType,
+  type ItemTax,
   type Line,
+  type LineAllowanceCharge,
   type Party,
   type PartyIdentifier,
   type PaymentAccount,
@@ -34,18 +44,20 @@ import {
   type Period,
   type References,
   type SchemedId,
-  type Tax,
   type TaxBreakdown,
+  type TaxCode,
   type Totals,
   type UnmappedFragment,
 } from "./document";
 import { PeppolXmlError } from "./errors";
-import { type ConversionReport, newReport } from "./report";
+import { type ConversionReport, type DerivedTerm, newReport } from "./report";
 import { bookkeeScheme } from "./schemes";
 import { CUSTOMIZATION_ID, type Target } from "./targets";
 import { parseXml, type XmlLimits } from "./xml/parse";
 import { NS, stepName, textOf, type XmlElement } from "./xml/tree";
 import { canonicalXml, escapeAttribute } from "./xml/write";
+
+const TEN: Decimal = { units: 10n, scale: 0 };
 
 /** Options for {@link toJson}. */
 export interface ToJsonOptions extends XmlLimits {
@@ -178,7 +190,10 @@ function accountScheme(branch: string | undefined, id: string): string | undefin
  * Always converts when the XML parses and the root is `Invoice` or
  * `CreditNote`, whatever the rules say. Values are copied as printed
  * (trimmed) and nothing is recomputed; when the document's own totals don't
- * add up the report says so (`W_ARITH_TOTAL`). UBL with no Bookkee field is
+ * add up the report says so (`W_ARITH_TOTAL`). Each tax category and percent
+ * becomes a `tax_codes` entry the items and rows refer to. UBL carries no
+ * item GST, so each item's `tax.amount` is derived (see {@link allocateGst})
+ * and listed in `report.derived`. UBL with no Bookkee field is
  * kept under `ext."org.peppol".unmapped`, so {@link toUbl} can write it back.
  *
  * Pure: no I/O, no clock, no network. Throws {@link PeppolXmlError} when the
@@ -246,15 +261,8 @@ export function toJson(xml: string | Uint8Array, options: ToJsonOptions = {}): T
 
   // References
   const references: References = {};
-  let buyerReference = r.get(root, cbc("BuyerReference"));
-  if (buyerReference === "n/a") {
-    buyerReference = undefined;
-    warn(
-      "W_PLACEHOLDER_BUYER_REFERENCE",
-      'The buyer reference (ibt-010) is "n/a", a placeholder: read as absent',
-      "/references/buyer_reference",
-    );
-  }
+  // As given, "n/a" too: it is the caller's, and toUbl writes it as such.
+  const buyerReference = r.get(root, cbc("BuyerReference"));
   const order = r.one(root, cac("OrderReference"));
   references.purchase_order = r.get(order, cbc("ID"));
   references.sales_order = r.get(order, cbc("SalesOrderID"));
@@ -334,6 +342,8 @@ export function toJson(xml: string | Uint8Array, options: ToJsonOptions = {}): T
     const codeEl = r.one(pm, cbc("PaymentMeansCode"));
     const code = r.value(codeEl);
     if (code === undefined) return;
+    // The payment means text (ibt-082) is PaymentMeansCode/@name.
+    const text = r.attr(codeEl, "name");
     if (isCreditNote && index === 0) dueDate = r.get(pm, cbc("PaymentDueDate"));
     const account = r.one(pm, cac("PayeeFinancialAccount"));
     const accountIdEl = r.one(account, cbc("ID"));
@@ -353,7 +363,13 @@ export function toJson(xml: string | Uint8Array, options: ToJsonOptions = {}): T
       r.value(branchEl);
       const billerCode = r.value(accountIdEl) as string;
       const crn = r.value(paymentIdEl) as string;
-      means.push({ code: "BPAY", bpay: { biller_code: billerCode, crn } });
+      means.push(
+        tidy<PaymentMeans>({
+          code: "BPAY",
+          text,
+          bpay: { biller_code: billerCode, crn },
+        }) as PaymentMeans,
+      );
       return;
     }
     if (paymentIdEl !== undefined && paymentId !== "") {
@@ -365,7 +381,8 @@ export function toJson(xml: string | Uint8Array, options: ToJsonOptions = {}): T
         );
     }
     const id = r.value(accountIdEl);
-    const entry: PaymentMeans = { code };
+    // A wallet (code ZZZ) is read back as given: the code, text and account id.
+    const entry: PaymentMeans = text === undefined ? { code } : { code, text };
     if (id !== undefined) {
       const branch = r.get(account, cac("FinancialInstitutionBranch"), cbc("ID"));
       const name = r.get(account, cbc("Name"));
@@ -380,41 +397,13 @@ export function toJson(xml: string | Uint8Array, options: ToJsonOptions = {}): T
     means,
   });
 
-  const allowancesCharges = r
-    .all(root, cac("AllowanceCharge"))
-    .map((el) => allowanceChargeOf(r, el, money, true, warn));
+  const codes = new TaxCodes();
 
-  // Tax total: the first with a breakdown is mapped; others (tax currency) are kept.
-  const taxTotals = r.all(root, cac("TaxTotal"));
-  const taxTotal =
-    taxTotals.find((tt) => r.one(tt, cac("TaxSubtotal")) !== undefined) ??
-    taxTotals.find((tt) => {
-      const cur = r.peekAttr(r.one(tt, cbc("TaxAmount")), "currencyID");
-      return cur === undefined || cur === currency;
-    });
-  const taxes: TaxBreakdown[] = r.all(taxTotal, cac("TaxSubtotal")).map((st) => {
-    const tax = taxOf(r, r.one(st, cac("TaxCategory")));
-    const base = money(st, cbc("TaxableAmount"));
-    const amount = money(st, cbc("TaxAmount"));
-    return tidy({ ...tax, base, amount }) as TaxBreakdown;
-  });
-
-  const lmt = r.one(root, cac("LegalMonetaryTotal"));
-  const totals = tidy<Totals>({
-    lines: money(lmt, cbc("LineExtensionAmount")),
-    allowances: money(lmt, cbc("AllowanceTotalAmount")),
-    charges: money(lmt, cbc("ChargeTotalAmount")),
-    net: money(lmt, cbc("TaxExclusiveAmount")),
-    tax: money(taxTotal, cbc("TaxAmount")),
-    rounding: money(lmt, cbc("PayableRoundingAmount")),
-    total: money(lmt, cbc("TaxInclusiveAmount")),
-    paid: money(lmt, cbc("PrepaidAmount")),
-    due: money(lmt, cbc("PayableAmount")),
-  });
-
+  // Lines first, so tax codes are numbered in the order lines, document
+  // allowances and charges, then breakdown rows use them.
   const lineStep = cac(isInvoice ? "InvoiceLine" : "CreditNoteLine");
   const quantityStep = cbc(isInvoice ? "InvoicedQuantity" : "CreditedQuantity");
-  const lines: Line[] = r.all(root, lineStep).map((el) => {
+  const lines: Line[] = r.all(root, lineStep).map((el, index) => {
     const quantityEl = r.one(el, quantityStep);
     const quantity = r.value(quantityEl);
     const unitCode = quantity === undefined ? undefined : r.attr(quantityEl, "unitCode");
@@ -427,17 +416,15 @@ export function toJson(xml: string | Uint8Array, options: ToJsonOptions = {}): T
     const standardScheme = standardValue === undefined ? undefined : r.attr(standard, "schemeID");
     return tidy<Line>({
       id: r.get(el, cbc("ID")),
+      name: r.get(item, cbc("Name")) as string,
       description: r.get(item, cbc("Description")),
-      item: tidy({
-        name: r.get(item, cbc("Name")),
-        seller_id: r.get(item, cac("SellersItemIdentification"), cbc("ID")),
-        buyer_id: r.get(item, cac("BuyersItemIdentification"), cbc("ID")),
-        standard_id:
-          standardValue === undefined
-            ? undefined
-            : (tidy({ scheme: standardScheme, value: standardValue }) as SchemedId),
-        origin_country: r.get(item, cac("OriginCountry"), cbc("IdentificationCode")),
-      }),
+      sku: r.get(item, cac("SellersItemIdentification"), cbc("ID")),
+      buyer_item_id: r.get(item, cac("BuyersItemIdentification"), cbc("ID")),
+      barcode:
+        standardValue === undefined
+          ? undefined
+          : (tidy({ scheme: standardScheme, value: standardValue }) as SchemedId),
+      origin_country: r.get(item, cac("OriginCountry"), cbc("IdentificationCode")),
       order_line_ref: r.get(el, cac("OrderLineReference"), cbc("LineID")),
       quantity,
       unit: unitCode === undefined ? undefined : unitLabel(unitCode),
@@ -447,33 +434,83 @@ export function toJson(xml: string | Uint8Array, options: ToJsonOptions = {}): T
       base_unit_code: baseQuantity === undefined ? undefined : r.attr(baseEl, "unitCode"),
       allowances_charges: r
         .all(el, cac("AllowanceCharge"))
-        .map((ac) => allowanceChargeOf(r, ac, money, false, warn)),
-      tax: taxOf(r, r.one(item, cac("ClassifiedTaxCategory"))),
+        .map((ac) => lineAllowanceChargeOf(r, ac, money, warn)),
+      // A line with no tax category has no tax (W_TAX_CATEGORY).
+      tax: itemTaxOf(
+        codes,
+        readTax(r, r.one(item, cac("ClassifiedTaxCategory")), `/lines/${index}/tax`, warn),
+      ) as ItemTax,
       net: money(el, cbc("LineExtensionAmount")),
       period: periodOf(r, r.one(el, cac("InvoicePeriod"))),
     }) as Line;
   });
 
+  const allowancesCharges: AllowanceCharge[] = r
+    .all(root, cac("AllowanceCharge"))
+    .map((el, index) => {
+      const base = lineAllowanceChargeOf(r, el, money, warn);
+      const raw = readTax(
+        r,
+        r.one(el, cac("TaxCategory")),
+        `/allowances_charges/${index}/tax`,
+        warn,
+      );
+      return tidy<AllowanceCharge>({ ...base, tax: itemTaxOf(codes, raw) }) as AllowanceCharge;
+    });
+
+  // Tax total: the first with a breakdown is mapped; others (tax currency) are kept.
+  const taxTotals = r.all(root, cac("TaxTotal"));
+  const taxTotal =
+    taxTotals.find((tt) => r.one(tt, cac("TaxSubtotal")) !== undefined) ??
+    taxTotals.find((tt) => {
+      const cur = r.peekAttr(r.one(tt, cbc("TaxAmount")), "currencyID");
+      return cur === undefined || cur === currency;
+    });
+  const taxes: TaxBreakdown[] = r.all(taxTotal, cac("TaxSubtotal")).map((st, index) => {
+    const raw = readTax(r, r.one(st, cac("TaxCategory")), `/taxes/${index}`, warn);
+    const base = money(st, cbc("TaxableAmount"));
+    const amount = money(st, cbc("TaxAmount"));
+    return tidy({ code: itemTaxOf(codes, raw)?.code, base, amount }) as TaxBreakdown;
+  });
+
+  const lmt = r.one(root, cac("LegalMonetaryTotal"));
+  const totals = tidy<Partial<Totals>>({
+    lines: money(lmt, cbc("LineExtensionAmount")),
+    allowances: money(lmt, cbc("AllowanceTotalAmount")),
+    charges: money(lmt, cbc("ChargeTotalAmount")),
+    net: money(lmt, cbc("TaxExclusiveAmount")),
+    tax: money(taxTotal, cbc("TaxAmount")),
+    rounding: money(lmt, cbc("PayableRoundingAmount")),
+    total: money(lmt, cbc("TaxInclusiveAmount")),
+    paid: money(lmt, cbc("PrepaidAmount")),
+    due: money(lmt, cbc("PayableAmount")),
+  });
+
   const sellerCountry = supplier?.address?.country;
-  for (const [index, line] of lines.entries()) {
-    if (line.tax?.rate === "standard" && sellerCountry === "AU") {
-      const percent = parseDecimal(line.tax.percent ?? "");
+  for (const [index, code] of codes.list.entries()) {
+    if (code.rate === "standard" && sellerCountry === "AU") {
+      const percent = parseDecimal(code.percent ?? "");
       if (percent !== null && compare(percent, TEN) !== 0) {
         warn(
           "W_GST_RATE",
-          `Standard-rated line at ${line.tax.percent}% from an Australian seller`,
-          `/lines/${index}/tax/percent`,
+          `Standard rate of ${code.percent}% from an Australian seller`,
+          `/tax_codes/${index}/percent`,
         );
       }
     }
-    if (line.tax?.rate === "other") {
+    if (code.category === "other") {
       warn(
         "W_TAX_CATEGORY",
-        `Tax category ${line.tax.code} is not one PINT A-NZ uses`,
-        `/lines/${index}/tax`,
+        `Tax category ${code.pint_category} is not one PINT A-NZ uses`,
+        `/tax_codes/${index}/pint_category`,
       );
     }
   }
+
+  const minor = currency === undefined ? undefined : currencyMinorUnits(currency);
+  report.derived.push(
+    ...allocateGst(codes.list, lines, allowancesCharges, taxes, minor ?? 2, warn),
+  );
 
   const document = tidy<BookkeeDocument>({
     $schema: BOOKKEE_SCHEMA,
@@ -481,7 +518,8 @@ export function toJson(xml: string | Uint8Array, options: ToJsonOptions = {}): T
     id: options.id,
     type,
     currency,
-    number,
+    // Required in the type; a UBL with no ID (ibt-001) is read without one.
+    number: number as string,
     issue_date: issueDate,
     due_date: dueDate,
     period,
@@ -489,10 +527,12 @@ export function toJson(xml: string | Uint8Array, options: ToJsonOptions = {}): T
     buyer,
     references: tidy(references),
     delivery,
+    tax_codes: codes.list,
     lines,
     allowances_charges: allowancesCharges,
     taxes,
-    totals,
+    // net, tax and total are required in the type; written as the UBL has them.
+    totals: totals as Totals | undefined,
     payment,
     preceding,
     notes,
@@ -677,28 +717,107 @@ function deliveryOf(r: Reader, el: XmlElement | undefined): Delivery | undefined
   });
 }
 
-function taxOf(r: Reader, el: XmlElement | undefined): Tax | undefined {
-  if (el === undefined) return undefined;
-  const code = r.get(el, cbc("ID"));
-  const percent = r.get(el, cbc("Percent"));
-  const category = r.get(el, cac("TaxScheme"), cbc("ID")) ?? "GST";
-  if (code === undefined) return tidy({ category, percent }) as Tax | undefined;
-  const rate = TAX_RATE_BY_CATEGORY[code as TaxCategoryCode];
-  return tidy<Tax>({
-    category,
-    rate: rate ?? "other",
-    code: rate === undefined ? code : undefined,
-    percent,
-  });
+/** A tax category as the UBL prints it. */
+interface RawTax {
+  /** The TaxCategory ID: S, Z, E, G, O, or another code as printed. */
+  category: string;
+  percent?: string;
 }
 
-function allowanceChargeOf(
+type Warn = (code: string, detail: string, pointer?: string) => void;
+
+/**
+ * Read a TaxCategory or ClassifiedTaxCategory. One with no category id is
+ * left unmapped (kept under `ext."org.peppol".unmapped`), and so is the
+ * percent of an O, which a tax code never carries.
+ */
+function readTax(
+  r: Reader,
+  el: XmlElement | undefined,
+  pointer: string,
+  warn: Warn,
+): RawTax | undefined {
+  if (el === undefined) return undefined;
+  const idEl = r.one(el, cbc("ID"));
+  if (idEl === undefined || textOf(idEl).trim() === "") {
+    warn("W_TAX_CATEGORY", "A tax category has no category id; kept as printed", pointer);
+    return undefined;
+  }
+  const category = r.value(idEl) as string;
+  const percent = category === "O" ? undefined : r.get(el, cbc("Percent"));
+  const scheme = r.get(el, cac("TaxScheme"), cbc("ID"));
+  if (scheme !== undefined && scheme !== "GST") {
+    warn("W_TAX_SCHEME", `Tax scheme ${scheme} is read as GST`, pointer);
+  }
+  return percent === undefined ? { category } : { category, percent };
+}
+
+const ZERO_RATED: ReadonlySet<string> = new Set(["Z", "E", "G"]);
+
+/** A percent with trailing zeros dropped: "10.00" is "10", "12.50" is "12.5". */
+function canonicalPercent(percent: string): string {
+  const d = parseDecimal(percent);
+  if (d === null) return percent;
+  const text = format(d);
+  return text.includes(".") ? text.replace(/0+$/, "").replace(/\.$/, "") : text;
+}
+
+/**
+ * The document's tax codes: one for each distinct category and percent read,
+ * numerically equal percents being the same, in the order first seen. Ids
+ * are `S` and the percent for S (`S10`, `S12.5`; `S` with no percent), the
+ * bare letter for Z, E, G and O (a Z, E or G with a percent other than 0 adds
+ * it: `Z5`), and the code as printed, with its percent, for another category.
+ * An id already taken gets `-2`, `-3`, ...
+ */
+class TaxCodes {
+  readonly list: TaxCode[] = [];
+  private readonly byKey = new Map<string, string>();
+
+  idOf(raw: RawTax): string {
+    const { category } = raw;
+    const canonical = raw.percent === undefined ? undefined : canonicalPercent(raw.percent);
+    const percentKey =
+      category === "O" ? undefined : ZERO_RATED.has(category) ? (canonical ?? "0") : canonical;
+    // Each percent as written is its own code, so "10" and "10.00" are both kept.
+    const key = `${category}|${category === "O" ? "" : (raw.percent ?? "")}`;
+    const known = this.byKey.get(key);
+    if (known !== undefined) return known;
+    const base =
+      category === "O" || (ZERO_RATED.has(category) && percentKey === "0")
+        ? category
+        : `${category}${percentKey ?? ""}`;
+    let id = base;
+    for (let n = 2; this.list.some((c) => c.id === id); n++) id = `${base}-${n}`;
+    const rate = Object.hasOwn(TAX_RATE_BY_CATEGORY, category)
+      ? TAX_RATE_BY_CATEGORY[category as TaxCategoryCode]
+      : undefined;
+    const code =
+      rate === undefined
+        ? // Not a PINT A-NZ category: kept as printed, with a warning (W_TAX_CATEGORY).
+          tidy<TaxCode>({
+            id,
+            category: "other",
+            percent: raw.percent,
+            pint_category: category as TaxCategoryCode,
+          })
+        : tidy<TaxCode>({ id, category: "GST", rate, percent: raw.percent });
+    this.list.push(code as TaxCode);
+    this.byKey.set(key, id);
+    return id;
+  }
+}
+
+function itemTaxOf(codes: TaxCodes, raw: RawTax | undefined): ItemTax | undefined {
+  return raw === undefined ? undefined : { code: codes.idOf(raw) };
+}
+
+function lineAllowanceChargeOf(
   r: Reader,
   el: XmlElement,
   money: (parent: XmlElement | undefined, step: Step) => string | undefined,
-  documentLevel: boolean,
-  warn: (code: string, detail: string) => void,
-): AllowanceCharge {
+  warn: Warn,
+): LineAllowanceCharge {
   const indicator = r.get(el, cbc("ChargeIndicator"));
   if (indicator !== "true" && indicator !== "false") {
     warn(
@@ -706,15 +825,172 @@ function allowanceChargeOf(
       `ChargeIndicator "${indicator ?? ""}" is not true or false; read as an allowance`,
     );
   }
-  return tidy<AllowanceCharge>({
+  return tidy<LineAllowanceCharge>({
     kind: indicator === "true" ? "charge" : "allowance",
     reason: r.get(el, cbc("AllowanceChargeReason")),
     reason_code: r.get(el, cbc("AllowanceChargeReasonCode")),
     amount: money(el, cbc("Amount")),
     base: money(el, cbc("BaseAmount")),
     percent: r.get(el, cbc("MultiplierFactorNumeric")),
-    tax: documentLevel ? taxOf(r, r.one(el, cac("TaxCategory"))) : undefined,
-  }) as AllowanceCharge;
+  }) as LineAllowanceCharge;
+}
+
+/** A line or document allowance or charge whose GST toJson writes. */
+interface GstItem {
+  tax: ItemTax;
+  pointer: string;
+  /** The line's net, or the allowance's or charge's amount. */
+  net: Decimal | undefined;
+  /** −1 for an allowance, whose GST comes off its rate's row. */
+  sign: 1n | -1n;
+}
+
+/**
+ * Write each item's GST (`tax.amount`), which UBL doesn't carry.
+ *
+ * Z, E, G and O items get 0. For each standard rate (the codes with its
+ * category, rate and percent), each item's GST is its net × the percent ÷ 100, rounded half away from zero to the currency's
+ * minor unit. Lines and document allowances and charges are allocated alike:
+ * an allowance counts against the row, a charge for it. While the items'
+ * signed sum is off the rate's breakdown GST (the sum of its rows), a cent is
+ * moved on one item at a time: the items whose rounding remainder lies
+ * furthest in the direction needed go first, ties by order (lines in line
+ * order, then allowances and charges in document order). No item moves more
+ * than one cent, so each stays within one cent of net × percent rounded, as
+ * toUbl checks. When that can't reach the row, `W_LINE_GST` is
+ * warned at the row and the rate's items are left with no GST. A code with
+ * no breakdown row keeps the rounded figures; one with no percent, or an
+ * item with no net, gets none (`W_LINE_GST`). Codes of another category get
+ * none, and no warning beyond W_TAX_CATEGORY.
+ */
+function allocateGst(
+  codes: readonly TaxCode[],
+  lines: readonly Line[],
+  acs: readonly AllowanceCharge[],
+  taxes: readonly TaxBreakdown[],
+  scale: number,
+  warn: Warn,
+): DerivedTerm[] {
+  const dec = (v: string | undefined) =>
+    v === undefined ? undefined : (parseDecimal(v) ?? undefined);
+  const items: GstItem[] = [];
+  lines.forEach((line, i) => {
+    if (line.tax !== undefined)
+      items.push({
+        tax: line.tax,
+        pointer: `/lines/${i}/tax/amount`,
+        net: dec(line.net),
+        sign: 1n,
+      });
+  });
+  acs.forEach((ac, i) => {
+    if (ac.tax !== undefined)
+      items.push({
+        tax: ac.tax,
+        pointer: `/allowances_charges/${i}/tax/amount`,
+        net: dec(ac.amount),
+        sign: ac.kind === "allowance" ? -1n : 1n,
+      });
+  });
+  const cent: Decimal = { units: 1n, scale };
+  const derived: DerivedTerm[] = [];
+  const write = (item: GstItem, value: Decimal, reason: string) => {
+    item.tax.amount = format(value);
+    derived.push({ ibt: "tax.amount", value: item.tax.amount, reason, pointer: item.pointer });
+  };
+
+  // Codes of one category and percent ("10" and "10.00" alike) are one rate:
+  // their items and rows are matched together, at the first code.
+  const rateOf = (c: TaxCode) =>
+    `${c.category}|${c.rate ?? ""}|${c.percent === undefined ? "" : canonicalPercent(c.percent)}`;
+  const done = new Set<string>();
+  codes.forEach((code, codeIndex) => {
+    if (done.has(rateOf(code))) return;
+    done.add(rateOf(code));
+    const ids = new Set(codes.filter((c) => rateOf(c) === rateOf(code)).map((c) => c.id));
+    const members = items.filter((item) => ids.has(item.tax.code));
+    if (members.length === 0 || code.category !== "GST") return;
+    if (code.rate !== "standard") {
+      for (const item of members)
+        write(item, round({ units: 0n, scale: 0 }, scale), `${code.rate} (${code.id}): no GST`);
+      return;
+    }
+    const rows = taxes.flatMap((row, i) => (ids.has(row.code) ? [i] : []));
+    const pointer = rows.length > 0 ? `/taxes/${rows[0]}` : `/tax_codes/${codeIndex}`;
+    const percent = dec(code.percent);
+    if (percent === undefined) {
+      warn(
+        "W_LINE_GST",
+        `Tax code ${code.id} has no percent: its items' GST is not written`,
+        pointer,
+      );
+      return;
+    }
+    if (members.some((item) => item.net === undefined)) {
+      warn(
+        "W_LINE_GST",
+        `An item at ${code.id} has no net: its items' GST is not written`,
+        pointer,
+      );
+      return;
+    }
+    // net × percent ÷ 100, exactly: the percent's scale grows by 2.
+    const exact = members.map((item) => {
+      const product = multiply(item.net as Decimal, percent);
+      return { units: product.units, scale: product.scale + 2 };
+    });
+    const rounded = exact.map((e) => round(e, scale));
+    const formula = `net × ${code.percent}%, rounded half away from zero`;
+    if (rows.length === 0) {
+      for (const [i, item] of members.entries())
+        write(item, rounded[i] as Decimal, `${formula}; no breakdown row at ${code.id} to match`);
+      return;
+    }
+    const rowAmounts = rows.map((i) => dec(taxes[i]?.amount));
+    if (rowAmounts.some((d) => d === undefined)) {
+      warn(
+        "W_LINE_GST",
+        `The breakdown GST at ${code.id} is not a number: its items' GST is not written`,
+        pointer,
+      );
+      return;
+    }
+    const target = sum(rowAmounts as Decimal[]);
+    const times = (d: Decimal, k: bigint): Decimal => ({ units: d.units * k, scale: d.scale });
+    const roundedSum = sum(rounded.map((d, i) => times(d, (members[i] as GstItem).sign)));
+    const gap = subtract(target, roundedSum);
+    const gapCents = round(gap, scale);
+    const needed = gapCents.units < 0n ? -gapCents.units : gapCents.units;
+    const direction = gapCents.units < 0n ? -1n : 1n;
+    // How far each item's rounding fell short in the direction needed.
+    const shortfall = members.map((item, i) =>
+      times(subtract(exact[i] as Decimal, rounded[i] as Decimal), direction * item.sign),
+    );
+    const order = members
+      .map((_, i) => i)
+      .sort((a, b) => compare(shortfall[b] as Decimal, shortfall[a] as Decimal) || a - b);
+    if (compare(gapCents, gap) !== 0 || needed > BigInt(order.length)) {
+      warn(
+        "W_LINE_GST",
+        `The GST of the items at ${code.id}, each rounded, sums to ${format(roundedSum)}; it can't be made the breakdown's ${format(target)} by moving at most one cent an item, so their GST is not written`,
+        pointer,
+      );
+      return;
+    }
+    const moved = new Set(order.slice(0, Number(needed)));
+    members.forEach((item, i) => {
+      if (!moved.has(i)) {
+        write(item, rounded[i] as Decimal, formula);
+        return;
+      }
+      write(
+        item,
+        add(rounded[i] as Decimal, times(cent, direction * item.sign)),
+        `${formula}, then moved a cent so the items at ${code.id} sum to the breakdown GST ${format(target)}`,
+      );
+    });
+  });
+  return derived;
 }
 
 /** Index of an element among its same-named siblings: mapped ones only when it was mapped. */

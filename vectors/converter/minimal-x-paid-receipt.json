@@ -2,11 +2,11 @@
   "$comment": "Converter test vector for @nexustech/au-einvoice. CC0-1.0: no rights reserved. Every party, number and address is fictitious; the ABNs are valid check-digit examples.",
   "license": "CC0-1.0",
   "name": "minimal-x-paid-receipt",
-  "description": "A paid receipt: the amount due is printed as 0.00 and no payment is printed. No paid amount is inferred from a due of 0.00 (issue #41): the amount due disagrees with the total, and is refused (ibr-co-16).",
+  "description": "A paid receipt: the amount due is printed as 0.00 and no payment is printed. No paid amount is inferred from a due of 0.00: the amount due disagrees with the total, and is refused (ibr-co-16).",
   "covers": ["ibt-113"],
   "document": {
     "$schema": "https://bookkee.dev/schema/invoice/v1",
-    "bookkee": "0.2",
+    "bookkee": "0.3",
     "type": "invoice",
     "currency": "AUD",
     "number": "2302",
@@ -43,19 +43,29 @@
       "total": "495.00",
       "due": "0.00"
     },
+    "tax_codes": [
+      {
+        "id": "S10",
+        "category": "GST",
+        "rate": "standard",
+        "percent": "10"
+      }
+    ],
     "lines": [
       {
-        "description": "Labour and materials",
+        "name": "Labour and materials",
         "quantity": "1",
         "unit_price": "450.00",
-        "net": "450.00",
         "tax": {
-          "category": "GST",
-          "rate": "standard",
-          "percent": "10"
-        }
+          "code": "S10",
+          "amount": "45.00"
+        },
+        "net": "450.00"
       }
-    ]
+    ],
+    "references": {
+      "buyer_reference": "n/a"
+    }
   },
   "expect": {
     "ok": false,
