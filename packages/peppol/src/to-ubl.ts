@@ -75,7 +75,14 @@ import { icdFor } from "./schemes";
 import { CUSTOMIZATION_ID, isTarget, PROFILE_ID, type Target, targetOn } from "./targets";
 import { UBL_ELEMENT_TYPE, UBL_ORDER } from "./ubl-order";
 import { parseXml } from "./xml/parse";
-import { NS, parseStepName, stepName, type XmlAttribute, type XmlElement } from "./xml/tree";
+import {
+  NS,
+  parseStepName,
+  stepName,
+  textOf,
+  type XmlAttribute,
+  type XmlElement,
+} from "./xml/tree";
 import { isXmlSafe, writeXml } from "./xml/write";
 
 /** Options for {@link toUbl}. */
@@ -944,8 +951,15 @@ export const DOCUMENT_SHAPE: Field = field("type", {
           unit: text("ibt-130"),
           unit_code: text("ibt-130"),
           unit_price: figure("ibt-146"),
-          base_quantity: figure("ibt-149"),
-          base_unit_code: text("ibt-150"),
+          base_quantity: field("ibg-30", {
+            fields: {
+              value: { ...figure("ibt-149"), required: true, present: true },
+              unit: text("ibt-150"),
+              unit_code: text("ibt-150"),
+            },
+          }),
+          // 0.2's base quantity unit: in base_quantity now.
+          base_unit_code: removed("ibt-150"),
           allowances_charges: field("ibg-27", { list: byKind(LINE_ALLOWANCE, LINE_CHARGE) }),
           tax: taxShape("ibt-151", "ibt-152"),
           net: figure("ibt-131"),
@@ -1599,6 +1613,34 @@ export function toUbl(
     refuse("xml-char", "invalid_value", [pointer], "The value has a character XML can't hold");
   }
 
+  // --- Kept fragments PINT A-NZ can't hold ------------------------------------------
+  (peppol?.unmapped ?? []).forEach((fragment, i) => {
+    const pointer = `/ext/org.peppol/unmapped/${i}`;
+    let el: XmlElement;
+    try {
+      el = parseXml(fragment.xml);
+    } catch {
+      return; // Placing it warns.
+    }
+    // ibr-087: a base quantity toJson kept because it isn't a decimal above zero.
+    const line =
+      /^\/(?:Invoice|CreditNote)\/cac:(?:Invoice|CreditNote)Line\[(\d+)\]\/cac:Price\[\d+\]\/cbc:BaseQuantity\[\d+\]$/.exec(
+        fragment.path,
+      );
+    if (line !== null) {
+      const printed = textOf(el).trim();
+      const value = parseDecimal(printed);
+      if (value === null || value.units <= 0n) {
+        refuse(
+          "ibr-087",
+          "invalid_value",
+          [`/lines/${Number(line[1]) - 1}`, pointer],
+          `Line ${line[1]}'s kept base quantity (ibt-149) is "${printed}"; it must be a decimal above zero`,
+        );
+      }
+    }
+  });
+
   // --- Decimals ---------------------------------------------------------------
   const currency = doc.currency;
   const minor = (currency === undefined ? undefined : currencyMinorUnits(currency)) ?? 2;
@@ -1644,7 +1686,9 @@ export function toUbl(
     checkMoney(line.tax?.amount, `/lines/${i}/tax/amount`);
     checkDecimal(line.quantity, `/lines/${i}/quantity`);
     checkDecimal(line.unit_price, `/lines/${i}/unit_price`);
-    checkDecimal(line.base_quantity, `/lines/${i}/base_quantity`);
+    // A base quantity with no value is refused as missing already.
+    if (!refusedAt(`/lines/${i}/base_quantity/value`))
+      checkDecimal(line.base_quantity?.value, `/lines/${i}/base_quantity/value`);
     (line.allowances_charges ?? []).forEach((ac, j) => {
       checkAc(ac, `/lines/${i}/allowances_charges/${j}`);
     });
@@ -1786,23 +1830,24 @@ export function toUbl(
     ) {
       missing("ibt-129", `${p}/quantity`, `Line ${i + 1}'s quantity`, "ibr-022");
     }
-    const baseQty = decimalsOk ? dec(line.base_quantity) : undefined;
+    const baseQty = decimalsOk ? dec(line.base_quantity?.value) : undefined;
     if (baseQty !== undefined && baseQty.units <= 0n) {
       refuse(
         "ibr-087",
         "invalid_value",
-        [`${p}/base_quantity`],
-        `Line ${i + 1}'s base quantity is ${line.base_quantity}; it must be above zero`,
+        [`${p}/base_quantity/value`],
+        `Line ${i + 1}'s base quantity is ${line.base_quantity?.value}; it must be above zero`,
       );
     }
-    if (line.base_unit_code !== undefined) {
+    const baseUnit = line.base_quantity?.unit_code;
+    if (baseUnit !== undefined) {
       const unitCode = unitCodeOf(line);
-      if (line.base_unit_code !== unitCode) {
+      if (baseUnit !== unitCode) {
         refuse(
           "ibr-088",
           "invalid_value",
-          [`${p}/base_unit_code`, `${p}/unit_code`],
-          `Line ${i + 1}'s base quantity unit is ${line.base_unit_code}; its quantity unit is ${unitCode}`,
+          [`${p}/base_quantity/unit_code`, `${p}/unit_code`],
+          `Line ${i + 1}'s base quantity unit is ${baseUnit}; its quantity unit is ${unitCode}`,
         );
       }
     }
@@ -2350,13 +2395,13 @@ export function toUbl(
             });
           }
         } else {
-          const exact = priceFor(gross, qtyD, dec(line.base_quantity) ?? ONE);
+          const exact = priceFor(gross, qtyD, dec(line.base_quantity?.value) ?? ONE);
           if (exact === undefined)
             refuse(
               "ibt-146",
               "missing_term",
               [`${p}/unit_price`],
-              `Line ${i + 1} has no price, and its net${line.allowances_charges === undefined ? "" : " before allowances and charges"}, ${format(gross)}, ÷ its quantity ${qty}${line.base_quantity === undefined ? "" : ` × its base quantity ${line.base_quantity}`} isn't exact in ${PRICE_DECIMALS} decimals: give the price`,
+              `Line ${i + 1} has no price, and its net${line.allowances_charges === undefined ? "" : " before allowances and charges"}, ${format(gross)}, ÷ its quantity ${qty}${line.base_quantity === undefined ? "" : ` × its base quantity ${line.base_quantity.value}`} isn't exact in ${PRICE_DECIMALS} decimals: give the price`,
             );
           price = exact === undefined ? undefined : format(exact);
         }
@@ -2391,7 +2436,7 @@ export function toUbl(
     }
     lineQty.push(qty);
     linePrice.push(price);
-    const [qtyD, priceD, baseD] = [dec(qty), dec(price), dec(line.base_quantity)];
+    const [qtyD, priceD, baseD] = [dec(qty), dec(price), dec(line.base_quantity?.value)];
     // An amount-only line's quantity and price are worked out to meet it.
     if (
       net !== undefined &&
@@ -3499,14 +3544,14 @@ export function toUbl(
         `${p}/unit_code`,
       );
     }
-    let baseUnitCode = line.base_unit_code;
+    let baseUnitCode = line.base_quantity?.unit_code;
     if (line.base_quantity !== undefined && baseUnitCode === undefined) {
       baseUnitCode = unitCode;
       derive({
         ibt: "ibt-150",
         value: unitCode,
         reason: "The base quantity is in the line's unit",
-        pointer: `${p}/base_unit_code`,
+        pointer: `${p}/base_quantity/unit_code`,
       });
     }
     const net = lineNets[i];
@@ -3546,7 +3591,7 @@ export function toUbl(
         ]),
         b.group("cac:Price", [
           money("cbc:PriceAmount", linePrice[i], `${p}/unit_price`),
-          b.leaf("cbc:BaseQuantity", line.base_quantity, `${p}/base_quantity`, {
+          b.leaf("cbc:BaseQuantity", line.base_quantity?.value, `${p}/base_quantity/value`, {
             unitCode: line.base_quantity === undefined ? undefined : baseUnitCode,
           }),
         ]),

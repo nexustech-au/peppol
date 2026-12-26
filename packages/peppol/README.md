@@ -154,7 +154,7 @@ An ABN or NZBN given as a party's electronic address, identifier or legal identi
 
 A given unit price is GST-exclusive, and is checked as given. With none, the price is the net ÷ the quantity (× the base quantity) when that division is exact in at most 6 decimals, written with the fewest from 2: 10.00 ÷ 4 is 2.50, and 1.00 ÷ 8 is 0.125. Where it isn't exact, as with 10.00 ÷ 3, the line is refused as missing its price (`ibt-146`, `missing_term`) at `/lines/N/unit_price`: give the price. A line with no quantity and no price is 1 at its net, and a line with a quantity of 0, a net of 0 and no price has a price of 0.00. Each derived price is in `report.derived`. A negative price becomes a positive price on a negative quantity.
 
-A price can be for more than one unit: 12.00 per 100 screws. Give the line a `base_quantity` (ibt-149), and optionally its `base_unit_code` (ibt-150), which must be the line's `unit_code`:
+A price can be for more than one unit: 12.00 per 100 screws. Give the line a `base_quantity`: its `value` (ibt-149), and optionally its `unit_code` (ibt-150), which must be the line's `unit_code`, and its printed `unit`, which isn't written. With no `unit_code`, it is the line's:
 
 ```ts
 const line = {
@@ -162,13 +162,13 @@ const line = {
   quantity: "250",
   unit_code: "EA",
   unit_price: "12.00",
-  base_quantity: "100",
+  base_quantity: { value: "100", unit_code: "EA" },
   net: "30.00",
   tax: { code: "GST", amount: "3.00" },
 };
 ```
 
-`toUbl` writes it as `cac:Price/cbc:BaseQuantity`, and `toJson` reads it back. The line net is then quantity × price ÷ base quantity (here 250 × 12.00 ÷ 100 = 30.00). No base quantity means 1. A base quantity of zero or below is refused (ibr-087), as is a base quantity unit that isn't the line's unit (ibr-088). A base quantity needs a quantity.
+`toUbl` writes it as `cac:Price/cbc:BaseQuantity`, and `toJson` reads it back, with `unit` as the code's label, as for the line. The line net is then quantity × price ÷ base quantity (here 250 × 12.00 ÷ 100 = 30.00). No base quantity means 1. A base quantity of zero or below is refused (ibr-087), as is a base quantity unit code that isn't the line's (ibr-088). A base quantity needs a quantity. A base quantity `toJson` kept as received because it isn't a decimal above zero is refused under ibr-087 too, rather than written back.
 
 #### Line figures
 

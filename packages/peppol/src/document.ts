@@ -178,6 +178,19 @@ export interface Period {
  * (GST-inclusive): the third is net + GST = total, and all three, when
  * given, agree exactly.
  */
+/**
+ * How many units a line's price is for (ibg-30's base quantity): 12.00 per
+ * 100 screws is `unit_price` "12.00" and a base quantity of "100".
+ */
+export interface BaseQuantity {
+  /** Above zero (ibt-149, ibr-087). */
+  value: DecimalString;
+  /** As printed. Without one, it is the line's unit. Not written to UBL. */
+  unit?: string;
+  /** The UN/ECE code (ibt-150), the same as the line's (ibr-088). Without one, it is the line's `unit_code`. */
+  unit_code?: string;
+}
+
 export interface Line {
   id?: string;
   /** The item's name (ibt-153). */
@@ -208,13 +221,8 @@ export interface Line {
    * line is refused as missing its price (ibt-146).
    */
   unit_price?: DecimalString;
-  /**
-   * How many units the price is for (ibt-149), above zero: 12.00 per 100
-   * screws is `unit_price` "12.00", `base_quantity` "100". Absent means 1.
-   */
-  base_quantity?: DecimalString;
-  /** The unit of the base quantity (ibt-150): the same as `unit_code`. */
-  base_unit_code?: string;
+  /** How many units the price is for. Absent means 1. */
+  base_quantity?: BaseQuantity;
   allowances_charges?: LineAllowanceCharge[];
   tax: ItemTax;
   /** GST-exclusive (ibt-131). */

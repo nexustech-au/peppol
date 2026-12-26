@@ -63,7 +63,7 @@ function documentFor(c: PriceCase["line"]): BookkeeDocument {
       tax: { code: "S10", amount: money(tax) },
       ...(c.quantity === undefined ? {} : { quantity: c.quantity }),
       ...(c.price === undefined ? {} : { unit_price: c.price }),
-      ...(c.base_quantity === undefined ? {} : { base_quantity: c.base_quantity }),
+      ...(c.base_quantity === undefined ? {} : { base_quantity: { value: c.base_quantity } }),
       ...(lineAcs.length === 0 ? {} : { allowances_charges: lineAcs }),
     },
   ];

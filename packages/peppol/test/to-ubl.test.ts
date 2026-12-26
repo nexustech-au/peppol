@@ -2912,26 +2912,24 @@ describe("base quantity (ibt-149, ibt-150)", () => {
     const out = ok(
       doc("payment", (d) => {
         line0(d).unit_price = "8995";
-        line0(d).base_quantity = "100";
+        line0(d).base_quantity = { value: "100" };
       }),
     );
     expect(price(out.xml)).toContain('<cbc:BaseQuantity unitCode="EA">100</cbc:BaseQuantity>');
     expect(out.report.derived.filter((x) => x.ibt === "ibt-150")).toEqual([
-      expect.objectContaining({ value: "EA", pointer: "/lines/0/base_unit_code" }),
+      expect.objectContaining({ value: "EA", pointer: "/lines/0/base_quantity/unit_code" }),
     ]);
     const given = ok(
       doc("payment", (d) => {
         line0(d).unit_price = "8995";
-        line0(d).base_quantity = "100";
-        line0(d).base_unit_code = "EA";
+        line0(d).base_quantity = { value: "100", unit_code: "EA" };
       }),
     );
     expect(given.report.derived.some((x) => x.ibt === "ibt-150")).toBe(false);
     const back = toJson(given.xml).document.lines?.[0];
-    expect([back?.unit_price, back?.base_quantity, back?.base_unit_code]).toEqual([
+    expect([back?.unit_price, back?.base_quantity]).toEqual([
       "8995",
-      "100",
-      "EA",
+      { value: "100", unit: "each", unit_code: "EA" },
     ]);
   });
 
@@ -2941,16 +2939,17 @@ describe("base quantity (ibt-149, ibt-150)", () => {
 
   test("a base quantity of zero or below is refused (ibr-087)", () => {
     for (const base of ["0", "-1", "0.000"]) {
-      const bad = refused(doc("payment", (d) => (line0(d).base_quantity = base)));
-      expect(refusalsOf(bad)).toEqual([["ibr-087", "invalid_value", ["/lines/0/base_quantity"]]]);
+      const bad = refused(doc("payment", (d) => (line0(d).base_quantity = { value: base })));
+      expect(refusalsOf(bad)).toEqual([
+        ["ibr-087", "invalid_value", ["/lines/0/base_quantity/value"]],
+      ]);
     }
   });
 
   test("a base quantity unit other than the quantity unit is refused (ibr-088)", () => {
     const bad = refused(
       doc("payment", (d) => {
-        line0(d).base_quantity = "1";
-        line0(d).base_unit_code = "HUR";
+        line0(d).base_quantity = { value: "1", unit_code: "HUR" };
       }),
     );
     expect(rules(bad)).toEqual(["ibr-088:invalid_value"]);
@@ -2959,8 +2958,7 @@ describe("base quantity (ibt-149, ibt-150)", () => {
       doc("payment", (d) => {
         delete line0(d).unit_code;
         line0(d).unit = "hrs";
-        line0(d).base_quantity = "1";
-        line0(d).base_unit_code = "EA";
+        line0(d).base_quantity = { value: "1", unit_code: "EA" };
       }),
     );
     expect(rules(mapped)).toEqual(["ibr-088:invalid_value"]);
@@ -2972,15 +2970,17 @@ describe("base quantity (ibt-149, ibt-150)", () => {
       doc("payment", (d) => {
         delete line0(d).quantity;
         delete line0(d).unit_price;
-        line0(d).base_quantity = "100";
+        line0(d).base_quantity = { value: "100" };
       }),
     );
     expect(rules(bad)).toEqual(["ibr-022:missing_term"]);
   });
 
   test("a base quantity that isn't a decimal is refused", () => {
-    const bad = refused(doc("payment", (d) => (line0(d).base_quantity = "ten")));
-    expect(refusalsOf(bad)).toEqual([["decimal", "not_a_decimal", ["/lines/0/base_quantity"]]]);
+    const bad = refused(doc("payment", (d) => (line0(d).base_quantity = { value: "ten" })));
+    expect(refusalsOf(bad)).toEqual([
+      ["decimal", "not_a_decimal", ["/lines/0/base_quantity/value"]],
+    ]);
   });
 
   test("the line net is quantity × price ÷ base quantity (aligned-ibrp-053)", () => {
@@ -2999,7 +2999,7 @@ describe("base quantity (ibt-149, ibt-150)", () => {
     const off = refused(
       doc("payment", (d) => {
         line0(d).unit_price = "9000";
-        line0(d).base_quantity = "100";
+        line0(d).base_quantity = { value: "100" };
       }),
     );
     expect(off.refusals[0]?.message).toBe(
@@ -3010,7 +3010,9 @@ describe("base quantity (ibt-149, ibt-150)", () => {
 
   test("a price worked out from a derived net, per base quantity", () => {
     // gst-inclusive line 2: 10.00 less 0.91 is 9.09, for 2 at a base of 2.
-    const out = ok(doc("gst-inclusive", (d) => ((d.lines?.[1] as Line).base_quantity = "2")));
+    const out = ok(
+      doc("gst-inclusive", (d) => ((d.lines?.[1] as Line).base_quantity = { value: "2" })),
+    );
     expect(
       out.report.derived.find((x) => x.ibt === "ibt-146" && x.pointer === "/lines/1/unit_price"),
     ).toEqual(
@@ -3024,7 +3026,7 @@ describe("base quantity (ibt-149, ibt-150)", () => {
       refusalsOf(
         refused(
           doc("gst-inclusive", (d) => {
-            (d.lines?.[1] as Line).base_quantity = "2";
+            (d.lines?.[1] as Line).base_quantity = { value: "2" };
             (d.lines?.[1] as Line).quantity = "7";
           }),
         ),
@@ -3036,7 +3038,7 @@ describe("base quantity (ibt-149, ibt-150)", () => {
     const out = ok(
       doc("credit-note-two-references", (d) => {
         line0(d).unit_price = "600.00"; // 50.00 a box is 600.00 a dozen
-        line0(d).base_quantity = "12";
+        line0(d).base_quantity = { value: "12" };
       }),
     );
     expect(out.xml).toMatch(

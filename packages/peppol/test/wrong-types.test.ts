@@ -173,8 +173,8 @@ const DOCUMENT: Spec = obj("type", {
       unit: S("ibt-130"),
       unit_code: S("ibt-130"),
       unit_price: D,
-      base_quantity: D,
-      base_unit_code: S("ibt-150"),
+      base_quantity: obj("ibg-30", { value: D, unit: S("ibt-150"), unit_code: S("ibt-150") }),
+      base_unit_code: R,
       // An allowance at 0, a charge at 1: each kind has its own terms.
       allowances_charges: list(
         "ibg-27",
@@ -431,8 +431,7 @@ function base(): Doc {
     barcode: { scheme: "0160", value: "9300000000007" },
     origin_country: "AU",
     order_line_ref: "1",
-    base_quantity: "1",
-    base_unit_code: "EA",
+    base_quantity: { value: "1", unit: "each", unit_code: "EA" },
     allowances_charges: [ac("allowance"), ac("charge")],
     total: "197.89",
     period: { start: "2026-11-01", end: "2026-11-30" },
@@ -556,7 +555,7 @@ const CASES = FIELDS.flatMap(({ pointer, kind, rule }) =>
 
 test("the table has every field and wrong type", () => {
   // Update with the table: a field left out of it shows here.
-  expect({ fields: FIELDS.length, cases: CASES.length }).toEqual({ fields: 248, cases: 1247 });
+  expect({ fields: FIELDS.length, cases: CASES.length }).toEqual({ fields: 250, cases: 1257 });
 });
 
 describe("a wrong-typed value is refused at its pointer, under its rule", () => {

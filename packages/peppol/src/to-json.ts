@@ -34,6 +34,7 @@ import {
   type Address,
   type AllowanceCharge,
   type Attachment,
+  type BaseQuantity,
   BOOKKEE_SCHEMA,
   BOOKKEE_VERSION,
   type BookkeeDocument,
@@ -486,8 +487,10 @@ export function toJson(xml: string | Uint8Array, options: ToJsonOptions = {}): T
       unit: unitCode === undefined ? undefined : unitLabel(unitCode),
       unit_code: unitCode,
       unit_price: money(price, cbc("PriceAmount")),
-      base_quantity: baseQuantity,
-      base_unit_code: baseQuantity === undefined ? undefined : r.attr(baseEl, "unitCode"),
+      base_quantity: baseQuantityOf(
+        baseQuantity,
+        baseQuantity === undefined ? undefined : r.attr(baseEl, "unitCode"),
+      ),
       allowances_charges: r
         .all(el, cac("AllowanceCharge"))
         .map((ac) => lineAllowanceChargeOf(r, ac, money, warn)),
@@ -570,15 +573,12 @@ export function toJson(xml: string | Uint8Array, options: ToJsonOptions = {}): T
 
   lines.forEach((line, index) => {
     const quantityUnit = quantityUnits[index];
-    if (
-      line.base_unit_code !== undefined &&
-      quantityUnit !== null &&
-      line.base_unit_code !== quantityUnit
-    ) {
+    const baseUnit = line.base_quantity?.unit_code;
+    if (baseUnit !== undefined && quantityUnit !== null && baseUnit !== quantityUnit) {
       warn(
         "W_BASE_QUANTITY",
-        `[ibr-088] The base quantity's unit ${line.base_unit_code} is not the quantity's unit ${quantityUnit ?? "(none given)"}`,
-        `/lines/${index}/base_unit_code`,
+        `[ibr-088] The base quantity's unit ${baseUnit} is not the quantity's unit ${quantityUnit ?? "(none given)"}`,
+        `/lines/${index}/base_quantity/unit_code`,
         "ibr-088",
       );
     }
@@ -651,7 +651,7 @@ export function toJson(xml: string | Uint8Array, options: ToJsonOptions = {}): T
     const base =
       line.base_quantity === undefined
         ? undefined
-        : (parseDecimal(line.base_quantity) ?? undefined);
+        : (parseDecimal(line.base_quantity.value) ?? undefined);
     if (net === undefined || quantity === undefined || price === undefined) return;
     // A kept (invalid) base quantity: the formula can't be applied.
     if (badBases.some((b) => b.index === i)) return;
@@ -798,6 +798,19 @@ function isGstSubtotal(st: XmlElement): boolean {
     (schemeText === "" || schemeText.toUpperCase() === "GST") &&
     (codeText === "" || GST_CATEGORIES.has(codeText))
   );
+}
+
+/** A line's base quantity: its value, and its unit code with that code's label, as for the line. */
+function baseQuantityOf(
+  value: string | undefined,
+  unitCode: string | undefined,
+): BaseQuantity | undefined {
+  if (value === undefined) return undefined;
+  return tidy<BaseQuantity>({
+    value,
+    unit: unitCode === undefined ? undefined : unitLabel(unitCode),
+    unit_code: unitCode,
+  });
 }
 
 function periodOf(r: Reader, el: XmlElement | undefined): Period | undefined {

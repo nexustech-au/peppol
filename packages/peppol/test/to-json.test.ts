@@ -785,8 +785,7 @@ describe("toJson: base quantity and line nets", () => {
     const { document, report } = toJson(withPrice("8995", "100"));
     expect(document.lines?.[0]).toMatchObject({
       unit_price: "8995",
-      base_quantity: "100",
-      base_unit_code: "EA",
+      base_quantity: { value: "100", unit: "each", unit_code: "EA" },
     });
     expect(report.warnings).toEqual([]);
     expect(toJson(INVOICE).document.lines?.[0]).not.toHaveProperty("base_quantity");
@@ -806,7 +805,6 @@ describe("toJson: base quantity and line nets", () => {
     for (const base of ["0", "-1", "lots"]) {
       const { document, report } = toJson(withPrice("8995", base));
       expect(document.lines?.[0]).not.toHaveProperty("base_quantity");
-      expect(document.lines?.[0]).not.toHaveProperty("base_unit_code");
       expect(document.ext?.["org.peppol"]?.unmapped?.map((u) => u.path)).toEqual([path]);
       // The net check is skipped: the formula needs a base quantity above zero.
       expect(report.warnings).toEqual([
@@ -831,13 +829,17 @@ describe("toJson: base quantity and line nets", () => {
       '<cbc:BaseQuantity unitCode="KGM">',
     );
     const { document, report } = toJson(xml);
-    expect(document.lines?.[0]?.base_unit_code).toBe("KGM");
+    expect(document.lines?.[0]?.base_quantity).toEqual({
+      value: "100",
+      unit: "kg",
+      unit_code: "KGM",
+    });
     expect(report.warnings).toEqual([
       {
         code: "W_BASE_QUANTITY",
         rule: "ibr-088",
         detail: "[ibr-088] The base quantity's unit KGM is not the quantity's unit EA",
-        pointer: "/lines/0/base_unit_code",
+        pointer: "/lines/0/base_quantity/unit_code",
       },
     ]);
     // A unit on the base quantity only, with none on the quantity, also differs.

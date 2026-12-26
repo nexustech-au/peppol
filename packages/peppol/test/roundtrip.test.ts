@@ -115,6 +115,7 @@ const NOT_IN_UBL = [
   /^\/ext\//,
   /^\/evidence\//,
   /^\/lines\/\d+\/unit$/,
+  /^\/lines\/\d+\/base_quantity\/unit$/,
   /^\/lines\/\d+\/(total|tax\/amount)$/,
 ];
 
