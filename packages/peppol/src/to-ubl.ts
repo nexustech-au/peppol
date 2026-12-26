@@ -4713,7 +4713,7 @@ function placeFragments(
 
 /** Put children in UBL schema order; elements the order doesn't know go last, in their order. */
 function sortTree(el: XmlElement, type?: string): void {
-  const order = type === undefined ? undefined : UBL_ORDER[type];
+  const order = type === undefined || !Object.hasOwn(UBL_ORDER, type) ? undefined : UBL_ORDER[type];
   if (order !== undefined) {
     const rank = (child: XmlElement) => {
       const index = order.indexOf(stepName(child, ""));
@@ -4728,7 +4728,8 @@ function sortTree(el: XmlElement, type?: string): void {
   }
   for (const child of el.children) {
     if (child.kind !== "element") continue;
-    const childType = UBL_ELEMENT_TYPE[stepName(child, "")];
+    const name = stepName(child, "");
+    const childType = Object.hasOwn(UBL_ELEMENT_TYPE, name) ? UBL_ELEMENT_TYPE[name] : undefined;
     if (childType !== undefined) sortTree(child, childType);
   }
 }

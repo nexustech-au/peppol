@@ -25,7 +25,7 @@ const NO_SCHEME = new Set(["seller_assigned", "buyer_assigned"]);
 export function icdFor(scheme: string | undefined): string | null {
   if (scheme === undefined || NO_SCHEME.has(scheme)) return "";
   if (/^\d{4}$/.test(scheme)) return scheme;
-  return TO_ICD[scheme] ?? null;
+  return (Object.hasOwn(TO_ICD, scheme) ? TO_ICD[scheme] : undefined) ?? null;
 }
 
 /**

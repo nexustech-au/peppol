@@ -1895,6 +1895,27 @@ describe("derivations", () => {
     expect(derivedOf(withId, "ibt-081")).toEqual(["/payment/means/0/code=30"]);
   });
 
+  test("a name on Object.prototype, as a unit, unit code or kept element, is an ordinary string", () => {
+    for (const name of ["constructor", "__proto__", "toString", "hasOwnProperty", "valueOf"]) {
+      // A printed unit with no code: no alias, so EA, derived.
+      const unit = ok(
+        doc("payment", (d) => {
+          const line = d.lines?.[0] as Line;
+          delete line.unit_code;
+          line.unit = name;
+        }),
+      );
+      expect(unit.xml).toContain('unitCode="EA"');
+      // As a code: off PINT A-NZ's list, refused as ibr-cl-23 would.
+      expect(
+        refusalsOf(refused(doc("payment", (d) => ((d.lines?.[0] as Line).unit_code = name)))),
+      ).toEqual([["ibr-cl-23", "invalid_value", ["/lines/0/unit_code"]]]);
+      // Read back from UBL, the unit is the string as given.
+      const back = toJson(unit.xml.replace('unitCode="EA"', `unitCode="${name}"`));
+      expect(back.document.lines?.[0]?.unit).toBe(name);
+    }
+  });
+
   test("checkArithmetic checks no formula with no terms", () => {
     expect(checkArithmetic({}, [], undefined)).toEqual([]);
   });

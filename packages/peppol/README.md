@@ -444,7 +444,7 @@ Each list has `id`, `name`, `source`, `version`, `complete`, `codes`, `has(code)
 
 `ICD` is the set of ISO 6523 ICD codes PINT A-NZ accepts for a scheme (ibr-cl-10, -11, -21 and -26) at either target, such as `0160` for a GTIN.
 
-The lists and their labels are written from these public sources: none is copied from OpenPeppol's validation files. The codes are PINT A-NZ's own lists, one copy for each target, and a test checks each against the lists the validator's rules use.
+The lists and their labels are written from these public sources: none is copied from OpenPeppol's validation files. The codes are kept once, in PINT A-NZ's lists for each target (`pint-code-lists.ts`, written from the same public sources), and a test checks each against the lists the validator's rules use.
 
 ## Participant ids
 

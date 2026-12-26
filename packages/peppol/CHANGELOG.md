@@ -8,7 +8,7 @@ Changes since 0.2.1.
 
 `toUbl` reads the Bookkee JSON 0.3 document, checks the figures it is given and refuses what PINT A-NZ would refuse. It no longer completes, repairs or estimates a figure (issues [#12](https://github.com/nexustech-au/peppol/issues/12), [#41](https://github.com/nexustech-au/peppol/issues/41), [#42](https://github.com/nexustech-au/peppol/issues/42) and [#43](https://github.com/nexustech-au/peppol/issues/43)).
 
-- **The code lists are PINT A-NZ's.** Each exported list PINT A-NZ checks codes against takes its codes from PINT A-NZ's own lists, at either target, so there is one copy of them. These are `ISO4217`, `ISO3166`, `UNCL5189`, `UNCL7161`, `UNCL4461`, `REC20` and `EAS`, and `ICD`. `has` accepts exactly the codes PINT A-NZ accepts, and `codes` gives the labels. A list is `complete: false` when it labels only some of them, which is now only `REC20`.
+- **The code lists are PINT A-NZ's.** Each exported list PINT A-NZ checks codes against takes its codes from PINT A-NZ's own lists, at either target, so there is one copy of them. These are `ISO4217`, `ISO3166`, `UNCL5189`, `UNCL7161`, `UNCL4461`, `REC20` and `EAS`, and `ICD`. `has` accepts exactly the codes PINT A-NZ accepts, and `codes` gives the labels. Of these, only `REC20` is `complete: false`: it labels only some of the codes it accepts. (`UNCL1001` and `UNCL5305`, which PINT A-NZ doesn't check this way, still hold only the codes this package uses.)
   - `ISO4217` adds `CNH` (Renminbi, offshore; 2 decimals).
   - `UNCL4461` drops `69` and adds `98` and PINT's `Z01` to `Z08`.
   - `UNCL7161` adds `PRV` (price variation), and is complete.

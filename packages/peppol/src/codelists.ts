@@ -1020,7 +1020,8 @@ export function unitCodeFor(printed: string): string | undefined {
   const lower = text.toLowerCase();
   const candidates = [lower, lower.replace(/s$/, ""), lower.replace(/es$/, "")];
   for (const candidate of candidates) {
-    const code = UNIT_ALIASES[candidate];
+    // Own keys only: "constructor" or "__proto__" isn't a unit.
+    const code = Object.hasOwn(UNIT_ALIASES, candidate) ? UNIT_ALIASES[candidate] : undefined;
     if (code !== undefined) return code;
   }
   return undefined;
@@ -1028,7 +1029,7 @@ export function unitCodeFor(printed: string): string | undefined {
 
 /** The readable label for a unit code: from {@link UNIT_LABELS}, else the code. */
 export function unitLabel(code: string): string {
-  return UNIT_LABELS[code] ?? code;
+  return (Object.hasOwn(UNIT_LABELS, code) ? UNIT_LABELS[code] : undefined) ?? code;
 }
 
 // ---------------------------------------------------------------------------

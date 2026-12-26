@@ -1586,7 +1586,9 @@ function rawTextRules(
 ): string[] {
   const total =
     parent === "LegalMonetaryTotal"
-      ? RAW_TOTAL_RULES[name]
+      ? Object.hasOwn(RAW_TOTAL_RULES, name)
+        ? RAW_TOTAL_RULES[name]
+        : undefined
       : parent === "TaxTotal" && name === "TaxAmount"
         ? "ibr-124"
         : undefined;

@@ -95,6 +95,12 @@ describe("code lists", () => {
     expect(unitCodeFor("PAL")).toBeUndefined();
     expect(unitCodeFor("LS")).toBe("LS");
     expect(REC20.has("KGS")).toBe(true);
+    // Names on Object.prototype are no units, no labels and no schemes (keys from input).
+    for (const name of ["constructor", "__proto__", "toString", "hasOwnProperty"]) {
+      expect(unitCodeFor(name)).toBeUndefined();
+      expect(unitLabel(name)).toBe(name);
+      expect(icdFor(name)).toBeNull();
+    }
     expect(unitCodeFor("ea.")).toBe("EA");
     expect(unitCodeFor("boxes")).toBe("XBX");
     expect(unitCodeFor("KGM")).toBe("KGM");
