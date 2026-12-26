@@ -2,7 +2,13 @@
  * Bookkee JSON → UBL, send-strict.
  *
  */
-import { isValidAbn, isValidNzbn, normaliseAbn, normaliseNzbn } from "@nexustech/au-business";
+import {
+  isValidAbn,
+  isValidGln,
+  isValidNzbn,
+  normaliseAbn,
+  normaliseNzbn,
+} from "@nexustech/au-business";
 import {
   type ArithmeticFailure,
   categoryCode,
@@ -15,10 +21,8 @@ import {
 import {
   CREDIT_NOTE_TYPE_CODES,
   currencyMinorUnits,
-  ICD,
   ISO3166,
   REC20,
-  UNCL4461,
   unitCodeFor,
 } from "./codelists";
 import {
@@ -30,7 +34,6 @@ import {
   format,
   isDecimalString,
   multiply,
-  negate,
   parseDecimal,
   round,
   scaleOf,
@@ -65,6 +68,7 @@ import {
   resolveItem,
 } from "./items";
 import { isNzbnEndpoint, SCHEME_ABN, SCHEME_GLN } from "./participant";
+import { pintCodeLists } from "./pint-code-lists";
 import {
   type ConversionReport,
   type ConversionWarning,
@@ -226,9 +230,14 @@ const MONEY_TOTALS = [
 
 type Built = XmlElement | undefined;
 
+/** A value that is only XML whitespace: written, it is an empty element (ibr-079). */
+const XML_BLANK = /^[ \t\r\n]+$/;
+
 /** Builds the output tree and remembers where each value came from. */
 class Builder {
   readonly pointers = new Map<XmlElement, string>();
+  /** Where each value that is only XML whitespace came from: written, it fails ibr-079. */
+  readonly blanks: string[] = [];
   private readonly rootNs: string;
 
   constructor(rootNs: string) {
@@ -247,6 +256,7 @@ class Builder {
     attrs: Record<string, string | undefined> = {},
   ): Built {
     if (value === undefined || value === "") return undefined;
+    if (XML_BLANK.test(value)) this.blanks.push(pointer ?? step);
     const { ns, local } = this.resolve(step);
     const list: XmlAttribute[] = Object.entries(attrs)
       .filter((e): e is [string, string] => e[1] !== undefined && e[1] !== "")
@@ -1108,6 +1118,8 @@ function shaped(
   // An entry left out of a list (undefined, or a hole) is outside the types.
   if (value === undefined && !entry) return undefined;
   const { shape, term } = spec;
+  // "" is nothing given: absent, where the types let the key be left out.
+  if (value === "" && !entry && !spec.required && !spec.present) return undefined;
   const isObject = typeof value === "object" && value !== null && !Array.isArray(value);
   const fail = () => {
     bad(pointer, term);
@@ -1214,6 +1226,8 @@ export function toUbl(
     throw new TypeError("Give a target or a conversionDate: toUbl reads no clock");
   }
   const target = options.target ?? targetOn(options.conversionDate as string);
+  // The code lists PINT A-NZ checks against at this target.
+  const lists = pintCodeLists(target);
 
   const report = newReport("bookkee_to_ubl", target);
   const refusals: RefusalEntry[] = [];
@@ -1869,12 +1883,6 @@ export function toUbl(
         code === "S" ? "aligned-ibrp-s-05-aunz" : undefined,
       );
     rateOf(line.tax, p, "05", `Line ${i + 1}`);
-    if (
-      line.quantity === undefined &&
-      (line.unit_price !== undefined || line.base_quantity !== undefined)
-    ) {
-      missing("ibt-129", `${p}/quantity`, `Line ${i + 1}'s quantity`, "ibr-022");
-    }
     const baseQty = decimalsOk ? dec(line.base_quantity?.value) : undefined;
     if (baseQty !== undefined && baseQty.units <= 0n) {
       refuse(
@@ -1906,7 +1914,7 @@ export function toUbl(
       const icd = scheme === undefined ? "" : (icdFor(scheme) ?? scheme);
       if (icd === "")
         missing("ibt-157", `${p}/barcode/scheme`, `Line ${i + 1}'s standard id scheme`, "ibr-064");
-      else if (!ICD.has(icd))
+      else if (!lists.icd.has(icd))
         refuse(
           "ibr-cl-21",
           "invalid_value",
@@ -1955,6 +1963,15 @@ export function toUbl(
   // subtotal), no row, line, allowance or charge may be in another category.
   // The categories come from the codes, whatever the figures.
   const kept = keptGstCategories(doc, isCreditNote ? "CreditNote" : "Invoice");
+  // The output has its own tax total with a breakdown: one kept beside it
+  // makes two, which aligned-ibrp-021 refuses.
+  for (const pointer of kept.totals)
+    refuse(
+      "aligned-ibrp-021",
+      "invalid_value",
+      [pointer],
+      "A second tax total with a tax breakdown, kept as received: PINT A-NZ allows one",
+    );
   const oItems = [...lines, ...acs].some((x) => categoryCode(x.tax) === "O");
   const outOfScope = [
     ...lines.flatMap((line, i) => (categoryCode(line.tax) === "O" ? [`/lines/${i}/tax`] : [])),
@@ -2362,13 +2379,13 @@ export function toUbl(
     );
     const keptO = kept.rows.flatMap((row) => (row.code === "O" ? [row.pointer] : []));
     if (keptO.length > 0) codes.add("O");
-    // O kept on a line with no O row written: o-01, as a breakdown is written.
+    // O kept elsewhere with no O row written: o-01, as a breakdown is written.
     if (!codes.has("O") && kept.usedO.length > 0)
       refuse(
         "aligned-ibrp-o-01-aunz",
         "missing_term",
         ["/taxes", ...kept.usedO],
-        "A kept line element is in category O, but the tax breakdown has no row in category O",
+        "A kept element is in category O, but the tax breakdown has no row in category O",
       );
     for (const code of codes) {
       const rows = printedRows.flatMap((row, k) => (categoryCode(row) === code ? [k] : []));
@@ -2392,13 +2409,13 @@ export function toUbl(
       if (code === "O" && keptO.length > 0) {
         // The O rows written: the printed ones (one when merged) or the one
         // added for O items, and each kept O subtotal.
+        // The row added for O items is theirs when the document gives no taxes.
+        const added =
+          doc.taxes === undefined ? outOfScope.filter((at) => !at.startsWith("/ext/")) : ["/taxes"];
         const own =
-          rows.length === 0
-            ? itemCodes.has("O")
-              ? ["/taxes"]
-              : []
-            : rows.map((k) => `/taxes/${k}`);
-        const count = (merged ? Math.min(own.length, 1) : own.length) + keptO.length;
+          rows.length === 0 ? (itemCodes.has("O") ? added : []) : rows.map((k) => `/taxes/${k}`);
+        const ownRows = rows.length === 0 ? (own.length > 0 ? 1 : 0) : merged ? 1 : rows.length;
+        const count = ownRows + keptO.length;
         if (count > 1)
           refuse(
             "aligned-ibrp-o-01-aunz",
@@ -2438,18 +2455,38 @@ export function toUbl(
       const qtyD = dec(qty);
       if (qty === undefined && price === undefined) {
         qty = gross.units < 0n ? "-1" : "1";
-        price = format(abs(gross));
+        // Per the base quantity, when one is given.
+        const exact = priceFor(abs(gross), ONE, dec(line.base_quantity?.value) ?? ONE);
+        price = exact === undefined ? undefined : format(exact);
         derive({
           ibt: "ibt-129",
           value: qty,
           reason: "Amount-only line: quantity 1",
           pointer: `${p}/quantity`,
         });
+        if (price === undefined)
+          refuse(
+            "ibt-146",
+            "missing_term",
+            [`${p}/unit_price`],
+            `Line ${i + 1} has no price, and its net × its base quantity isn't exact in ${PRICE_DECIMALS} decimals: give the price`,
+          );
+        else
+          derive({
+            ibt: "ibt-146",
+            value: price,
+            reason: "Amount-only line: the price is the net",
+            pointer: `${p}/unit_price`,
+          });
+      } else if (qty === undefined) {
+        // A price with no quantity: 1, or −1 for a negative net. The
+        // price is as given; aligned-ibrp-053 judges the line.
+        qty = net.units < 0n ? "-1" : "1";
         derive({
-          ibt: "ibt-146",
-          value: price,
-          reason: "Amount-only line: the price is the net",
-          pointer: `${p}/unit_price`,
+          ibt: "ibt-129",
+          value: qty,
+          reason: net.units < 0n ? "No quantity: −1, for a negative net" : "No quantity: 1",
+          pointer: `${p}/quantity`,
         });
       } else if (qtyD !== undefined && price === undefined) {
         if (qtyD.units === 0n) {
@@ -2491,22 +2528,28 @@ export function toUbl(
           });
         }
       }
+      // PINT A-NZ refuses a negative price (ibr-027): a given one at the
+      // price, one worked out from the net and a given quantity at those.
+      // A given quantity is never rewritten.
       const priceD = dec(price);
-      if (priceD !== undefined && priceD.units < 0n && qty !== undefined) {
-        qty = format(negate(dec(qty) as Decimal));
-        price = format(abs(priceD));
-        derive({
-          ibt: "ibt-129",
-          value: qty,
-          reason: "Negative price: the signs move to the quantity",
-          pointer: `${p}/quantity`,
-        });
-        derive({
-          ibt: "ibt-146",
-          value: price,
-          reason: "Negative price: written without its sign",
-          pointer: `${p}/unit_price`,
-        });
+      if (priceD !== undefined && priceD.units < 0n) {
+        if (line.unit_price !== undefined)
+          refuse(
+            "ibr-027",
+            "invalid_value",
+            [`${p}/unit_price`],
+            `Line ${i + 1}'s price ${line.unit_price} (ibt-146) is negative: PINT A-NZ refuses that; a negative line takes a negative quantity`,
+          );
+        else
+          refuse(
+            "ibr-027",
+            "invalid_value",
+            [
+              ...(line.net === undefined ? [`${p}/total`, `${p}/tax/amount`] : [`${p}/net`]),
+              `${p}/quantity`,
+            ],
+            `Line ${i + 1}'s net ${format(net)} ÷ its quantity ${qty} gives a negative price (ibt-146), which PINT A-NZ refuses: a negative line takes a negative quantity`,
+          );
       }
     }
     lineQty.push(qty);
@@ -2516,7 +2559,7 @@ export function toUbl(
     if (
       net !== undefined &&
       decimalsOk &&
-      line.quantity !== undefined &&
+      (line.quantity !== undefined || line.unit_price !== undefined) &&
       qtyD !== undefined &&
       priceD !== undefined &&
       !baseUnread &&
@@ -2726,6 +2769,138 @@ export function toUbl(
   for (const { rows, part, refusal, group } of rowSums)
     if (!rows.some((k) => mayFire(k, part, group))) refusals.push(refusal);
 
+  // --- Codes, dates and reasons, as PINT A-NZ checks them -------------------------
+  // A code is checked against the list the target uses, as the validator
+  // reads it (outer XML whitespace aside), under the rule that fires. A date
+  // the UBL schema can't read is refused at its term.
+  {
+    const offList = (rules: string[], pointer: string, what: string, code: string) => {
+      for (const rule of rules)
+        refuse(
+          rule,
+          "invalid_value",
+          [pointer],
+          `${what} ${JSON.stringify(code)} isn't on PINT A-NZ's list`,
+        );
+    };
+    const check = (
+      list: ReadonlySet<string>,
+      code: string | undefined,
+      rules: string[],
+      pointer: string,
+      what: string,
+    ) => {
+      if (typeof code === "string" && !list.has(xmlTrim(code)) && !refusedAt(pointer))
+        offList(rules, pointer, what, code);
+    };
+    check(lists.currency, doc.currency, ["ibr-cl-04", "ibr-cl-03"], "/currency", "The currency");
+    for (const [party, ptr] of [
+      [doc.supplier, "/supplier"],
+      [doc.buyer, "/buyer"],
+    ] as const)
+      check(
+        lists.country,
+        party?.address?.country,
+        ["ibr-cl-14"],
+        `${ptr}/address/country`,
+        "The country",
+      );
+    check(
+      lists.country,
+      doc.delivery?.location?.address?.country,
+      ["ibr-cl-14"],
+      "/delivery/location/address/country",
+      "The delivery country",
+    );
+    const reasons = (
+      acs: readonly { kind?: string; reason?: string; reason_code?: string }[] | undefined,
+      at: string,
+      onLine: boolean,
+    ) =>
+      (acs ?? []).forEach((ac, i) => {
+        const p = `${at}/${i}`;
+        const charge = ac?.kind === "charge";
+        check(
+          charge ? lists.chargeReason : lists.allowanceReason,
+          ac?.reason_code,
+          [charge ? "ibr-cl-20" : "ibr-cl-19"],
+          `${p}/reason_code`,
+          `The ${charge ? "charge" : "allowance"} reason code`,
+        );
+        // An allowance or charge gives its reason, as text or a code.
+        if (ac?.kind !== undefined && ac.reason === undefined && ac.reason_code === undefined) {
+          const rules = onLine
+            ? [charge ? "ibr-044" : "ibr-042"]
+            : charge
+              ? target === "pint-aunz@1.1.3"
+                ? ["ibr-038", "ibr-044"]
+                : ["ibr-038"]
+              : ["ibr-033"];
+          for (const rule of rules)
+            refuse(
+              rule,
+              "missing_term",
+              [`${p}/reason`],
+              `The ${charge ? "charge" : "allowance"}'s reason (${
+                onLine ? (charge ? "ibt-144" : "ibt-139") : charge ? "ibt-104" : "ibt-097"
+              }) or reason code is missing`,
+            );
+        }
+      });
+    reasons(doc.allowances_charges, "/allowances_charges", false);
+    (doc.lines ?? []).forEach((line, i) => {
+      reasons(line.allowances_charges, `/lines/${i}/allowances_charges`, true);
+      check(lists.unit, line.unit_code, ["ibr-cl-23"], `/lines/${i}/unit_code`, "The unit code");
+    });
+    // xs:date: a year, month and day that exist, and an optional time zone.
+    const isDate = (value: string) => {
+      const m = /^(\d{4})-(\d{2})-(\d{2})(?:Z|[+-](?:0\d|1[0-3]):[0-5]\d|[+-]14:00)?$/.exec(
+        xmlTrim(value),
+      );
+      if (m === null) return false;
+      const [y, mo, d] = [Number(m[1]), Number(m[2]), Number(m[3])];
+      const days = [
+        31,
+        y % 4 === 0 && (y % 100 !== 0 || y % 400 === 0) ? 29 : 28,
+        31,
+        30,
+        31,
+        30,
+        31,
+        31,
+        30,
+        31,
+        30,
+        31,
+      ];
+      return mo >= 1 && mo <= 12 && d >= 1 && d <= (days[mo - 1] as number);
+    };
+    const dates: [string | undefined, string, string][] = [
+      [doc.issue_date, "/issue_date", "ibt-002"],
+      [doc.due_date, "/due_date", "ibt-009"],
+      [doc.period?.start, "/period/start", "ibt-073"],
+      [doc.period?.end, "/period/end", "ibt-074"],
+      [doc.delivery?.date, "/delivery/date", "ibt-072"],
+      ...(doc.preceding ?? []).map((pre, i): [string | undefined, string, string] => [
+        pre?.issue_date,
+        `/preceding/${i}/issue_date`,
+        "ibt-026",
+      ]),
+      ...(doc.lines ?? []).flatMap((line, i): [string | undefined, string, string][] => [
+        [line.period?.start, `/lines/${i}/period/start`, "ibt-134"],
+        [line.period?.end, `/lines/${i}/period/end`, "ibt-135"],
+      ]),
+    ];
+    for (const [value, pointer, ibt] of dates)
+      if (typeof value === "string" && !isDate(value) && !refusedAt(pointer))
+        refuse(
+          ibt,
+          "invalid_value",
+          [pointer],
+          `${JSON.stringify(value)} (${ibt}) isn't a date the UBL schema reads: give YYYY-MM-DD`,
+        );
+  }
+
   // --- Electronic addresses, legal ids and countries -------
   // An ABN or NZBN given as an address or identifier is written as given:
   // one that isn't its digits (outer spaces aside, which the rules trim), or
@@ -2758,11 +2933,27 @@ export function toUbl(
       ]),
     ];
     for (const [id, at, ibt] of listed) {
-      if (id === undefined || typeof id.value !== "string") continue;
-      const abn = id.scheme === "AU:ABN";
-      if (!abn && id.scheme !== "NZ:NZBN") continue;
-      const digits = abn ? normaliseAbn(id.value) : normaliseNzbn(id.value);
-      const valid = digits !== null && (abn ? isValidAbn(digits) : isValidNzbn(digits));
+      if (id === undefined || typeof id.value !== "string" || typeof id.scheme !== "string")
+        continue;
+      // By the scheme it is written under: an ABN (0151), an NZBN, or
+      // another GLN (0088), given by name or by code.
+      const nzbn = id.scheme === "NZ:NZBN";
+      const icd = icdFor(id.scheme);
+      const abn = icd === SCHEME_ABN;
+      const gln = !nzbn && icd === SCHEME_GLN;
+      if (!abn && !nzbn && !gln) continue;
+      const glnDigits = id.value.replace(/[\s.-]/g, "");
+      const digits = abn
+        ? normaliseAbn(id.value)
+        : nzbn
+          ? normaliseNzbn(id.value)
+          : /^\d{13}$/.test(glnDigits)
+            ? glnDigits
+            : null;
+      const valid =
+        digits !== null &&
+        (abn ? isValidAbn(digits) : nzbn ? isValidNzbn(digits) : isValidGln(digits));
+      const kind = abn ? "ABN" : nzbn ? "NZBN" : "GLN";
       // PINT tests the value with normalize-space(), which trims only XML
       // whitespace (space, tab, CR, LF): those pass, and nothing else does.
       if (valid && digits === id.value.replace(/^[ \t\r\n]+|[ \t\r\n]+$/g, "")) continue;
@@ -2771,8 +2962,8 @@ export function toUbl(
         "invalid_value",
         [at],
         valid
-          ? `${id.value} (${ibt}) is written as given: give the ${abn ? "ABN as its 11" : "NZBN as its 13"} digits, ${digits}`
-          : `${id.value} (${ibt}) isn't a valid ${abn ? "ABN" : "NZBN"}`,
+          ? `${id.value} (${ibt}) is written as given: give the ${kind} as its ${abn ? 11 : 13} digits, ${digits}`
+          : `${id.value} (${ibt}) isn't a valid ${kind}`,
       );
     }
   }
@@ -2881,6 +3072,13 @@ export function toUbl(
       );
       return undefined;
     }
+    if (!lists.eas.has(xmlTrim(scheme)))
+      refuse(
+        "ibr-cl-25",
+        "invalid_value",
+        [`${pointer}/endpoint/scheme`],
+        `The electronic address scheme ${JSON.stringify(ep.scheme)} isn't on PINT A-NZ's EAS list`,
+      );
     const at = `${pointer}/endpoint/value`;
     return { scheme, value: ep.value, pointer: at };
   }
@@ -2942,6 +3140,96 @@ export function toUbl(
   );
   if (buyerCountry === undefined)
     missing("ibt-055", "/buyer/address/country", "The buyer country", "ibr-010");
+
+  // --- Party identifiers, as PINT A-NZ checks them ------------------------------
+  // The legal registration an AU party needs is its ABN (0151), an NZ
+  // party's its NZBN (0088): aligned-ibr-001 to 005.
+  for (const [legal, country, ptr, ibt, rules] of [
+    [sellerLegal, sellerCountry, "/supplier", "ibt-030", ["001", "002"]],
+    [buyerLegal, buyerCountry, "/buyer", "ibt-047", ["004", "005"]],
+  ] as const) {
+    if (ptr === "/supplier" && omitSellerEndpoint) continue;
+    const want = country === "AU" ? SCHEME_ABN : country === "NZ" ? SCHEME_GLN : undefined;
+    // A printed country that conflicts with the party's identifier is refused already.
+    if (want === undefined || legal?.scheme === want || refusedAt(`${ptr}/address/country`))
+      continue;
+    const rule = `aligned-ibr-${country === "AU" ? rules[0] : rules[1]}-aunz`;
+    const what = `${ptr === "/buyer" ? "The buyer" : "The seller"} is in ${country}: its legal registration (${ibt}) is its ${country === "AU" ? "ABN, scheme 0151" : "NZBN, scheme 0088"}`;
+    // With none, a refusal already at the party (its ABN, NZBN or address) says why.
+    if (legal === undefined) {
+      if (!refusals.some((r) => r.pointers.some((at) => at.startsWith(`${ptr}/`))))
+        refuse(rule, "missing_term", [`${ptr}/identifiers`], `${what}, and none is given`);
+    } else
+      refuse(
+        rule,
+        "invalid_value",
+        [legal.pointer.replace(/\/value$/, "/scheme")],
+        `${what}, not scheme ${JSON.stringify(legal.scheme)}`,
+      );
+  }
+  // A scheme that is written is on PINT A-NZ's ISO 6523 list: ibr-cl-10 for
+  // a party identifier, ibr-cl-11 for a legal registration, ibr-cl-26 for a
+  // delivery location.
+  for (const [party, ptr] of [
+    [doc.supplier, "/supplier"],
+    [doc.buyer, "/buyer"],
+  ] as const)
+    (party?.identifiers ?? []).forEach((id, i) => {
+      if (typeof id?.scheme !== "string" || id.scheme === "AU:GST_BRANCH") return;
+      const icd = icdFor(id.scheme);
+      if (icd === null || icd === "" || lists.icd.has(xmlTrim(icd))) return;
+      refuse(
+        id.legal === true ? "ibr-cl-11" : "ibr-cl-10",
+        "invalid_value",
+        [`${ptr}/identifiers/${i}/scheme`],
+        `The identifier scheme ${JSON.stringify(id.scheme)} isn't on PINT A-NZ's ISO 6523 list`,
+      );
+    });
+  {
+    const scheme = doc.delivery?.location?.id?.scheme;
+    const icd = typeof scheme === "string" ? icdFor(scheme) : null;
+    if (icd !== null && icd !== "" && !lists.icd.has(xmlTrim(icd)))
+      refuse(
+        "ibr-cl-26",
+        "invalid_value",
+        ["/delivery/location/id/scheme"],
+        `The delivery location scheme ${JSON.stringify(scheme)} isn't on PINT A-NZ's ISO 6523 list`,
+      );
+  }
+  // The buyer has one identifier at most (ibr-sr-16): its identifiers that
+  // are written, and the customer account when it isn't one of them.
+  {
+    const ids = doc.buyer?.identifiers ?? [];
+    const written = ids.flatMap((id, i) =>
+      id?.legal === true || id?.scheme === "AU:GST_BRANCH" || icdFor(id?.scheme) === null
+        ? []
+        : [`/buyer/identifiers/${i}`],
+    );
+    const account = doc.references?.customer_account;
+    if (
+      account !== undefined &&
+      !ids.some((id) => id?.scheme === "seller_assigned" && id.value === account)
+    )
+      written.push("/references/customer_account");
+    if (written.length > 1)
+      refuse(
+        "ibr-sr-16",
+        "invalid_value",
+        written,
+        `The buyer would have ${written.length} identifiers (ibt-046): PINT A-NZ allows one`,
+      );
+  }
+  // A delivery address gives its country (ibr-057).
+  {
+    const address = doc.delivery?.location?.address;
+    const { country, ...rest } = address ?? {};
+    if (
+      address !== undefined &&
+      country === undefined &&
+      Object.values(rest).some((v) => v !== undefined && !(Array.isArray(v) && v.length === 0))
+    )
+      missing("ibt-080", "/delivery/location/address/country", "The delivery country", "ibr-057");
+  }
 
   /** A party's country: from its ABN (AU) or NZBN (NZ), else as printed. */
   function countryFor(
@@ -3069,12 +3357,13 @@ export function toUbl(
         pointer: `/payment/means/${j}/code`,
       });
     } else if (m.code !== undefined) {
-      if (!UNCL4461.has(m.code)) {
+      // PINT A-NZ's list: UNCL 4461 as EN 16931 restricts it, with Z01 to Z08.
+      if (!lists.paymentMeans.has(xmlTrim(m.code))) {
         refuse(
           "ibr-cl-16",
           "invalid_value",
           [`/payment/means/${j}/code`],
-          `Payment means code ${m.code} is not in UNCL 4461`,
+          `Payment means code ${m.code} isn't on PINT A-NZ's list`,
         );
       }
       // A missing or empty id fails aligned-ibrp-018; a blank one is written and fails 016.
@@ -3260,7 +3549,8 @@ export function toUbl(
   const outOfScopeOnly =
     taxes.length > 0 &&
     taxes.every((row) => categoryCode(row) === "O") &&
-    (doc.lines ?? []).every((line) => categoryCode(line.tax) === "O");
+    (doc.lines ?? []).every((line) => categoryCode(line.tax) === "O") &&
+    (doc.allowances_charges ?? []).every((ac) => categoryCode(ac.tax) === "O");
   const party = (
     p: Party | undefined,
     ptr: string,
@@ -3314,7 +3604,8 @@ export function toUbl(
       abn === null
         ? p?.tax_id?.value
         : `${abn}${branch !== undefined && /^\d{3}$/.test(branch) ? branch : ""}`;
-    // A seller that charges no GST at all (every line and breakdown row O) is not
+    // A seller that charges no GST at all (every line, allowance, charge and
+    // breakdown row O) is not
     // GST-registered: no GST tax scheme, whether or not an ABN is given. Unless it
     // would be the seller's only identifier (ibr-co-26 needs ibt-029, -030 or -031).
     const omitTax =
@@ -3700,12 +3991,60 @@ export function toUbl(
     rootName,
     (path, i) => placed.has(i) && !keptAlwaysWritten(doc, path, rootName),
   );
-  if (placedNotGst.length > 0) {
+  // A kept element in GST category O, wherever it was placed, needs one O
+  // row in the breakdown (aligned-ibrp-o-01-aunz): a kept row is counted
+  // before writing, and anything else placed is read here.
+  const placedO = [...placed].flatMap((i) => {
+    const fragment = fragments[i] as UnmappedFragment;
+    return gstOCount(parseXml(fragment.xml)) > 0 ? [`/ext/org.peppol/unmapped/${i}`] : [];
+  });
+  const breakdownO = root.children.reduce(
+    (n, total) =>
+      n +
+      (total.kind === "element" && total.ns === NS.cac && total.local === "TaxTotal"
+        ? childrenNamed(total, NS.cac, "TaxSubtotal").reduce(
+            (m, sub) =>
+              m + childrenNamed(sub, NS.cac, "TaxCategory").filter((c) => gstOCount(c) > 0).length,
+            0,
+          )
+        : 0),
+    0,
+  );
+  const placedRefusals: RefusalEntry[] =
+    placedO.length > 0 && breakdownO === 0
+      ? [
+          {
+            rule: "aligned-ibrp-o-01-aunz",
+            reason: "missing_term",
+            kind: "structural",
+            pointers: ["/taxes", ...placedO],
+            message:
+              "A kept element is in category O, but the tax breakdown has no row in category O",
+          },
+        ]
+      : [];
+  if (placedNotGst.length > 0 || placedRefusals.length > 0) {
     return {
       ok: false,
       code: "PEPPOL_RULES_FAILED",
       target,
-      refusals: placedNotGst,
+      refusals: [...placedNotGst, ...placedRefusals],
+      warnings: externalWarnings(),
+    };
+  }
+  // A value that is only XML whitespace, written, is an empty element (ibr-079).
+  if (b.blanks.length > 0) {
+    return {
+      ok: false,
+      code: "PEPPOL_RULES_FAILED",
+      target,
+      refusals: [...new Set(b.blanks)].map((at) => ({
+        rule: "ibr-079",
+        reason: "invalid_value" as const,
+        kind: "structural" as const,
+        pointers: [external(at)],
+        message: `The value at ${external(at)} is only spaces: it would be an empty element`,
+      })),
       warnings: externalWarnings(),
     };
   }
@@ -4001,6 +4340,26 @@ function notGstEntry(rule: string, pointers: string[], message: string): Refusal
   return { rule, reason: "tax_not_gst", kind: "structural", pointers, message };
 }
 
+/**
+ * How many GST category O ids a tree holds, as aligned-ibrp-o-01-aunz reads
+ * them: a TaxCategory or ClassifiedTaxCategory whose TaxScheme ID is GST
+ * (upper-cased, outer XML whitespace trimmed) and whose ID is O.
+ */
+function gstOCount(el: XmlElement): number {
+  if (el.ns === NS.cac && (el.local === "TaxCategory" || el.local === "ClassifiedTaxCategory")) {
+    const [id] = childrenNamed(el, NS.cbc, "ID");
+    const [scheme] = childrenNamed(el, NS.cac, "TaxScheme");
+    const [schemeId] = scheme === undefined ? [] : childrenNamed(scheme, NS.cbc, "ID");
+    return id !== undefined &&
+      schemeId !== undefined &&
+      xmlTrim(textOf(schemeId)).toUpperCase() === "GST" &&
+      xmlTrim(textOf(id)) === "O"
+      ? 1
+      : 0;
+  }
+  return el.children.reduce((n, c) => n + (c.kind === "element" ? gstOCount(c) : 0), 0);
+}
+
 /** Place each kept fragment under the parent its path names; returns the indexes placed. */
 function placeFragments(
   root: XmlElement,
@@ -4104,23 +4463,25 @@ function sortTree(el: XmlElement, type?: string): void {
  * names, if the output has it:
  * - `rows`: the GST categories of tax breakdown rows. The output has one
  *   TaxTotal, so these come from a whole TaxTotal under the document's
- *   root, or a TaxSubtotal in TaxTotal[1].
- * - `usedO`: a fragment directly under one of the document's lines that
- *   holds a GST category O. It counts as O in use, for
+ *   root, or a TaxSubtotal in TaxTotal[1], by the parent the path names and
+ *   the element the fragment is: the path's last step is not read.
+ * - `totals`: a whole TaxTotal under the root with a breakdown, a second
+ *   one beside the output's (aligned-ibrp-021).
+ * - `usedO`: any other fragment always written (see keptAlwaysWritten)
+ *   that holds a GST category O. It counts as O in use, for
  *   aligned-ibrp-o-01-aunz, but is not a breakdown row.
- * Any other path (another TaxTotal's subtotal, the other root, a line the
- * document doesn't have) is never written, so it doesn't count; placing it
- * warns. Nor does a fragment that can't be read.
+ * A fragment placed anywhere else is read once placed, after writing; one
+ * that is never placed (another TaxTotal's subtotal, the other root, a line
+ * the document doesn't have) doesn't count, and placing it warns. Nor does a
+ * fragment that can't be read.
  */
 function keptGstCategories(
   doc: IDoc,
   root: "Invoice" | "CreditNote",
-): { rows: { code: string; pointer: string }[]; usedO: string[] } {
-  const breakdown = new RegExp(`^/${root}/cac:TaxTotal\\[(\\d+)\\](/cac:TaxSubtotal\\[\\d+\\])?$`);
-  const onLine = new RegExp(`^/${root}/cac:${root}Line\\[(\\d+)\\]/[^/]+$`);
-  const lineCount = (doc.lines ?? []).length;
+): { rows: { code: string; pointer: string }[]; usedO: string[]; totals: string[] } {
   const rows: { code: string; pointer: string }[] = [];
   const usedO: string[] = [];
+  const totals: string[] = [];
   const child = (el: XmlElement, ns: string, local: string) =>
     el.children.find(
       (c): c is XmlElement => c.kind === "element" && c.ns === ns && c.local === local,
@@ -4148,20 +4509,28 @@ function keptGstCategories(
     // One of another shape is refused by type already.
     if (typeof fragment?.path !== "string" || typeof fragment.xml !== "string") return;
     const pointer = `/ext/org.peppol/unmapped/${i}`;
-    const total = breakdown.exec(fragment.path);
-    const line = onLine.exec(fragment.path);
-    const isRow = total !== null && (total[2] === undefined || total[1] === "1");
-    const isOnLine = line !== null && Number(line[1]) >= 1 && Number(line[1]) <= lineCount;
-    if (!isRow && !isOnLine) return;
+    // An element is placed under the parent its path names, whatever its
+    // last step says; an attribute is no row.
+    if (fragment.path.includes("/@")) return;
+    const parent = fragment.path.slice(0, fragment.path.lastIndexOf("/"));
+    // Only one whose parent the output always has: the rest are read once
+    // placed, after writing.
+    if (!keptAlwaysWritten(doc, fragment.path, root)) return;
+    const atRoot = parent === `/${root}`;
+    const inTotal = parent === `/${root}/cac:TaxTotal[1]`;
     let el: XmlElement;
     try {
       el = parseXml(fragment.xml);
     } catch {
       return; // Placing it warns.
     }
+    const isA = (local: string) => el.ns === NS.cac && el.local === local;
+    const isRow = (atRoot && isA("TaxTotal")) || (inTotal && isA("TaxSubtotal"));
     const codes = gstCodes(el, []);
     if (isRow) for (const code of codes) rows.push({ code, pointer });
     else if (codes.includes("O")) usedO.push(pointer);
+    if (atRoot && isA("TaxTotal") && child(el, NS.cac, "TaxSubtotal") !== undefined)
+      totals.push(pointer);
   });
-  return { rows, usedO };
+  return { rows, usedO, totals };
 }

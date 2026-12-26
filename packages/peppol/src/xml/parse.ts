@@ -140,6 +140,8 @@ function decodeInput(input: string | Uint8Array, maxBytes: number): string {
     // read as given.
     return input.charCodeAt(0) === 0xfeff ? input.slice(1) : input;
   }
+  // Anything else, such as null or a number, is no XML.
+  if (!(input instanceof Uint8Array)) fail("XML must be a string or UTF-8 bytes");
   if (input.byteLength > maxBytes) {
     throw new PeppolXmlError("XML_TOO_LARGE", `XML is larger than ${maxBytes} bytes`);
   }

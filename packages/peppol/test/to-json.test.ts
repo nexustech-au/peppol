@@ -359,8 +359,18 @@ describe("toJson maps the document", () => {
         xml: '<ns1:Extra xmlns:ns1="urn:example">x</ns1:Extra>',
       },
     ]);
+    // An AU seller's legal registration is its ABN (aligned-ibr-001-aunz).
+    const refused = toUbl(document, { target: "pint-aunz@1.1.4" });
+    expect(refused.ok ? [] : refused.refusals.map((r) => [r.rule, r.pointers])).toEqual([
+      ["aligned-ibr-001-aunz", ["/supplier/identifiers/1/scheme"]],
+    ]);
+    // With its ABN as the legal registration, the kept attribute and element are written.
+    const legal = document.supplier?.identifiers?.find((i) => i.legal);
+    if (legal !== undefined) Object.assign(legal, { scheme: "AU:ABN", value: "51824753556" });
     const back = toUbl(document, { target: "pint-aunz@1.1.4" }) as ToUblResult;
-    expect(back.xml).toContain('<cbc:CompanyID foo="bar">ACN 004 085 616</cbc:CompanyID>');
+    expect(back.xml).toContain(
+      '<cbc:CompanyID schemeID="0151" foo="bar">51824753556</cbc:CompanyID>',
+    );
     expect(back.xml).toContain(">x</ns1:Extra>");
   });
 

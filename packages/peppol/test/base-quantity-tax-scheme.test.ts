@@ -223,6 +223,14 @@ describe("taxes other than GST are refused (tax_not_gst)", () => {
     );
     const { document: doc } = toJson(xml);
     expect(refused(doc).refusals).toEqual([
+      // A second tax total with a breakdown: aligned-ibrp-021 allows one.
+      {
+        rule: "aligned-ibrp-021",
+        reason: "invalid_value",
+        kind: "structural",
+        pointers: ["/ext/org.peppol/unmapped/0"],
+        message: "A second tax total with a tax breakdown, kept as received: PINT A-NZ allows one",
+      },
       {
         rule: "aligned-ibrp-047-aunz",
         reason: "tax_not_gst",
@@ -523,7 +531,14 @@ describe("taxes other than GST are refused (tax_not_gst)", () => {
         placed: true,
         wet: [tns("047", "/taxes/0")],
       },
-      { path: "/Invoice/cac:TaxTotal[2]", xml: total, placed: true, wet: [tns("047")] },
+      // A second tax total with a breakdown fails aligned-ibrp-021, whatever its scheme.
+      {
+        path: "/Invoice/cac:TaxTotal[2]",
+        xml: total,
+        placed: true,
+        gst: [["aligned-ibrp-021", "invalid_value", [F]]],
+        wet: [["aligned-ibrp-021", "invalid_value", [F]], tns("047")],
+      },
       // A whole withholding tax total, as toJson keeps it from received XML.
       {
         path: "/Invoice/cac:WithholdingTaxTotal[1]",

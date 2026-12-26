@@ -43,6 +43,12 @@ describe("the exported XML reader", () => {
     expect(parseXml(new TextEncoder().encode(INVOICE))).toEqual(parseXml(INVOICE));
   });
 
+  test("refuses what is neither a string nor bytes, as not well-formed", () => {
+    for (const input of [null, undefined, 5, {}, ["<a/>"]]) {
+      expect(codeOf(() => parseXml(input as unknown as string))).toBe("XML_NOT_WELL_FORMED");
+    }
+  });
+
   test("keeps the same safety checks and limits as toJson", () => {
     expect(codeOf(() => parseXml('<!DOCTYPE x [<!ENTITY e "e">]><x>&e;</x>'))).toBe("XML_DOCTYPE");
     expect(codeOf(() => parseXml("<a><b></a>"))).toBe("XML_NOT_WELL_FORMED");

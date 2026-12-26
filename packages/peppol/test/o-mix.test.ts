@@ -52,12 +52,6 @@ const line = (net: string, tax: ItemTax = s10(net)): Line => ({
   net,
   tax,
 });
-const ac = (kind: AllowanceCharge["kind"], amount: string, tax: ItemTax): AllowanceCharge => ({
-  kind,
-  reason: kind === "charge" ? "Freight" : "Discount",
-  amount,
-  tax,
-});
 const totalsOf = (net: string, tax: string, extra: Partial<Totals> = {}): Totals => {
   const total = (Number(net) + Number(tax)).toFixed(2);
   return { ...extra, net, tax, total, due: total };
@@ -128,6 +122,21 @@ function writtenAt(d: BookkeeDocument, target: string) {
   return r;
 }
 
+/**
+ * The twin's UBL. A second root TaxTotal with a breakdown is refused under
+ * aligned-ibrp-021, as the validator fires it, so for the validator's O rules
+ * the twin is written without it and the TaxTotal placed after the output's.
+ */
+function twinXml(d: BookkeeDocument, target: string): string {
+  const unmapped = d.ext?.["org.peppol"]?.unmapped ?? [];
+  const totals = unmapped.filter((f) => /^\/Invoice\/cac:TaxTotal(\[\d+\])?$/.test(f.path));
+  if (totals.length === 0) return writtenAt(d, target).xml;
+  const rest = keep(structuredClone(d), ...unmapped.filter((f) => !totals.includes(f)));
+  const xml = writtenAt(rest, target).xml;
+  const at = xml.lastIndexOf("</cac:TaxTotal>") + "</cac:TaxTotal>".length;
+  return xml.slice(0, at) + totals.map((f) => f.xml).join("") + xml.slice(at);
+}
+
 /** The O rules the validator fails a document on, at a target. */
 function firedORules(xml: string, target: string): string[] {
   const tmp = mkdtempSync(join(tmpdir(), "peppol-o-mix-"));
@@ -162,7 +171,7 @@ function expectRefused(build: (twin: boolean) => BookkeeDocument, expected: Find
     const findings = refusalsAt(build(false), target).filter(([rule]) => O_RULES.test(rule));
     expect({ target, findings }).toEqual({ target, findings: expected });
     if (!READY) continue;
-    const xml = writtenAt(build(true), target).xml.replace(
+    const xml = twinXml(build(true), target).replace(
       /<cbc:ID>E<\/cbc:ID>(\s*)<cbc:Percent>0<\/cbc:Percent>/g,
       "<cbc:ID>O</cbc:ID>",
     );
@@ -268,7 +277,8 @@ describe("O mixed with another category is refused under the rules the validator
           ),
           { path: "/Invoice/cac:TaxTotal[1]/cac:TaxSubtotal[2]", xml: subtotal(twin, "0.00") },
         ),
-      [["aligned-ibrp-o-01-aunz", "invalid_value", ["/taxes", "/ext/org.peppol/unmapped/0"]]],
+      // The document gives no taxes: the added O row is its O line's.
+      [["aligned-ibrp-o-01-aunz", "invalid_value", ["/lines/0/tax", "/ext/org.peppol/unmapped/0"]]],
     );
   });
 
@@ -368,5 +378,178 @@ describe("O on its own, and kept fragments that are never written, are written a
     expect(refusalsAt(read, "pint-aunz@1.1.4").map(([rule]) => rule)).toEqual(
       expect.arrayContaining(["aligned-ibrp-o-11-aunz", "aligned-ibrp-o-12-aunz"]),
     );
+  });
+});
+
+describe("kept fragments are read where they are placed", () => {
+  const atTen = () =>
+    invoice([S10], [line("100.00")], totalsOf("100.00", "10.00", { lines: "100.00" }));
+  const both = [
+    ["aligned-ibrp-o-11-aunz", "invalid_value", ["/ext/org.peppol/unmapped/0", "/lines/0/tax"]],
+    ["aligned-ibrp-o-12-aunz", "invalid_value", ["/ext/org.peppol/unmapped/0", "/lines/0/tax"]],
+  ] as Finding[];
+
+  test("an O subtotal on a path with no index on its last step: o-11 and o-12", () => {
+    expectRefused(
+      (twin) =>
+        keep(atTen(), {
+          path: "/Invoice/cac:TaxTotal[1]/cac:TaxSubtotal",
+          xml: subtotal(twin, "0.00"),
+        }),
+      both,
+    );
+    expectRefused(
+      (twin) => keep(atTen(), { path: "/Invoice/cac:TaxTotal", xml: taxTotal(twin, "0.00") }),
+      both,
+    );
+  });
+
+  test("a second tax total with a breakdown and no O: aligned-ibrp-021", () => {
+    const sTotal = taxTotal(true, "0.00").replace(
+      /<cbc:ID>E<\/cbc:ID><cbc:Percent>0<\/cbc:Percent>/,
+      "<cbc:ID>Z</cbc:ID><cbc:Percent>0</cbc:Percent>",
+    );
+    for (const target of TARGETS)
+      expect(
+        refusalsAt(keep(atTen(), { path: "/Invoice/cac:TaxTotal[2]", xml: sTotal }), target),
+      ).toEqual([["aligned-ibrp-021", "invalid_value", ["/ext/org.peppol/unmapped/0"]]]);
+    // One with no breakdown is no second breakdown.
+    const bare = `<cac:TaxTotal ${NS_DECL}><cbc:TaxAmount currencyID="AUD">0.00</cbc:TaxAmount></cac:TaxTotal>`;
+    expect(
+      writtenAt(keep(atTen(), { path: "/Invoice/cac:TaxTotal[2]", xml: bare }), "pint-aunz@1.1.4")
+        .ok,
+    ).toBe(true);
+  });
+
+  test("a second O category kept on a line's item: o-01 and 059", () => {
+    const kept = keep(atTen(), {
+      path: "/Invoice/cac:InvoiceLine[1]/cac:Item[1]/cac:ClassifiedTaxCategory[2]",
+      xml: category(false, "ClassifiedTaxCategory").replace(
+        "<cac:ClassifiedTaxCategory>",
+        `<cac:ClassifiedTaxCategory ${NS_DECL}>`,
+      ),
+    });
+    for (const target of TARGETS) {
+      expect(refusalsAt(kept, target).sort()).toEqual([
+        ["aligned-ibrp-059", "invalid_value", ["/ext/org.peppol/unmapped/0", "/lines/0/tax"]],
+        ["aligned-ibrp-o-01-aunz", "missing_term", ["/taxes", "/ext/org.peppol/unmapped/0"]],
+      ]);
+      if (!READY) continue;
+      // Written with it, the validator fires o-01.
+      const xml = writtenAt(atTen(), target).xml.replace(
+        "</cac:ClassifiedTaxCategory>",
+        `</cac:ClassifiedTaxCategory>${category(false, "ClassifiedTaxCategory")}`,
+      );
+      expect(firedORules(xml, target)).toEqual(["aligned-ibrp-o-01-aunz"]);
+    }
+  });
+
+  test("the same from received UBL: toJson keeps the category, toUbl refuses o-01 and 059", () => {
+    const xml = writtenAt(atTen(), "pint-aunz@1.1.4").xml.replace(
+      "</cac:ClassifiedTaxCategory>",
+      `</cac:ClassifiedTaxCategory>${category(false, "ClassifiedTaxCategory")}`,
+    );
+    const read = toJson(xml).document;
+    expect((read.ext?.["org.peppol"]?.unmapped ?? []).map((f) => f.path)).toContain(
+      "/Invoice/cac:InvoiceLine[1]/cac:Item[1]/cac:ClassifiedTaxCategory[2]",
+    );
+    expect(
+      refusalsAt(read, "pint-aunz@1.1.4")
+        .map(([rule]) => rule)
+        .sort(),
+    ).toEqual(["aligned-ibrp-059", "aligned-ibrp-o-01-aunz"]);
+  });
+
+  test("O placed under a parent written only sometimes is read once placed: o-01", () => {
+    // A line allowance: written only for a line that has one.
+    const withAllowance = () => {
+      const d = atTen();
+      (d.lines as Line[])[0] = {
+        ...((d.lines as Line[])[0] as Line),
+        quantity: "1",
+        unit_price: "110.00",
+        allowances_charges: [{ kind: "allowance", reason: "Discount", amount: "10.00" }],
+      };
+      return d;
+    };
+    const path = "/Invoice/cac:InvoiceLine[1]/cac:AllowanceCharge[1]/cac:TaxCategory";
+    const xml = category(false).replace("<cac:TaxCategory>", `<cac:TaxCategory ${NS_DECL}>`);
+    for (const target of TARGETS) {
+      expect(refusalsAt(keep(withAllowance(), { path, xml }), target)).toEqual([
+        ["aligned-ibrp-o-01-aunz", "missing_term", ["/taxes", "/ext/org.peppol/unmapped/0"]],
+      ]);
+      if (!READY) continue;
+      const written = writtenAt(withAllowance(), target).xml;
+      const end = written.indexOf("</cac:AllowanceCharge>", written.indexOf("<cac:InvoiceLine>"));
+      const out = written.slice(0, end) + category(false) + written.slice(end);
+      expect(firedORules(out, target)).toEqual(["aligned-ibrp-o-01-aunz"]);
+    }
+    // Where its parent isn't written, it isn't placed, and doesn't count.
+    const unplaced = writtenAt(
+      keep(atTen(), { path: "/Invoice/cac:InvoiceLine[1]/cac:Nowhere[1]/cac:TaxCategory", xml }),
+      "pint-aunz@1.1.4",
+    );
+    expect(unplaced.report.warnings.map((w) => w.code)).toContain("W_UNMAPPED_NOT_PLACED");
+    // An O row kept in the breakdown beside it: o-01 holds.
+    const O = outOf(false);
+    const withRow = writtenAt(
+      keep(
+        invoice(
+          [O],
+          [
+            {
+              ...line("50.00", nil("O")),
+              unit_price: "60.00",
+              allowances_charges: [{ kind: "allowance", reason: "Discount", amount: "10.00" }],
+            },
+          ],
+          totalsOf("50.00", "0.00", { lines: "50.00" }),
+        ),
+        {
+          path,
+          xml,
+        },
+      ),
+      "pint-aunz@1.1.4",
+    );
+    expect(withRow.report.warnings.map((w) => w.code)).not.toContain("W_UNMAPPED_NOT_PLACED");
+  });
+
+  test("a document allowance in O kept at the root: o-01", () => {
+    expectRefused(
+      (twin) =>
+        keep(atTen(), {
+          path: "/Invoice/cac:AllowanceCharge[1]",
+          xml:
+            `<cac:AllowanceCharge ${NS_DECL}><cbc:ChargeIndicator>false</cbc:ChargeIndicator>` +
+            '<cbc:AllowanceChargeReason>Discount</cbc:AllowanceChargeReason><cbc:Amount currencyID="AUD">0.00</cbc:Amount>' +
+            `${category(twin)}</cac:AllowanceCharge>`,
+        }),
+      [["aligned-ibrp-o-01-aunz", "missing_term", ["/taxes", "/ext/org.peppol/unmapped/0"]]],
+    );
+  });
+});
+
+describe("rows for two O codes", () => {
+  test("are one rate: merged into one O row, which the validator passes", () => {
+    const O2: TaxCode = { id: "O2", category: "GST", rate: "out_of_scope" };
+    for (const target of TARGETS) {
+      const r = writtenAt(
+        invoice(
+          [outOf(false), O2],
+          [line("50.00", nil("O")), line("20.00", nil("O2"))],
+          totalsOf("70.00", "0.00", { lines: "70.00" }),
+          [],
+          [
+            { code: "O", base: "50.00", amount: "0.00" },
+            { code: "O2", base: "20.00", amount: "0.00" },
+          ],
+        ),
+        target,
+      );
+      expect(r.xml.match(/<cac:TaxSubtotal>/g)?.length).toBe(1);
+      expect(r.xml).toContain('<cbc:TaxableAmount currencyID="AUD">70.00</cbc:TaxableAmount>');
+      if (READY) expect(firedORules(r.xml, target)).toEqual([]);
+    }
   });
 });

@@ -23,11 +23,13 @@ interface PriceCase {
   written: { quantity: string; price: string };
 }
 
-/** A line with no price whose net ÷ quantity isn't exact: refused as missing `term`. */
+/** A line toUbl refuses under `term`: as missing its price, unless `reason` and `pointers` say otherwise. */
 interface RefusedCase {
   name: string;
   line: PriceCase["line"];
   term: string;
+  reason?: string;
+  pointers?: string[];
 }
 
 interface CheckCase {
@@ -97,7 +99,7 @@ describe("line-net vectors (vectors/line-net.json)", () => {
     (_n, v) => {
       const result = toUbl(documentFor(v.line), base.options as { target: "pint-aunz@1.1.4" });
       expect(result.ok ? [] : result.refusals.map((r) => [r.rule, r.reason, r.pointers])).toEqual([
-        [v.term, "missing_term", ["/lines/0/unit_price"]],
+        [v.term, v.reason ?? "missing_term", v.pointers ?? ["/lines/0/unit_price"]],
       ]);
     },
   );

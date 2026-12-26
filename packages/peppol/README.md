@@ -108,6 +108,8 @@ A code with no category, a GST code with no rate, an `other` code with no `pint_
 
 A line's `barcode` gives its scheme, as an ISO 6523 ICD code such as `0160` or a name such as `GTIN` (`ibr-064` when it has none, `ibr-cl-21` when it isn't one), and its `origin_country` is an ISO 3166-1 code (`ibr-cl-15`).
 
+A code is checked against the list PINT A-NZ checks it against at the target, and one that isn't on it is refused at its pointer under the rule that fires: the currency (`ibr-cl-04`, `-03`), a country (`ibr-cl-14`), an allowance or charge reason code (`ibr-cl-19`, `-20`), a unit code (`ibr-cl-23`), a payment means code (`ibr-cl-16`: UNCL 4461 as EN 16931 restricts it, with `Z01` to `Z08`), an electronic address scheme (`ibr-cl-25`), and an identifier, legal registration or delivery location scheme (`ibr-cl-10`, `-11`, `-26`). The lists are in `src/pint-code-lists.ts`, each with its publisher's source and version; `bun scripts/check-pint-code-lists.ts` prints any difference from the artefacts' lists. A date the UBL schema can't read is refused at its business term. An allowance or charge needs a reason or a reason code (`ibr-033`, `ibr-038`, `ibr-042`, `ibr-044`). A value that is only spaces, where it would be written, is an empty element (`ibr-079`), and `""` is no value given. An ABN or GLN under its code (`0151`, `0088`) is checked as the `AU:ABN` and `GLN` forms are (`ibr-120`, `ibr-068`). A party in AU has its ABN as its legal registration, and one in NZ its NZBN (`aligned-ibr-001-aunz`, `-002`, `-004`, `-005`). The buyer has one identifier at most, its customer account counted (`ibr-sr-16`), and a delivery address gives its country (`ibr-057`).
+
 ### What it derives
 
 `toUbl` fills in only the terms PINT requires and the document doesn't give. Each one is in `report.derived`, with the reason.
@@ -146,13 +148,13 @@ The document's number (ibt-001), buyer name (ibt-044), buyer reference (ibt-010)
 - **An amount due with no due date and no payment terms**: `aligned-ibrp-061` (`missing_term`), on an invoice.
 - **No ABN or NZBN for the buyer's electronic address**: `ibr-080` (`buyer_address_missing`).
 
-The other terms a document must give are refused, when missing, under the rule that fires: the seller's name (`ibr-006`), the document type (`ibr-004`), an ABN or NZBN for the seller's address (`ibr-081`, `seller_address_missing`), the seller's and buyer's countries (`ibr-009`, `ibr-010`), and a line's quantity beside a price (`ibr-022`). An electronic address given with no value is refused under `ibr-080` or `ibr-081`, and a line, document allowance or charge with no tax code, or a blank one, under `aligned-ibrp-050-aunz`, `-032-aunz` or `-037-aunz`. Where the UBL would fail its schema before any rule, the business term is named instead: an item with no net is refused under `ibt-131`, `ibt-092` or `ibt-099`, a line allowance or charge with no amount under `ibt-136` or `ibt-141`, and no number under `ibt-001`.
+The other terms a document must give are refused, when missing, under the rule that fires: the seller's name (`ibr-006`), the document type (`ibr-004`), an ABN or NZBN for the seller's address (`ibr-081`, `seller_address_missing`), the seller's and buyer's countries (`ibr-009`, `ibr-010`). An electronic address given with no value is refused under `ibr-080` or `ibr-081`, and a line, document allowance or charge with no tax code, or a blank one, under `aligned-ibrp-050-aunz`, `-032-aunz` or `-037-aunz`. Where the UBL would fail its schema before any rule, the business term is named instead: an item with no net is refused under `ibt-131`, `ibt-092` or `ibt-099`, a line allowance or charge with no amount under `ibt-136` or `ibt-141`, and no number under `ibt-001`.
 
 An ABN or NZBN given as a party's electronic address, identifier or legal identifier is written as given: one that isn't its digits (11 or 13, with no spaces, hyphens or prefix inside; spaces, tabs or line breaks before or after are written as given, as PINT trims them; a no-break or other space is not), or isn't a valid ABN or NZBN, is refused at it under `ibr-120` (an ABN) or `ibr-068` (an NZBN, written as a GLN), and is never normalised. Only an address or legal id the library builds from a party's ABN or NZBN is normalised to its digits. A party's `tax_id` is its GST registration (`AU:ABN` or `NZ:GST`): one with the scheme `NZ:NZBN` is refused (`ibt-031`, `ibt-048`, `invalid_value`), as an NZBN belongs in `identifiers`. Each address or legal id built from an ABN or NZBN carries its source pointer in `from`, and so does a row merged from several.
 
 #### Prices
 
-A given unit price is GST-exclusive, and is checked as given. With none, the price is the net ÷ the quantity (× the base quantity) when that division is exact in at most 6 decimals, written with the fewest from 2: 10.00 ÷ 4 is 2.50, and 1.00 ÷ 8 is 0.125. Where it isn't exact, as with 10.00 ÷ 3, the line is refused as missing its price (`ibt-146`, `missing_term`) at `/lines/N/unit_price`: give the price. A line with no quantity and no price is 1 at its net, and a line with a quantity of 0, a net of 0 and no price has a price of 0.00. Each derived price is in `report.derived`. A negative price becomes a positive price on a negative quantity.
+A given unit price is GST-exclusive, and is checked as given. With none, the price is the net ÷ the quantity (× the base quantity) when that division is exact in at most 6 decimals, written with the fewest from 2: 10.00 ÷ 4 is 2.50, and 1.00 ÷ 8 is 0.125. Where it isn't exact, as with 10.00 ÷ 3, the line is refused as missing its price (`ibt-146`, `missing_term`) at `/lines/N/unit_price`: give the price. A line with no quantity is quantity 1, or −1 for a negative net: with no price, its price is the net (per the base quantity, when one is given); with a price, the price is as given and `aligned-ibrp-053` judges the line. A line with a quantity of 0, a net of 0 and no price has a price of 0.00. Each derived quantity and price is in `report.derived`. A negative price is refused under `ibr-027` (`invalid_value`): a given one at `/lines/N/unit_price`, and one worked out from the net and a given quantity at the net and the quantity. A given quantity is never rewritten: a negative line takes a negative quantity.
 
 A price can be for more than one unit: 12.00 per 100 screws. Give the line a `base_quantity`: its `value` (ibt-149), and optionally its `unit_code` (ibt-150), which must be the line's `unit_code`, and its printed `unit`, which isn't written. With no `unit_code`, it is the line's:
 
@@ -311,7 +313,7 @@ if (result.ok) {
 - `W_NOT_WRITTEN`: a field with no place in PINT A-NZ, or one left out for a reason the detail gives, such as the seller's GST registration on an all-O document.
 - `W_NO_PRECEDING`: a credit note with no preceding invoice reference (BG-3).
 - `W_ADDRESS_LINES`: more than three address lines; the rest are joined into the address line.
-- `W_UNIT_CODE`: a unit code this package doesn't know, written as given.
+- `W_UNIT_CODE`: a unit code on PINT A-NZ's list that this package has no name for, written as given. One off the list is refused (`ibr-cl-23`).
 - `W_UNMAPPED_NOT_PLACED`: an element or attribute kept from `toJson` that has no place in the output, or isn't well-formed.
 
 ## Read UBL: toJson
@@ -364,7 +366,7 @@ Embedded files are listed in `document.attachments` with their SHA-256. Their by
 
 ### Reading the XML yourself
 
-`parseXml` is the reader `toJson` uses, with the same limits and safety checks. It returns a namespace-resolved tree, so you can compare a document before and after a round trip without an XML parser of your own. `childElements`, `textOf` and `attr` walk the tree, and `UBL_NAMESPACES` holds the UBL namespace URIs.
+`parseXml` is the reader `toJson` uses, with the same limits and safety checks. It returns a namespace-resolved tree, so you can compare a document before and after a round trip without an XML parser of your own. `childElements`, `textOf` and `attr` walk the tree, and `UBL_NAMESPACES` holds the UBL namespace URIs. It takes a string or UTF-8 bytes: anything else, such as `null` or a number, throws a `PeppolXmlError` with `XML_NOT_WELL_FORMED`.
 
 ```ts
 import { childElements, parseXml, textOf, UBL_NAMESPACES } from "@nexustech/au-einvoice";
@@ -484,12 +486,12 @@ Pass `maxBytes`, `maxDepth` or `maxElements` to `toJson` to change the limits. E
 
 `vectors/line-net.json` (CC0, imported as `@nexustech/au-einvoice/vectors/line-net.json`) lets another implementation, in another language, check its line arithmetic against this one.
 
-- **`refused`**: lines with no price whose net ÷ quantity isn't exact. `toUbl` refuses each as missing its price (`term`, ibt-146).
+- **`refused`**: what `toUbl` refuses, under `term`: a line with no price whose net ÷ quantity isn't exact, as missing its price (ibt-146), and a negative price, given or worked out from a given quantity (ibr-027, with its `reason` and `pointers`).
 - **`check`**: PINT A-NZ rule aligned-ibrp-053, the same in 1.1.3 and 1.1.4. A line's net must be within 0.02 of quantity × price ÷ base quantity + line charges − line allowances. The arithmetic is exact decimal with no rounding, and the base quantity defaults to 1. Each case gives the `quantity`, `price`, optional `base_quantity`, `allowances` and `charges`, the `net`, and whether it should `pass`.
 - **`price`**: the quantity and price `toUbl` writes for a GST-exclusive line. Each case gives the Bookkee `line` and what is `written`:
   - an amount-only line gets quantity 1, or −1 for a negative amount;
   - a line with no price gets the gross × the base quantity ÷ the quantity, when that is exact in at most 6 decimals, at the fewest decimals from 2;
-  - a negative price moves its sign to the quantity;
+  - a line with a price and no quantity gets quantity 1, or −1 for a negative net;
   - a printed price is kept.
 
 The expected results were worked out independently with exact fractions. Two sets of tests keep the file honest:

@@ -771,9 +771,11 @@ describe("refusals: every reason at once, no partial output", () => {
     // Spaces around a code are trimmed, for the root as for the check.
     expect(ok(withCode(" 381 ")).xml).toContain("<cbc:CreditNoteTypeCode>381<");
     // Not a PINT A-NZ type code: an unknown code, a blank one, two codes.
-    for (const code of ["999", "", "80 82"]) {
+    for (const code of ["999", " ", "80 82"]) {
       expect(rules(refused(withCode(code)))).toEqual(["ibr-cl-01:invalid_value"]);
     }
+    // "" is no code given: the type code is missing.
+    expect(rules(refused(withCode("")))).toEqual(["ibr-004:missing_term"]);
     // Every allowed code converts, on the root it belongs to.
     for (const code of "71 80 82 84 102 218 219 331 380 382 383 386 388 393 395 480 553 575 623 780 817 870 875 876 877".split(
       " ",
@@ -1527,10 +1529,24 @@ describe("derivations", () => {
     expect(refusalsOf(r)).toEqual([
       ["ibr-080", "buyer_address_missing", ["/buyer/endpoint", "/buyer/tax_id"]],
     ]);
-    // With an electronic address it converts.
-    const out = ok(
+    // With an electronic address and no ABN, an AU buyer still has no legal
+    // registration: aligned-ibr-004-aunz.
+    const noLegal = refused(
       doc("refusal-buyer-address", (d) => {
         d.buyer = { ...d.buyer, endpoint: { scheme: "0151", value: "99000000032" } };
+      }),
+    );
+    expect(refusalsOf(noLegal)).toEqual([
+      ["aligned-ibr-004-aunz", "missing_term", ["/buyer/identifiers"]],
+    ]);
+    // With its ABN too, it converts.
+    const out = ok(
+      doc("refusal-buyer-address", (d) => {
+        d.buyer = {
+          ...d.buyer,
+          endpoint: { scheme: "0151", value: "99000000032" },
+          tax_id: { scheme: "AU:ABN", value: "99000000032" },
+        };
       }),
     );
     expect(out.xml).toContain('<cbc:EndpointID schemeID="0151">99000000032</cbc:EndpointID>');
@@ -1577,7 +1593,7 @@ describe("derivations", () => {
         d.supplier = { ...d.supplier, address: { ...d.supplier?.address, country: "au" } };
       }),
     );
-    expect(rules(lower)).toEqual(["ibt-040:invalid_value"]);
+    expect(rules(lower)).toEqual(["ibr-cl-14:invalid_value", "ibt-040:invalid_value"]);
     const out = ok(
       doc("payment", (d) => {
         delete d.supplier?.address?.country;
@@ -1625,8 +1641,7 @@ describe("derivations", () => {
           { name: "Labour", quantity: "4", net: "100.00", tax: { code: "S10", amount: "10.00" } },
           {
             name: "Returned part",
-            quantity: "1",
-            unit_price: "-5.00",
+            unit_price: "5.00",
             net: "-5.00",
             tax: { code: "S10", amount: "-0.50" },
           },
@@ -1634,6 +1649,7 @@ describe("derivations", () => {
         ];
       }),
     );
+    // A price with no quantity: quantity −1 for a negative net, the price as given.
     expect(derivedOf(out, "ibt-129")).toEqual([
       "/lines/0/quantity=1",
       "/lines/1/quantity=-1",
@@ -1643,7 +1659,6 @@ describe("derivations", () => {
       "/lines/0/unit_price=40.00",
       "/lines/1/unit_price=15.00",
       "/lines/2/unit_price=25.00",
-      "/lines/3/unit_price=5.00",
       "/lines/4/unit_price=0.00",
     ]);
     expect(out.xml).toMatch(
@@ -1656,11 +1671,44 @@ describe("derivations", () => {
       }),
     );
     expect(refusalsOf(bad)).toEqual([["ibt-129", "invalid_value", ["/lines/0/quantity"]]]);
+    // A price and no quantity: quantity 1, and aligned-ibrp-053 judges the price.
     const noQty = refused(doc("payment", (d) => delete d.lines?.[0]?.quantity));
-    expect(refusalsOf(noQty)).toEqual([["ibr-022", "missing_term", ["/lines/0/quantity"]]]);
-    expect(noQty.refusals[0]?.message).toBe(
-      "Line 1's quantity (ibt-129) is missing and can't be derived",
+    expect(refusalsOf(noQty)).toEqual([
+      [
+        "aligned-ibrp-053",
+        "arithmetic",
+        ["/lines/0/net", "/lines/0/quantity", "/lines/0/unit_price"],
+      ],
+    ]);
+    const one = ok(
+      doc("payment", (d) => {
+        delete ((d.lines as Line[])[0] as Line).quantity;
+        ((d.lines as Line[])[0] as Line).unit_price = "179.90";
+      }),
     );
+    expect(derivedOf(one, "ibt-129")).toEqual(["/lines/0/quantity=1"]);
+    // A negative price is refused (ibr-027): given, at the price; worked
+    // out from a given quantity, at the net and the quantity.
+    expect(
+      refusalsOf(
+        refused(
+          doc("payment", (d) => {
+            ((d.lines as Line[])[0] as Line).quantity = "-2";
+            ((d.lines as Line[])[0] as Line).unit_price = "-89.95";
+          }),
+        ),
+      ),
+    ).toEqual([["ibr-027", "invalid_value", ["/lines/0/unit_price"]]]);
+    const worked = refused(
+      figuresDoc([], T("-40.00", "-4.00", "-44.00"), (d) => {
+        d.lines = [
+          { name: "Refund", quantity: "2", net: "-40.00", tax: { code: "S10", amount: "-4.00" } },
+        ];
+      }),
+    );
+    expect(refusalsOf(worked)).toEqual([
+      ["ibr-027", "invalid_value", ["/lines/0/net", "/lines/0/quantity"]],
+    ]);
   });
 
   test("a price is the net ÷ the quantity only when exact in 6 decimals, with the fewest from 2", () => {
@@ -1847,9 +1895,14 @@ describe("derivations", () => {
   });
 
   test("the unit code from a printed unit, else EA, and a code this package doesn't know is kept", () => {
-    const out = ok(doc("payment", (d) => ((d.lines?.[0] as Line).unit_code = "Q99")));
-    expect(out.xml).toContain('unitCode="Q99"');
+    // On PINT A-NZ's list, with no label here: written, with a warning.
+    const out = ok(doc("payment", (d) => ((d.lines?.[0] as Line).unit_code = "10")));
+    expect(out.xml).toContain('unitCode="10"');
     expect(out.report.warnings.map((w) => w.code)).toEqual(["W_UNIT_CODE"]);
+    // Off the list: refused, as ibr-cl-23 would.
+    expect(
+      refusalsOf(refused(doc("payment", (d) => ((d.lines?.[0] as Line).unit_code = "Q99")))),
+    ).toEqual([["ibr-cl-23", "invalid_value", ["/lines/0/unit_code"]]]);
   });
 });
 
@@ -2974,15 +3027,16 @@ describe("base quantity (ibt-149, ibt-150)", () => {
     expect(mapped.refusals[0]?.message).toContain("its quantity unit is HUR");
   });
 
-  test("a base quantity needs a quantity", () => {
-    const bad = refused(
+  test("an amount-only line with a base quantity: quantity 1, the price per the base quantity", () => {
+    const out = ok(
       doc("payment", (d) => {
         delete line0(d).quantity;
         delete line0(d).unit_price;
         line0(d).base_quantity = { value: "100" };
       }),
     );
-    expect(rules(bad)).toEqual(["ibr-022:missing_term"]);
+    expect(derivedOf(out, "ibt-129")).toEqual(["/lines/0/quantity=1"]);
+    expect(derivedOf(out, "ibt-146")).toEqual(["/lines/0/unit_price=17990.00"]);
   });
 
   test("a base quantity that isn't a decimal is refused", () => {
@@ -4068,12 +4122,6 @@ describe("one rate's codes merged; the rules that fire", () => {
       ["/totals/tax"],
       term("ibt-110"),
     ]);
-    expect(one(refused(doc("payment", (d) => delete d.lines?.[0]?.quantity)))).toEqual([
-      "ibr-022",
-      "missing_term",
-      ["/lines/0/quantity"],
-      term("ibt-129"),
-    ]);
     // A blank code: on a document allowance or charge, 032 or 037; on a line
     // or row, the code's term.
     const blank = refused(
@@ -4356,7 +4404,14 @@ describe("the term named where the XSD fails first; ABNs and NZBNs as their digi
           ];
         }),
       ).refusals.map((x) => [x.rule, x.message]),
-    ).toEqual([["ibr-068", "9429041234564 (ibt-047) isn't a valid NZBN"]]);
+    ).toEqual([
+      ["ibr-068", "9429041234564 (ibt-047) isn't a valid NZBN"],
+      // And the buyer is in AU, where the legal registration is the ABN.
+      [
+        "aligned-ibr-004-aunz",
+        'The buyer is in AU: its legal registration (ibt-047) is its ABN, scheme 0151, not scheme "0088"',
+      ],
+    ]);
   });
 
   test("each derivation records the given values it came from", () => {
@@ -4373,7 +4428,7 @@ describe("the term named where the XSD fails first; ABNs and NZBNs as their digi
       doc("payment", (d) => {
         delete d.supplier?.tax_id;
         (d.supplier as Party).identifiers = [
-          { scheme: "0088", value: "9300000000007" },
+          { scheme: "0088", value: "9300000000002" },
           { scheme: "AU:ABN", value: "51824753556" },
         ];
         d.buyer = {
