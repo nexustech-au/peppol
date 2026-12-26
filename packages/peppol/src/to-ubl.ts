@@ -73,7 +73,7 @@ import {
 } from "./report";
 import { icdFor } from "./schemes";
 import { CUSTOMIZATION_ID, isTarget, PROFILE_ID, type Target, targetOn } from "./targets";
-import { UBL_ELEMENT_TYPE, UBL_ORDER } from "./ubl-order";
+import { UBL_AGGREGATE_TYPES, UBL_MODELS } from "./ubl-schema";
 import { parseXml } from "./xml/parse";
 import {
   childrenNamed,
@@ -4711,9 +4711,16 @@ function placeFragments(
   return placed;
 }
 
-// As Maps, so an element named after an Object.prototype member is no type.
-const ORDER: ReadonlyMap<string, readonly string[]> = new Map(Object.entries(UBL_ORDER));
-const ELEMENT_TYPE: ReadonlyMap<string, string> = new Map(Object.entries(UBL_ELEMENT_TYPE));
+// Each aggregate type's child order, and each aggregate element's type, from the
+// UBL 2.1 schemas (ubl-schema.ts). As Maps, so an element named after an
+// Object.prototype member is no type.
+const ORDER: ReadonlyMap<string, readonly string[]> = new Map(
+  Object.entries(UBL_MODELS).map(([type, model]) => [
+    type,
+    model.split(" ").map((entry) => entry.replace(/[?*+]$/, "")),
+  ]),
+);
+const ELEMENT_TYPE: ReadonlyMap<string, string> = new Map(Object.entries(UBL_AGGREGATE_TYPES));
 
 /** Put children in UBL schema order; elements the order doesn't know go last, in their order. */
 function sortTree(el: XmlElement, type?: string): void {
