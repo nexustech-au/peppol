@@ -331,7 +331,7 @@ if (result.ok) {
 }
 ```
 
-`toJson` takes a string or UTF-8 bytes. It reads 1.1.3 and 1.1.4 the same way. Pass `target` to record it in the report, and `id` to set the document's id. Any document currency is read, as stated.
+`toJson` takes a string or UTF-8 bytes. It reads 1.1.3 and 1.1.4 the same way. Pass `target` to record it in the report and to warn under that version's rules where 1.1.3 and 1.1.4 differ (`W_CURRENCY`, `W_AMOUNT_TRIMMED`); with none, a warning is given where either version's rule would fire. Pass `id` to set the document's id. Any document currency is read, as stated.
 
 Bytes are read as UTF-8, so bytes whose XML declaration names another encoding are refused with `XML_NOT_WELL_FORMED`. A string has no bytes, so its declared encoding doesn't apply: it is read as given, whatever the declaration says.
 
@@ -349,7 +349,7 @@ It is tolerant. It warns instead of failing. A warning that comes from a PINT ru
 - `W_UNMAPPED_REFUSED`: a kept fragment (in `unmapped`) that carries a tax category, a tax scheme, a percent, an amount or other figure, a date or a code, and isn't one of the kinds the library checks against the rules that fire on it. It's kept as received, at its fragment's pointer, under the rule `unmapped`: `toUbl` refuses it there, since the library can't vouch for a figure it doesn't check. The kinds checked are a tax total in another currency and its subtotals, a tax currency code, a base quantity, a line's price discount, item classifications, line document references, a period's description code, the payee and the tax representative, additional document references, and a category in a scheme other than GST.
 - `W_TAX_CATEGORY`: a tax category PINT A-NZ doesn't use. A kept one (in `unmapped`, such as a second category in another scheme) is warned at its fragment's pointer under `aligned-ibrp-cl-01-aunz`, the rule `toUbl` refuses it under. It's kept as a code with `category: "other"` and its `pint_category`, read with outer XML whitespace (space, tab, CR, LF) aside only, so `S` and a no-break space isn't `S`. Also a line with more than one tax category (aligned-ibrp-059): the GST one is read, the others are kept as received, and `toUbl` refuses them. And a document allowance or charge with another category, kept as received, that is a row's category: PINT's row rules count it in that row too, which `toJson` doesn't sum, so its own sum of that row (-08) isn't warned, and `toUbl` refuses it.
 - `W_TAX_NOT_GST`: a tax subtotal that isn't GST, such as WET or LCT, or one whose category isn't S, Z, E, G or O. Beside a GST breakdown, it's kept as received in `unmapped`, out of `taxes`. When no GST breakdown is printed at all, the breakdown is read into `taxes` as before, and each row is warned. The GST tax total is read wherever it sits among those in the document currency. `totals.tax` is copied as printed. When it is the GST rows plus these other taxes, that's not an ibr-co-14 gap. When the document total also includes a tax total of their own, that's not an ibr-co-15 gap. A line's, document allowance's or charge's tax scheme that isn't GST is warned too (aligned-ibrp-050-aunz, -037-aunz, -032-aunz), at its `tax`, and so is a breakdown row's: the scheme is kept as received in `unmapped`, never read as GST, and `toUbl` refuses it (`tax_not_gst`). The item keeps its category and percent, and still counts in its row's base, as PINT's row rules count it whatever its scheme. GST is read as the validator reads it, in any case and with outer XML whitespace (space, tab, CR, LF) aside; a blank scheme, or one with no ID, isn't GST, and a subtotal with one is kept out of `taxes` like another tax. Of an item's categories, the one in GST is read. Another beside it on a document allowance or charge passes PINT, so it is kept with no warning and written back; so is a category on a line's own allowance or charge, which no tax rule reads.
-- `W_CURRENCY`: a tax total in another currency (the tax accounting currency) with a tax breakdown, which PINT A-NZ doesn't allow (aligned-ibrp-021). It's kept as received, and only the document currency's tax total is read. Also an amount in a currency other than the document's, wherever ibr-126 tests it (a kept amount too, such as a price discount's; `PaidAmount` and `PerUnitAmount` at 1.1.4): its `currencyID` is kept as received. A document currency code padded with whitespace is warned once, under ibr-126: PINT A-NZ compares it as printed with every amount's `currencyID`.
+- `W_CURRENCY`: a tax total in another currency (the tax accounting currency) with a tax breakdown, which PINT A-NZ doesn't allow (aligned-ibrp-021). It's kept as received, and only the document currency's tax total is read. Also an amount in a currency other than the document's, wherever ibr-126 tests it (a kept amount too, such as a price discount's; `PaidAmount` and `PerUnitAmount` at 1.1.4, and when no target is given): its `currencyID` is kept as received. A document currency code padded with whitespace is warned once, under ibr-126: PINT A-NZ compares it as printed with every amount's `currencyID`.
 - `W_AMOUNT_TRIMMED`: an amount padded with whitespace that PINT A-NZ reads as part of it: aligned-ibrp-005, which counts the characters after the point (a price aside), and on a monetary total or the tax total's amount ibr-091 or ibr-121 to ibr-125, which at 1.1.4 refuse any whitespace. It's read trimmed; the detail names every rule the source fails, at the target given, or at either.
 - `W_IDENTIFIER`: an electronic address, party identifier or company id whose `schemeID` is `0151` and that isn't an ABN of 11 digits with its check digit (ibr-120), or `0088` and isn't digits with a GS1 check digit (ibr-068). It's read as given, under the code's scheme: `0151` is `AU:ABN`, and `0088` is `NZ:NZBN` when it has an NZBN's shape (13 digits, 94 first), else `GLN`, whatever its check digit. An identifier is trimmed of XML whitespace only (space, tab, CR, LF), so one padded with another character, such as a no-break space, is read and warned as given.
 - `W_LINE_GST`: the items' GST at a rate can't be written. See above.
@@ -429,7 +429,7 @@ unitCodeFor("Hrs"); // "HUR"
 EAS.has("0151"); // true
 ```
 
-Each list has `id`, `name`, `source`, `version`, `complete`, `codes`, `has(code)` and `label(code)`. When `complete` is false, the list holds only the codes used on Australian and New Zealand invoices. A code outside it may still be valid.
+Each list has `id`, `name`, `source`, `version`, `complete`, `codes`, `has(code)` and `label(code)`. For a list PINT A-NZ checks codes against (`ISO4217`, `ISO3166`, `UNCL5189`, `UNCL7161`, `UNCL4461`, `REC20` and `EAS`), `has` accepts exactly the codes PINT A-NZ accepts at either target, 1.1.3 or 1.1.4: a code only 1.1.4 lists, such as the address scheme `9960`, is accepted. `toUbl` refuses a code under the target's own list. `codes` gives the labels; when `complete` is false (`REC20`, which labels 38 common units of the 2,162 PINT A-NZ lists), `has` accepts codes that have no label, and `unitLabel` gives such a code as itself. `unitCodeFor` maps printed text to a code by the labelled codes and its aliases only, so a printed word such as `KGS` reads as kilograms (`KGM`), not as the code `KGS`.
 
 | List                      | Holds                                     | Source                          |
 | ------------------------- | ----------------------------------------- | ------------------------------- |
@@ -442,9 +442,9 @@ Each list has `id`, `name`, `source`, `version`, `complete`, `codes`, `has(code)
 | `REC20`                   | Units, with `unitCodeFor` and `unitLabel` | UNECE Recommendations 20 and 21 |
 | `ISO3166`                 | Countries (ISO 3166-1 alpha-2, 1A, XI)    | ISO 3166                        |
 
-`ICD` is the set of ISO 6523 ICD codes PINT A-NZ accepts for a scheme (ibr-cl-21), such as `0160` for a GTIN.
+`ICD` is the set of ISO 6523 ICD codes PINT A-NZ accepts for a scheme (ibr-cl-10, -11, -21 and -26) at either target, such as `0160` for a GTIN.
 
-The lists are written from these public sources. None is copied from OpenPeppol's files.
+The codes are PINT A-NZ's own lists, one copy for each target, and a test checks each against the lists the validator's rules use. The labels are those of the sources above.
 
 ## Participant ids
 
@@ -457,7 +457,7 @@ isValidEndpoint("0151", "12345678901"); // false
 isValidEndpoint("9925", "BE0123456789"); // "unknown"
 ```
 
-`participantId` and `parseParticipantId` throw a `ParticipantIdError` with a `code`: `MALFORMED`, `UNKNOWN_SCHEME` or `INVALID_VALUE`. `isValidEndpoint` checks ABNs and GLNs (NZBNs are GLNs). For other schemes it says `"unknown"`, never `true`.
+`participantId` and `parseParticipantId` take no target: a scheme is known when either PINT A-NZ version lists it (`EAS.has`). They throw a `ParticipantIdError` with a `code`: `MALFORMED`, `UNKNOWN_SCHEME` or `INVALID_VALUE`. `isValidEndpoint` checks ABNs and GLNs (NZBNs are GLNs). For other schemes it says `"unknown"`, never `true`.
 
 ## Safety
 

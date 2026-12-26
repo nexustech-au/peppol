@@ -64,7 +64,11 @@ const TEN: Decimal = { units: 10n, scale: 0 };
 
 /** Options for {@link toJson}. */
 export interface ToJsonOptions extends XmlLimits {
-  /** The PINT A-NZ version the caller received the document under, for the report. */
+  /**
+   * The PINT A-NZ version the caller received the document under: recorded in the
+   * report, and the version whose rules a warning follows where 1.1.3 and 1.1.4
+   * differ. With none, a warning is given where either version's rule fires.
+   */
   target?: Target;
   /** The Bookkee document id to write (`id`). The converter invents none. */
   id?: string;

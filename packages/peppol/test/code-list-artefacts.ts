@@ -10,32 +10,41 @@ import type { Target } from "../src/targets";
 
 const CACHE = new URL("../../../artefacts/cache/", import.meta.url).pathname;
 
-/** The assertion each list is checked by: its codes are the first quoted list in its test. */
-export const LIST_RULES: Readonly<Record<keyof PintCodeLists, string>> = {
-  currency: "ibr-cl-04",
-  country: "ibr-cl-14",
-  allowanceReason: "ibr-cl-19",
-  chargeReason: "ibr-cl-20",
-  unit: "ibr-cl-23",
-  paymentMeans: "ibr-cl-16",
-  eas: "ibr-cl-25",
-  icd: "ibr-cl-11",
+/**
+ * The assertions each list is checked by: its codes are the first quoted list
+ * in each one's test, and every one of them must hold the same codes.
+ */
+export const LIST_RULES: Readonly<Record<keyof PintCodeLists, readonly string[]>> = {
+  currency: ["ibr-cl-03", "ibr-cl-04", "ibr-cl-05"],
+  country: ["ibr-cl-14", "ibr-cl-15"],
+  allowanceReason: ["ibr-cl-19"],
+  chargeReason: ["ibr-cl-20"],
+  unit: ["ibr-cl-23"],
+  paymentMeans: ["ibr-cl-16"],
+  eas: ["ibr-cl-25"],
+  icd: ["ibr-cl-10", "ibr-cl-11", "ibr-cl-21", "ibr-cl-26"],
 };
 
 export const TARGETS: readonly Target[] = ["pint-aunz@1.1.3", "pint-aunz@1.1.4"];
 
-/** The codes the validator's rules use at a target, by list, from each document type's rules. */
-export function artefactLists(target: Target): Record<keyof PintCodeLists, Set<string>>[] {
-  return ["trn-invoice", "trn-creditnote"].map((kind) => {
+/**
+ * The codes the validator's rules use at a target: one entry for each document
+ * type and rule, with the list it checks.
+ */
+export function artefactLists(
+  target: Target,
+): { list: keyof PintCodeLists; rule: string; codes: Set<string> }[] {
+  return ["trn-invoice", "trn-creditnote"].flatMap((kind) => {
     const file = join(CACHE, target, kind, "schematron/PINT-UBL-validation-preprocessed.sch");
     const text = readFileSync(file, "utf8");
-    const out = {} as Record<keyof PintCodeLists, Set<string>>;
-    for (const [list, rule] of Object.entries(LIST_RULES) as [keyof PintCodeLists, string][]) {
-      const test = new RegExp(`<assert id="${rule}"[^>]*test="([^"]*)"`).exec(text)?.[1];
-      const codes = test === undefined ? undefined : /contains\(\s*'([^']*)'/.exec(test)?.[1];
-      out[list] = new Set((codes ?? "").split(/\s+/).filter((c) => c !== ""));
-    }
-    return out;
+    return (Object.entries(LIST_RULES) as [keyof PintCodeLists, readonly string[]][]).flatMap(
+      ([list, rules]) =>
+        rules.map((rule) => {
+          const test = new RegExp(`<assert id="${rule}"[^>]*test="([^"]*)"`).exec(text)?.[1];
+          const codes = test === undefined ? undefined : /contains\(\s*'([^']*)'/.exec(test)?.[1];
+          return { list, rule, codes: new Set((codes ?? "").split(/\s+/).filter((c) => c !== "")) };
+        }),
+    );
   });
 }
 
@@ -49,15 +58,13 @@ export function differences(): string[] {
   const out: string[] = [];
   for (const target of TARGETS) {
     const ours = pintCodeLists(target);
-    for (const theirs of artefactLists(target)) {
-      for (const list of Object.keys(LIST_RULES) as (keyof PintCodeLists)[]) {
-        const extra = [...ours[list]].filter((c) => !theirs[list].has(c));
-        const lacking = [...theirs[list]].filter((c) => !ours[list].has(c));
-        if (extra.length > 0 || lacking.length > 0)
-          out.push(
-            `${list} ${target}: not in the artefacts [${extra.join(" ")}]; missing [${lacking.join(" ")}]`,
-          );
-      }
+    for (const { list, rule, codes } of artefactLists(target)) {
+      const extra = [...ours[list]].filter((c) => !codes.has(c));
+      const lacking = [...codes].filter((c) => !ours[list].has(c));
+      if (extra.length > 0 || lacking.length > 0)
+        out.push(
+          `${list} ${target} (${rule}): not in the artefacts [${extra.join(" ")}]; missing [${lacking.join(" ")}]`,
+        );
     }
   }
   return [...new Set(out)];

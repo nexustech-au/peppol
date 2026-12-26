@@ -88,6 +88,13 @@ describe("code lists", () => {
   test("units: printed names map to Rec 20 codes", () => {
     expect(unitCodeFor("Hrs")).toBe("HUR");
     expect(unitCodeFor("hours")).toBe("HUR");
+    // A printed word that is also a Rec 20 code maps as a word: only a labelled code is taken as one.
+    expect(unitCodeFor("KGS")).toBe("KGM");
+    expect(unitCodeFor("CTN")).toBe("XCT");
+    expect(unitCodeFor("BAR")).toBeUndefined();
+    expect(unitCodeFor("PAL")).toBeUndefined();
+    expect(unitCodeFor("LS")).toBe("LS");
+    expect(REC20.has("KGS")).toBe(true);
     expect(unitCodeFor("ea.")).toBe("EA");
     expect(unitCodeFor("boxes")).toBe("XBX");
     expect(unitCodeFor("KGM")).toBe("KGM");

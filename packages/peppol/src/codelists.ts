@@ -1006,12 +1006,14 @@ const UNIT_ALIASES: Readonly<Record<string, string>> = {
 
 /**
  * Map a unit as printed to a Rec 20/21 code: case-insensitive and
- * plural-tolerant ("Hrs", "hours" → "HUR"). A Rec 20 code itself is returned
- * as is. `undefined` when the unit isn't known.
+ * plural-tolerant ("Hrs", "hours" → "HUR"). A labelled code (one of
+ * {@link REC20}'s `codes`) is returned as is; another code PINT A-NZ lists is
+ * not, since printed text such as "KGS" or "CTN" is more likely a word than
+ * that code. `undefined` when the unit isn't known.
  */
 export function unitCodeFor(printed: string): string | undefined {
   const text = printed.trim().replace(/\.$/, "");
-  if (REC20.has(text)) return text;
+  if (REC20.label(text) !== undefined) return text;
   const lower = text.toLowerCase();
   const candidates = [lower, lower.replace(/s$/, ""), lower.replace(/es$/, "")];
   for (const candidate of candidates) {
