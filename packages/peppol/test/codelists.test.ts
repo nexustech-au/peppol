@@ -176,6 +176,10 @@ describe("the PINT A-NZ code lists are the one source of codes", () => {
     expect(UNCL4461.has("69")).toBe(false);
     for (const code of ["98", "Z01", "Z08"]) expect(UNCL4461.label(code)).toBeDefined();
     expect(EAS.label("9960")).toBe("Taiwan Unified Business Number (UBN)");
+    // As the European Commission's EAS code list (version 17) words them.
+    expect(EAS.label("0221")).toBe("The registered number of the qualified invoice issuer");
+    expect(EAS.label("0230")).toBe("National e-Invoicing Framework");
+    expect(UNCL4461.label("Z01")).toBe("GIRO (Singapore, Malaysa)");
     expect(pintCodeLists("pint-aunz@1.1.3").eas.has("9960")).toBe(false);
   });
 });

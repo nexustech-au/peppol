@@ -373,7 +373,7 @@ export const ISO4217: CodeList = codeList(
     source:
       "ISO 4217 list one, maintained by SIX Financial Information, https://www.six-group.com/en/products-services/financial-information/data-standards.html",
     version:
-      "List one as current in 2026 (XCG and ZWG added; ANG, BGN, HRK, SLL and ZWL withdrawn)",
+      "List one as current in 2026 (XCG and ZWG added; ANG, BGN, HRK, SLL and ZWL withdrawn), with CNH from European Commission, EN 16931 code lists values v17b (genericode 2026-05-15), Currency list, https://ec.europa.eu/digital-building-blocks/sites/display/DIGITAL/Registry+of+supporting+artefacts+to+implement+EN16931",
     complete: true,
   },
   CURRENCY_ENTRIES.map(([code, label]) => [code, label] as const),
@@ -401,8 +401,9 @@ export const EAS: CodeList = codeList(
     id: "EAS",
     name: "Electronic Address Scheme (EAS)",
     source:
-      "European Commission, CEF eDelivery EAS code list, https://ec.europa.eu/digital-building-blocks/sites/display/DIGITAL/Registry+of+supporting+artefacts+to+implement+EN16931",
-    version: "As PINT A-NZ 1.1.3 and 1.1.4 list them (1.1.4 adds 9960)",
+      "European Commission, Electronic Address Scheme code list, https://ec.europa.eu/digital-building-blocks/sites/display/DIGITAL/Registry+of+supporting+artefacts+to+implement+EN16931",
+    version:
+      "Version 17 (published September 2026), the codes PINT A-NZ 1.1.3 and 1.1.4 list (1.1.4 adds 9960)",
     complete: true,
   },
   [
@@ -422,7 +423,7 @@ export const EAS: CodeList = codeList(
     ["0135", "SIA Object Identifiers"],
     ["0142", "SECETI Object Identifiers"],
     ["0151", "Australian Business Number (ABN) Scheme"],
-    ["0154", "Identification number of economic subjects (ICO)"],
+    ["0154", "Identification number of economic subjects: (ICO)"],
     [
       "0158",
       "Identification number of economic subject (ICO) Act on State Statistics of 29 November 2001, § 27",
@@ -452,10 +453,10 @@ export const EAS: CodeList = codeList(
     ["0215", "Net service ID"],
     ["0216", "OVTcode"],
     ["0218", "Unified registration number (Latvia)"],
-    ["0221", "The registered number of the qualified invoice issuer (Japan)"],
-    ["0230", "National e-Invoicing Framework (Malaysia)"],
+    ["0221", "The registered number of the qualified invoice issuer"],
+    ["0230", "National e-Invoicing Framework"],
     ["0235", "UAE Tax Identification Number (TIN)"],
-    ["0240", "Register of legal persons (in French, Répertoire des personnes morales)"],
+    ["0240", "Register of legal persons (in French : Répertoire des personnes morales)"],
     ["0242", "OpenPeppol Service Provider Identification Scheme (SPIS)"],
     ["0244", "Tax Identification (Tax ID), Nigeria"],
     ["0245", "Tax identification number (DIČ, Slovakia)"],
@@ -518,7 +519,8 @@ export const UNCL4461: CodeList = codeList(
     name: "Payment means code",
     source:
       "UN/CEFACT UNTDID 4461, https://service.unece.org/trade/untdid/d16b/tred/tred4461.htm, as PINT A-NZ lists it, with PINT's Z01 to Z08, https://docs.peppol.eu/poac/aunz/pint-aunz/trn-invoice/codelist/UNCL4461/",
-    version: "D.16B, as PINT A-NZ 1.1.3 and 1.1.4 list it",
+    version:
+      "D.16B, as PINT A-NZ 1.1.3 and 1.1.4 list it; 98 from European Commission, EN 16931 code lists values v17b (genericode 2026-05-15), Payment list, https://ec.europa.eu/digital-building-blocks/sites/display/DIGITAL/Registry+of+supporting+artefacts+to+implement+EN16931; Z01 to Z08 from the PINT A-NZ Billing 1.1.3 specification's code list page",
     complete: true,
   },
   [
@@ -664,7 +666,8 @@ export const UNCL7161: CodeList = codeList(
     name: "Special service description code (charges)",
     source:
       "UN/CEFACT UNTDID 7161, https://service.unece.org/trade/untdid/d16b/tred/tred7161.htm, as EN 16931 code lists values v17b list it",
-    version: "D.16B, with PRV",
+    version:
+      "D.16B, with PRV from European Commission, EN 16931 code lists values v17b (genericode 2026-05-15), Charge list, https://ec.europa.eu/digital-building-blocks/sites/display/DIGITAL/Registry+of+supporting+artefacts+to+implement+EN16931",
     complete: true,
   },
   [
