@@ -535,6 +535,7 @@ describe("taxes other than GST are refused (tax_not_gst)", () => {
     // A whole allowance or charge kept: PINT's row rules count it in its category's row,
     // which the library doesn't sum, so it is refused (`unmapped`).
     const counted = ["unmapped", "invalid_value", [F]];
+    const ibr082 = ["ibr-082", "invalid_value", [F]];
     const tns = (rule: string, ...at: string[]) => [
       `aligned-ibrp-${rule}-aunz`,
       "tax_not_gst",
@@ -667,8 +668,9 @@ describe("taxes other than GST are refused (tax_not_gst)", () => {
         path: "/Invoice/cac:AllowanceCharge[9]",
         xml: kept(" 1 "),
         placed: true,
-        gst: [counted],
-        wet: [counted, tns("037")],
+        // 1.1.4 tests the indicator as true or false (ibr-082).
+        gst: [counted, ibr082],
+        wet: [counted, tns("037"), ibr082],
       },
       {
         path: "/Invoice/cac:AllowanceCharge[9]",
@@ -681,8 +683,9 @@ describe("taxes other than GST are refused (tax_not_gst)", () => {
         path: "/Invoice/cac:AllowanceCharge[9]",
         xml: kept("0"),
         placed: true,
-        gst: [counted],
-        wet: [counted, tns("032")],
+        // 1.1.4 tests the indicator as true or false (ibr-082).
+        gst: [counted, ibr082],
+        wet: [counted, tns("032"), ibr082],
       },
       { path: "/Invoice/cac:InvoiceLine[9]", xml: keptLine, placed: true, wet: [tns("050")] },
       // A whole line kept with two categories: 059, and 050 when neither is GST.

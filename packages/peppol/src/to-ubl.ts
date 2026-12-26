@@ -3490,6 +3490,9 @@ export function toUbl(
       ownCategory,
       (path) => keptAlwaysWritten(doc, path, isCreditNote ? "CreditNote" : "Invoice"),
     ),
+    ...keptIndicators(target, peppol?.unmapped ?? [], (path) =>
+      keptAlwaysWritten(doc, path, isCreditNote ? "CreditNote" : "Invoice"),
+    ),
   );
   if (!secondPass) {
     const sources = refusals.filter(isSource);
@@ -4040,6 +4043,13 @@ export function toUbl(
     ownCategory,
     (path, i) => placed.has(i) && !keptAlwaysWritten(doc, path, rootName),
   );
+  placedNotGst.push(
+    ...keptIndicators(
+      target,
+      fragments,
+      (path, i) => placed.has(i) && !keptAlwaysWritten(doc, path, rootName),
+    ),
+  );
   // A kept element in GST category O, wherever it was placed, needs one O
   // row in the breakdown (aligned-ibrp-o-01-aunz): a kept row is counted
   // before writing, and anything else placed is read here.
@@ -4507,6 +4517,68 @@ function keptNotGst(
 
 function notGstEntry(rule: string, pointers: string[], message: string): RefusalEntry {
   return { rule, reason: "tax_not_gst", kind: "structural", pointers, message };
+}
+
+/**
+ * A kept allowance or charge whose ChargeIndicator the rules refuse, where
+ * the schema passes it as an xs:boolean:
+ * - 1 or 0: PINT A-NZ 1.1.4 tests it as true or false (ibr-082); 1.1.3's
+ *   rule doesn't reach it, so there it is written as given;
+ * - under a Price, anything but false (ibr-083), at both targets.
+ * One refusal for each rule, at every kept fragment `written` selects that
+ * holds one.
+ */
+function keptIndicators(
+  target: Target,
+  fragments: readonly UnmappedFragment[],
+  written: (path: string, i: number) => boolean,
+): RefusalEntry[] {
+  const found = { "ibr-082": [] as string[], "ibr-083": [] as string[] };
+  /** The rules an allowance or charge in this tree fails, its parent a Price or not. */
+  const fails = (el: XmlElement, inPrice: boolean, out: Set<keyof typeof found>) => {
+    if (el.ns === NS.cac && el.local === "AllowanceCharge") {
+      const flags = childrenNamed(el, NS.cbc, "ChargeIndicator").map((c) => xmlTrim(textOf(c)));
+      if (target !== "pint-aunz@1.1.3" && flags.some((f) => f === "1" || f === "0"))
+        out.add("ibr-082");
+      if (inPrice && flags.some((f) => f !== "false")) out.add("ibr-083");
+    }
+    const price = el.ns === NS.cac && el.local === "Price";
+    for (const c of el.children) if (c.kind === "element") fails(c, price, out);
+    return out;
+  };
+  fragments.forEach((fragment, i) => {
+    // One of another shape is refused by type already; an attribute holds none.
+    if (typeof fragment?.path !== "string" || typeof fragment.xml !== "string") return;
+    if (fragment.path.includes("/@") || !written(fragment.path, i)) return;
+    let el: XmlElement;
+    try {
+      el = parseXml(fragment.xml);
+    } catch {
+      return; // Placing it warns.
+    }
+    const parent = fragment.path.slice(0, fragment.path.lastIndexOf("/"));
+    const inPrice = /\/cac:Price(\[\d+\])?$/.test(parent);
+    for (const rule of fails(el, inPrice, new Set()))
+      found[rule].push(`/ext/org.peppol/unmapped/${i}`);
+  });
+  const messages = {
+    "ibr-082":
+      "A kept allowance or charge's ChargeIndicator is 1 or 0: PINT A-NZ 1.1.4 needs true or false",
+    "ibr-083": "A kept price allowance's ChargeIndicator isn't false: PINT A-NZ needs false there",
+  };
+  return (["ibr-082", "ibr-083"] as const).flatMap((rule) =>
+    found[rule].length === 0
+      ? []
+      : [
+          {
+            rule,
+            reason: "invalid_value" as const,
+            kind: "structural" as const,
+            pointers: found[rule],
+            message: messages[rule],
+          },
+        ],
+  );
 }
 
 /**

@@ -7,6 +7,7 @@
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import type { BookkeeDocument, Party, PaymentMeans } from "../src/document";
+import { toJson } from "../src/to-json";
 import { type Refusal, type ToUblOptions, type ToUblResult, toUbl } from "../src/to-ubl";
 import { VECTORS } from "./helpers";
 
@@ -321,5 +322,71 @@ describe("quantities and prices", () => {
       "invalid_value",
       ["/lines/0/total", "/lines/0/tax/amount", "/lines/0/quantity"],
     ]);
+  });
+});
+
+describe("kept fragments the rules test", () => {
+  const NS_DECL =
+    'xmlns:cac="urn:oasis:names:specification:ubl:schema:xsd:CommonAggregateComponents-2" ' +
+    'xmlns:cbc="urn:oasis:names:specification:ubl:schema:xsd:CommonBasicComponents-2"';
+  const keep = (path: string, xml: string) =>
+    doc("payment", (d) => {
+      d.ext = { "org.peppol": { unmapped: [{ path, xml }] } };
+    });
+  const allowance = (flag: string, reason = true) =>
+    `<cac:AllowanceCharge ${NS_DECL}><cbc:ChargeIndicator>${flag}</cbc:ChargeIndicator>` +
+    (reason ? "<cbc:AllowanceChargeReason>Discount</cbc:AllowanceChargeReason>" : "") +
+    '<cbc:Amount currencyID="AUD">0.00</cbc:Amount></cac:AllowanceCharge>';
+
+  test("a ChargeIndicator of 1 or 0: refused under ibr-082 at 1.1.4, written as given at 1.1.3", () => {
+    // Under a line, always written: refused before writing.
+    const onLine = keep("/Invoice/cac:InvoiceLine[1]/cac:AllowanceCharge", allowance("0"));
+    expect(refusalsOf(refused(onLine))).toEqual([
+      ["ibr-082", "invalid_value", ["/ext/org.peppol/unmapped/0"]],
+    ]);
+    expect(ok(onLine, T113).xml).toContain("<cbc:ChargeIndicator>0</cbc:ChargeIndicator>");
+    // Under a price, written when the line has one: refused once placed. There
+    // anything but false also fails ibr-083, at both targets.
+    const onPrice = (flag: string) =>
+      keep("/Invoice/cac:InvoiceLine[1]/cac:Price[1]/cac:AllowanceCharge", allowance(flag, false));
+    const at = ["/ext/org.peppol/unmapped/0"];
+    expect(refusalsOf(refused(onPrice("1")))).toEqual([
+      ["ibr-082", "invalid_value", at],
+      ["ibr-083", "invalid_value", at],
+    ]);
+    expect(refusalsOf(refused(onPrice("true"), T113))).toEqual([["ibr-083", "invalid_value", at]]);
+    expect(ok(onPrice("false")).xml).toContain("<cbc:ChargeIndicator>false</cbc:ChargeIndicator>");
+    // true and false, with outer spaces, pass.
+    expect(
+      ok(keep("/Invoice/cac:InvoiceLine[1]/cac:AllowanceCharge", allowance(" false "))).ok,
+    ).toBe(true);
+    // Where it isn't placed, it isn't written: nothing to refuse.
+    const nowhere = ok(keep("/Invoice/cac:InvoiceLine[9]/cac:AllowanceCharge", allowance("0")));
+    expect(nowhere.report.warnings.map((w) => w.code)).toContain("W_UNMAPPED_NOT_PLACED");
+    expect(
+      ok(keep("/Invoice/cac:InvoiceLine[1]/cac:AllowanceCharge", "<cac:AllowanceCharge>")).ok,
+    ).toBe(true);
+    expect(ok(keep("/Invoice/@foo", 'foo="bar"')).ok).toBe(true);
+  });
+
+  test("a tax total in another currency with a breakdown, read by toJson: aligned-ibrp-021", () => {
+    const xml = ok(doc("payment")).xml;
+    const total = /<cac:TaxTotal>[\s\S]*?<\/cac:TaxTotal>/.exec(xml)?.[0] as string;
+    const usd = total.replaceAll('currencyID="AUD"', 'currencyID="USD"');
+    const withCurrency = (x: string) =>
+      x.replace(
+        "</cbc:DocumentCurrencyCode>",
+        "</cbc:DocumentCurrencyCode><cbc:TaxCurrencyCode>USD</cbc:TaxCurrencyCode>",
+      );
+    for (const received of [
+      withCurrency(xml.replace(total, total + usd)),
+      withCurrency(xml.replace(total, usd + total)),
+      xml.replace(total, usd + total),
+    ])
+      expect(
+        refusalsOf(refused(toJson(received).document)).filter(
+          ([rule]) => rule === "aligned-ibrp-021",
+        ),
+      ).toHaveLength(1);
   });
 });
