@@ -116,7 +116,7 @@ function decode(raw: string): string {
       if (!isXmlChar(code)) fail(`Character reference &${body}; is not an XML character`);
       out += String.fromCodePoint(code);
     } else {
-      const value = PREDEFINED[body];
+      const value = Object.hasOwn(PREDEFINED, body) ? PREDEFINED[body] : undefined;
       if (value === undefined) fail(`Entity &${body}; is not defined (DTDs are not read)`);
       out += value;
     }

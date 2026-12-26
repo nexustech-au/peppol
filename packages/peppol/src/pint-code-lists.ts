@@ -229,5 +229,6 @@ const BY_TARGET: Readonly<Record<Target, PintCodeLists>> = {
 
 /** The code lists PINT A-NZ uses at `target`. */
 export function pintCodeLists(target: Target): PintCodeLists {
+  if (!Object.hasOwn(BY_TARGET, target)) throw new RangeError(`Unknown target ${String(target)}`);
   return BY_TARGET[target];
 }

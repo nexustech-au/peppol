@@ -55,7 +55,7 @@ import { PeppolXmlError } from "./errors";
 import { uncheckedKind } from "./kept-fragments";
 import { type ConversionReport, type DerivedTerm, newReport } from "./report";
 import { bookkeeScheme, identifierRule } from "./schemes";
-import { CUSTOMIZATION_ID, type Target } from "./targets";
+import { CUSTOMIZATION_ID, isTarget, type Target } from "./targets";
 import { parseXml, type XmlLimits } from "./xml/parse";
 import { NS, stepName, textOf, type XmlElement } from "./xml/tree";
 import { canonicalXml, escapeAttribute } from "./xml/write";
@@ -217,9 +217,13 @@ function accountScheme(branch: string | undefined, id: string): string | undefin
  *
  * Pure: no I/O, no clock, no network. Throws {@link PeppolXmlError} when the
  * input is not well-formed, has a DOCTYPE, breaks a limit, or is not an
- * invoice or credit note.
+ * invoice or credit note, and a RangeError for a `target` that isn't one of
+ * {@link TARGETS}, as {@link toUbl} does.
  */
 export function toJson(xml: string | Uint8Array, options: ToJsonOptions = {}): ToJsonResult {
+  if (options.target !== undefined && !isTarget(options.target)) {
+    throw new RangeError(`Unknown target ${String(options.target)}`);
+  }
   const root = parseXml(xml, options);
   const isInvoice = root.ns === NS.invoice && root.local === "Invoice";
   const isCreditNote = root.ns === NS.creditNote && root.local === "CreditNote";
@@ -1561,13 +1565,13 @@ const IBR_126_AMOUNTS = [
 const IBR_126_AMOUNTS_114 = ["PaidAmount", "PerUnitAmount"];
 
 /** The rule each monetary total (and the tax total's amount) is tested under as raw text. */
-const RAW_TOTAL_RULES: Readonly<Record<string, string>> = {
-  PayableAmount: "ibr-091",
-  AllowanceTotalAmount: "ibr-121",
-  ChargeTotalAmount: "ibr-122",
-  TaxExclusiveAmount: "ibr-123",
-  TaxInclusiveAmount: "ibr-125",
-};
+const RAW_TOTAL_RULES: ReadonlyMap<string, string> = new Map([
+  ["PayableAmount", "ibr-091"],
+  ["AllowanceTotalAmount", "ibr-121"],
+  ["ChargeTotalAmount", "ibr-122"],
+  ["TaxExclusiveAmount", "ibr-123"],
+  ["TaxInclusiveAmount", "ibr-125"],
+]);
 
 /**
  * The rules a padded amount fails on its raw text, which its trimmed value passes:
@@ -1586,9 +1590,7 @@ function rawTextRules(
 ): string[] {
   const total =
     parent === "LegalMonetaryTotal"
-      ? Object.hasOwn(RAW_TOTAL_RULES, name)
-        ? RAW_TOTAL_RULES[name]
-        : undefined
+      ? RAW_TOTAL_RULES.get(name)
       : parent === "TaxTotal" && name === "TaxAmount"
         ? "ibr-124"
         : undefined;

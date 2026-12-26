@@ -77,6 +77,6 @@ export function identifierFormatRule(
   value: string,
   target: Target,
 ): string | undefined {
-  const format = FORMATS[scheme];
+  const format = Object.hasOwn(FORMATS, scheme) ? FORMATS[scheme] : undefined;
   return format === undefined || format.ok(value, target) ? undefined : format.rule;
 }

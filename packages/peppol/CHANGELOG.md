@@ -117,6 +117,7 @@ Each of these was refused by 0.2.1:
 
 ### `toJson`
 
+- **An unknown `target` throws a `RangeError`**, as `toUbl` does, instead of being echoed in the report.
 - `W_ARITH_TOTAL` warnings come from the same arithmetic checks as `toUbl`, so they name the rules the validator fires:
   - Z, E, G and O rows are checked by category (`-08`);
   - `aligned-ibrp-s-08-aunz` fires for a row whose rate no item uses, and passes a row within 1.00 of its rate's document charges less allowances, as PINT's credit-note branch of the rule does;

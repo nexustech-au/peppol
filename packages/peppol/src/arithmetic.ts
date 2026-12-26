@@ -83,7 +83,9 @@ export function categoryCode(tax: Partial<ResolvedTax> | undefined): string | un
   // A PINT category is read as the validator reads it: outer XML whitespace aside.
   if (tax.rate === "other" || tax.rate === undefined)
     return tax.code?.replace(/^[ \t\n\r]+|[ \t\n\r]+$/g, "") || undefined;
-  return TAX_CATEGORY_BY_RATE[tax.rate as TaxRate];
+  return Object.hasOwn(TAX_CATEGORY_BY_RATE, tax.rate)
+    ? TAX_CATEGORY_BY_RATE[tax.rate as TaxRate]
+    : undefined;
 }
 
 function dec(value: string | undefined): Decimal | undefined {

@@ -4711,9 +4711,13 @@ function placeFragments(
   return placed;
 }
 
+// As Maps, so an element named after an Object.prototype member is no type.
+const ORDER: ReadonlyMap<string, readonly string[]> = new Map(Object.entries(UBL_ORDER));
+const ELEMENT_TYPE: ReadonlyMap<string, string> = new Map(Object.entries(UBL_ELEMENT_TYPE));
+
 /** Put children in UBL schema order; elements the order doesn't know go last, in their order. */
 function sortTree(el: XmlElement, type?: string): void {
-  const order = type === undefined || !Object.hasOwn(UBL_ORDER, type) ? undefined : UBL_ORDER[type];
+  const order = type === undefined ? undefined : ORDER.get(type);
   if (order !== undefined) {
     const rank = (child: XmlElement) => {
       const index = order.indexOf(stepName(child, ""));
@@ -4728,8 +4732,7 @@ function sortTree(el: XmlElement, type?: string): void {
   }
   for (const child of el.children) {
     if (child.kind !== "element") continue;
-    const name = stepName(child, "");
-    const childType = Object.hasOwn(UBL_ELEMENT_TYPE, name) ? UBL_ELEMENT_TYPE[name] : undefined;
+    const childType = ELEMENT_TYPE.get(stepName(child, ""));
     if (childType !== undefined) sortTree(child, childType);
   }
 }
