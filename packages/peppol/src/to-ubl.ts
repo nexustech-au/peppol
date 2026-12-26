@@ -2642,8 +2642,9 @@ export function toUbl(
       if (!abn && id.scheme !== "NZ:NZBN") continue;
       const digits = abn ? normaliseAbn(id.value) : normaliseNzbn(id.value);
       const valid = digits !== null && (abn ? isValidAbn(digits) : isValidNzbn(digits));
-      // PINT tests the value with its outer spaces trimmed: those pass.
-      if (valid && digits === id.value.trim()) continue;
+      // PINT tests the value with normalize-space(), which trims only XML
+      // whitespace (space, tab, CR, LF): those pass, and nothing else does.
+      if (valid && digits === id.value.replace(/^[ \t\r\n]+|[ \t\r\n]+$/g, "")) continue;
       refuse(
         abn ? "ibr-120" : "ibr-068",
         "invalid_value",

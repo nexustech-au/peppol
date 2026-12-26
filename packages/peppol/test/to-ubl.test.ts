@@ -4241,6 +4241,7 @@ describe("the term named where the XSD fails first; ABNs and NZBNs as their digi
         (d.supplier as Party).identifiers = [
           { scheme: "AU:ABN", value: "51 824 753 556" },
           { scheme: "AU:ABN", value: "51-824-753-556", legal: true },
+          { scheme: "AU:ABN", value: "51824753556\u00A0" },
         ];
         (d.supplier as { endpoint: unknown }).endpoint = {
           scheme: "AU:ABN",
@@ -4269,6 +4270,7 @@ describe("the term named where the XSD fails first; ABNs and NZBNs as their digi
       at("ibr-120", "/supplier/endpoint/value", " 51 824 753 556 ", "ibt-034"),
       at("ibr-120", "/supplier/identifiers/0/value", "51 824 753 556", "ibt-029"),
       at("ibr-120", "/supplier/identifiers/1/value", "51-824-753-556", "ibt-030"),
+      at("ibr-120", "/supplier/identifiers/2/value", "51824753556\u00A0", "ibt-029"),
       at("ibr-068", "/buyer/endpoint/value", "9429-0412-34563", "ibt-049"),
       at("ibr-068", "/buyer/identifiers/0/value", "9429 0412 34563", "ibt-046"),
       at("ibr-068", "/buyer/identifiers/1/value", "9429 041234563", "ibt-047"),

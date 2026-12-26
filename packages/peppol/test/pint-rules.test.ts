@@ -1027,6 +1027,25 @@ describe("written documents the validator passes, at both targets", () => {
     expect(xml).toContain(">9429041234563 <");
     expect(xml).toContain("> 9429041234563<");
     expectPasses(xml);
+    // Any other space is not trimmed by normalize-space(): the value fails as
+    // given, so it is refused.
+    for (const pad of ["\u00A0", "\u2009", "\uFEFF"]) {
+      const bad = structuredClone(d);
+      ((bad.supplier as Party).endpoint as { value: string }).value = `51824753556${pad}`;
+      ((bad.buyer as Party).endpoint as { value: string }).value = `${pad}9429041234563`;
+      expect(refusals(bad)).toEqual([
+        ["ibr-120", "invalid_value", ["/supplier/endpoint/value"]],
+        ["ibr-068", "invalid_value", ["/buyer/endpoint/value"]],
+      ]);
+      expectFires(
+        edit(xml, /(<cbc:EndpointID schemeID="0151">) 51824753556 </, `$151824753556${pad}<`),
+        ["ibr-120"],
+      );
+      expectFires(
+        edit(xml, /(<cbc:EndpointID schemeID="0088">) 9429041234563 </, `$1${pad}9429041234563<`),
+        ["ibr-068"],
+      );
+    }
   });
 
   test("an NZ buyer's NZBN given with spaces is refused (ibr-068): written as given, it fails", () => {
