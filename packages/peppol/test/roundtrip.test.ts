@@ -205,18 +205,7 @@ describe("converter vectors (vectors/converter)", () => {
 
     // JSON → UBL → JSON is equal but for derived terms.
     const back = toJson(result.xml).document;
-    // An ABN and its AU:GST_BRANCH identifier are written as one 14-digit GST id, and
-    // toJson keeps that as received: the same fact in one place, folded in here.
-    const given = structuredClone(vector.document);
-    for (const role of ["supplier", "buyer"] as const) {
-      const party = given[role];
-      const branch = party?.identifiers?.find((i) => i.scheme === "AU:GST_BRANCH");
-      if (party?.tax_id?.scheme === "AU:ABN" && branch !== undefined) {
-        party.tax_id = { ...party.tax_id, value: `${party.tax_id.value}${branch.value}` };
-        party.identifiers = party.identifiers?.filter((i) => i !== branch);
-      }
-    }
-    const before = leaves(given);
+    const before = leaves(vector.document);
     const after = leaves(back);
     const hasWallet = (vector.document.payment?.means ?? []).some((m) => m.wallet !== undefined);
     const allowed = (pointer: string) =>
