@@ -136,6 +136,8 @@ function decodeInput(input: string | Uint8Array, maxBytes: number): string {
     if (input.length > maxBytes || byteLength(input, maxBytes) > maxBytes) {
       throw new PeppolXmlError("XML_TOO_LARGE", `XML is larger than ${maxBytes} bytes`);
     }
+    // A string has no bytes, so its declared encoding doesn't apply: it is
+    // read as given.
     return input.charCodeAt(0) === 0xfeff ? input.slice(1) : input;
   }
   if (input.byteLength > maxBytes) {
@@ -147,11 +149,19 @@ function decodeInput(input: string | Uint8Array, maxBytes: number): string {
   } catch {
     fail("XML bytes are not UTF-8");
   }
-  const declared = /^<\?xml[^>]*\bencoding\s*=\s*["']([^"']+)["']/.exec(text)?.[1];
+  refuseNonUtf8Declaration(text);
+  return text;
+}
+
+/**
+ * Refuse bytes whose XML declaration names an encoding other than UTF-8.
+ * Bytes are read as UTF-8, so such a declaration would be read wrongly.
+ */
+function refuseNonUtf8Declaration(text: string): void {
+  const declared = /^<\?xml\s[^>]*\bencoding\s*=\s*["']([^"']+)["']/.exec(text)?.[1];
   if (declared !== undefined && !/^utf-?8$/i.test(declared)) {
     fail(`XML declares encoding ${declared}; only UTF-8 is read`);
   }
-  return text;
 }
 
 /**
