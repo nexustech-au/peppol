@@ -246,6 +246,74 @@ describe("toJson maps the document", () => {
     expect(back.xml).toContain('<cbc:PayableAmount currencyID="NZD">197.89</cbc:PayableAmount>');
   });
 
+  describe("a ChargeIndicator, read as an xs:boolean", () => {
+    const ac = ubl("allowances-charges");
+    const base = toJson(ac);
+    const docAcs = (xml: string) => [
+      ...xml.slice(0, xml.indexOf("<cac:InvoiceLine>")).matchAll(/<cbc:ChargeIndicator>([^<]*)</g),
+    ];
+    // The document's first allowance or charge, and the first line's.
+    const firstDoc = (xml: string, to: string) =>
+      xml.replace(/<cbc:ChargeIndicator>(true|false)</, `<cbc:ChargeIndicator>${to}<`);
+    const firstLine = (xml: string, to: string) => {
+      const at = xml.indexOf("<cac:InvoiceLine>");
+      return xml.slice(0, at) + firstDoc(xml.slice(at), to);
+    };
+
+    test("1 and 0 are true and false, warned under ibr-082", () => {
+      expect(docAcs(ac).length).toBeGreaterThan(1);
+      for (const edit of [firstDoc, firstLine]) {
+        const from = edit === firstDoc ? ac : ac.slice(ac.indexOf("<cac:InvoiceLine>"));
+        const was = /<cbc:ChargeIndicator>(true|false)</.exec(from)?.[1];
+        const printed = was === "true" ? "1" : "0";
+        const { document, report } = toJson(edit(ac, ` ${printed}\n`));
+        expect(document).toEqual(base.document);
+        expect(report.warnings).toEqual([
+          ...base.report.warnings,
+          {
+            code: "W_CHARGE_INDICATOR",
+            rule: "ibr-082",
+            detail: `[ibr-082] ChargeIndicator "${printed}" is read as ${was === "true" ? "true, a charge" : "false, an allowance"}: PINT A-NZ 1.1.4 takes only true or false`,
+          },
+        ]);
+      }
+    });
+
+    test("another is kept whole, out of the totals, with a warning", () => {
+      for (const to of ["TRUE", "no", ""]) {
+        const { document, report } = toJson(firstDoc(ac, to));
+        // The rate's row no longer adds up without it, so no item GST is allocated.
+        const noGst = (acs: readonly object[] | undefined) =>
+          acs?.map((x) => ({ ...x, tax: { code: (x as { tax?: { code: string } }).tax?.code } }));
+        expect(noGst(document.allowances_charges)).toEqual(
+          noGst(base.document.allowances_charges?.slice(1)),
+        );
+        expect(document.ext?.["org.peppol"]?.unmapped?.[0]?.path).toBe(
+          "/Invoice/cac:AllowanceCharge[1]",
+        );
+        expect(report.warnings).toContainEqual({
+          code: "W_CHARGE_INDICATOR",
+          detail: `ChargeIndicator "${to}" is not true, false, 1 or 0: the allowance or charge is kept as received, out of the totals`,
+        });
+        const line = toJson(firstLine(ac, to)).document;
+        expect(line.lines?.[0]?.allowances_charges).toEqual(
+          base.document.lines?.[0]?.allowances_charges?.slice(1),
+        );
+      }
+      const none = toJson(
+        ac.replace(/<cbc:ChargeIndicator>(true|false)<\/cbc:ChargeIndicator>/, ""),
+      );
+      expect(none.report.warnings.map((w) => w.detail)).toContain(
+        "An allowance or charge has no ChargeIndicator: it is kept as received, out of the totals",
+      );
+      // Out of the totals, which still count it: toUbl refuses them, as the schema
+      // refuses the UBL.
+      const back = toUbl(toJson(firstDoc(ac, "TRUE")).document, { target: "pint-aunz@1.1.4" });
+      if (back.ok) throw new Error("expected a refusal");
+      expect(back.refusals.map((r) => r.rule)).toContain("ibr-co-11");
+    });
+  });
+
   describe("a tax total in another currency", () => {
     const total = /<cac:TaxTotal>[\s\S]*?<\/cac:TaxTotal>/.exec(INVOICE)?.[0] as string;
     const inUsd = (tt: string) => tt.replaceAll('currencyID="AUD"', 'currencyID="USD"');

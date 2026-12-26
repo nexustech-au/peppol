@@ -353,7 +353,7 @@ It is tolerant. It warns instead of failing. A warning that comes from a PINT ru
 - `W_LINE_GST`: the items' GST at a rate can't be written. See above.
 - `W_SELF_BILLING`: a self-billed document. It can be read but not written back.
 - `W_CUSTOMIZATION`: a CustomizationID that isn't PINT A-NZ billing.
-- `W_CHARGE_INDICATOR`: a ChargeIndicator that isn't `true` or `false`, read as an allowance.
+- `W_CHARGE_INDICATOR`: a ChargeIndicator that isn't `true` or `false`. `1` and `0` are read as `true` and `false`, warned under ibr-082, which PINT A-NZ 1.1.4 runs. Any other value, or none, isn't read: the allowance or charge is kept whole, as received, out of the totals.
 - `W_PAYMENT_ID_VARIES`: payment means that quote different payment references; the first is mapped.
 - `W_ATTACHMENT_NOT_BASE64`: an embedded attachment that isn't valid base64, kept as printed.
 - `W_BASE_QUANTITY`: a base quantity in a unit other than the quantity's (ibr-088), or one that isn't a decimal above zero (ibr-087). The second is kept as received in `unmapped`.

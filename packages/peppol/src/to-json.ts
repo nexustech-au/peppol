@@ -491,9 +491,9 @@ export function toJson(xml: string | Uint8Array, options: ToJsonOptions = {}): T
         baseQuantity,
         baseQuantity === undefined ? undefined : r.attr(baseEl, "unitCode"),
       ),
-      allowances_charges: r
-        .all(el, cac("AllowanceCharge"))
-        .map((ac) => lineAllowanceChargeOf(r, ac, money, warn)),
+      allowances_charges: readable(r, r.all(el, cac("AllowanceCharge")), warn).map((ac) =>
+        lineAllowanceChargeOf(r, ac, money),
+      ),
       // A line with no tax category has no tax (W_TAX_CATEGORY).
       tax: itemTaxOf(
         codes,
@@ -519,35 +519,37 @@ export function toJson(xml: string | Uint8Array, options: ToJsonOptions = {}): T
 
   // The document allowances' and charges' kept categories that count them in another row.
   const docExtras: { index: number; kind: string; id: string }[] = [];
-  const allowancesCharges: AllowanceCharge[] = r
-    .all(root, cac("AllowanceCharge"))
-    .map((el, index) => {
-      const base = lineAllowanceChargeOf(r, el, money, warn);
-      const chosen = taxCategoryOf(r, el, cac("TaxCategory"));
-      const raw = readTax(r, chosen, `/allowances_charges/${index}/tax`, warn, (scheme, kept) => {
-        notGstWarn(
-          `Document ${base.kind} ${index + 1}'s tax is ${scheme}`,
-          `/allowances_charges/${index}/tax`,
-          base.kind === "charge" ? "aligned-ibrp-037-aunz" : "aligned-ibrp-032-aunz",
-          kept,
-        );
-      });
-      // Its other categories are kept as received. PINT's row rules (-08) test any of its
-      // categories' IDs, and any of their percents: one that isn't its own again counts it
-      // in that category's row too.
-      for (const other of r.all(el, cac("TaxCategory"))) {
-        if (other === chosen) continue;
-        const id = xmlTrim(textOf(r.one(other, cbc("ID")) ?? other));
-        const percent = parseDecimal(xmlTrim(textOf(r.one(other, cbc("Percent")) ?? other)));
-        const own = raw === undefined ? null : parseDecimal(raw.percent ?? "");
-        const again =
-          raw?.category === id &&
-          (id !== "S" || (percent !== null && own !== null && compare(percent, own) === 0));
-        if (!again) docExtras.push({ index, kind: base.kind, id });
-      }
-      if (raw !== undefined) itemCategories.add(raw.category);
-      return tidy<AllowanceCharge>({ ...base, tax: itemTaxOf(codes, raw) }) as AllowanceCharge;
+  const allowancesCharges: AllowanceCharge[] = readable(
+    r,
+    r.all(root, cac("AllowanceCharge")),
+    warn,
+  ).map((el, index) => {
+    const base = lineAllowanceChargeOf(r, el, money);
+    const chosen = taxCategoryOf(r, el, cac("TaxCategory"));
+    const raw = readTax(r, chosen, `/allowances_charges/${index}/tax`, warn, (scheme, kept) => {
+      notGstWarn(
+        `Document ${base.kind} ${index + 1}'s tax is ${scheme}`,
+        `/allowances_charges/${index}/tax`,
+        base.kind === "charge" ? "aligned-ibrp-037-aunz" : "aligned-ibrp-032-aunz",
+        kept,
+      );
     });
+    // Its other categories are kept as received. PINT's row rules (-08) test any of its
+    // categories' IDs, and any of their percents: one that isn't its own again counts it
+    // in that category's row too.
+    for (const other of r.all(el, cac("TaxCategory"))) {
+      if (other === chosen) continue;
+      const id = xmlTrim(textOf(r.one(other, cbc("ID")) ?? other));
+      const percent = parseDecimal(xmlTrim(textOf(r.one(other, cbc("Percent")) ?? other)));
+      const own = raw === undefined ? null : parseDecimal(raw.percent ?? "");
+      const again =
+        raw?.category === id &&
+        (id !== "S" || (percent !== null && own !== null && compare(percent, own) === 0));
+      if (!again) docExtras.push({ index, kind: base.kind, id });
+    }
+    if (raw !== undefined) itemCategories.add(raw.category);
+    return tidy<AllowanceCharge>({ ...base, tax: itemTaxOf(codes, raw) }) as AllowanceCharge;
+  });
 
   // Tax total: the GST one is mapped, among those in the document currency: the first
   // with a GST breakdown, else the first with no breakdown, else the first. Others are kept.
@@ -1008,7 +1010,7 @@ interface RawTax {
   percent?: string;
 }
 
-type Warn = (code: string, detail: string, pointer?: string) => void;
+type Warn = (code: string, detail: string, pointer?: string, rule?: string) => void;
 
 /** Outer XML whitespace (space, tab, CR, LF) trimmed, as the validator's normalize-space does at the ends. */
 function xmlTrim(text: string): string {
@@ -1140,21 +1142,59 @@ function itemTaxOf(codes: TaxCodes, raw: RawTax | undefined): ItemTax | undefine
   return raw === undefined ? undefined : { code: codes.idOf(raw) };
 }
 
+/** A ChargeIndicator read as the xs:boolean it is: true or 1 a charge, false or 0 an allowance. */
+function kindOf(r: Reader, el: XmlElement): "charge" | "allowance" | undefined {
+  const indicator = r.one(el, cbc("ChargeIndicator"));
+  if (indicator === undefined || indicator.children.some((c) => c.kind === "element")) return;
+  const text = xmlTrim(textOf(indicator));
+  return text === "true" || text === "1"
+    ? "charge"
+    : text === "false" || text === "0"
+      ? "allowance"
+      : undefined;
+}
+
+/**
+ * The allowances and charges with a ChargeIndicator that can be read. Another is kept
+ * whole, as received, out of the totals, with a warning.
+ */
+function readable(r: Reader, els: XmlElement[], warn: Warn): XmlElement[] {
+  return els.filter((el) => {
+    const indicator = r.one(el, cbc("ChargeIndicator"));
+    const kind = kindOf(r, el);
+    if (kind !== undefined) {
+      // 1 and 0 are xs:boolean, but PINT A-NZ 1.1.4 runs ibr-082, which takes only true or false.
+      const text = xmlTrim(textOf(indicator as XmlElement));
+      if (text === "1" || text === "0")
+        warn(
+          "W_CHARGE_INDICATOR",
+          `[ibr-082] ChargeIndicator "${text}" is read as ${kind === "charge" ? "true, a charge" : "false, an allowance"}: PINT A-NZ 1.1.4 takes only true or false`,
+          undefined,
+          "ibr-082",
+        );
+      return true;
+    }
+    warn(
+      "W_CHARGE_INDICATOR",
+      indicator === undefined
+        ? "An allowance or charge has no ChargeIndicator: it is kept as received, out of the totals"
+        : `ChargeIndicator "${textOf(indicator)}" is not true, false, 1 or 0: the allowance or charge is kept as received, out of the totals`,
+    );
+    return false;
+  });
+}
+
 function lineAllowanceChargeOf(
   r: Reader,
   el: XmlElement,
   money: (parent: XmlElement | undefined, step: Step) => string | undefined,
-  warn: Warn,
 ): LineAllowanceCharge {
-  const indicator = r.get(el, cbc("ChargeIndicator"));
-  if (indicator !== "true" && indicator !== "false") {
-    warn(
-      "W_CHARGE_INDICATOR",
-      `ChargeIndicator "${indicator ?? ""}" is not true or false; read as an allowance`,
-    );
-  }
+  // Only a readable one (see readable) is read.
+  const kind = kindOf(r, el) as "charge" | "allowance";
+  r.consume(r.one(el, cbc("ChargeIndicator")) as XmlElement);
+  r.mapped++;
   return tidy<LineAllowanceCharge>({
-    kind: indicator === "true" ? "charge" : "allowance",
+    kind,
     reason: r.get(el, cbc("AllowanceChargeReason")),
     reason_code: r.get(el, cbc("AllowanceChargeReasonCode")),
     amount: money(el, cbc("Amount")),
