@@ -227,7 +227,12 @@ export function checkArithmetic(
       // Only aligned-ibrp-s-08 allows 1.00; z-, e-, g- and o-08 are exact.
       // An S row must also have a line, allowance or charge at its rate.
       const unused = code === "S" && lines.length === 0 && docAcs.length === 0;
-      if (unused || !within(rowBase, expected, exact ? ZERO : ONE)) {
+      // s-08 has a branch for the other document type, whose lines sum to 0
+      // here: an S row within 1.00 of its rate's charges less allowances
+      // passes too, when there are any.
+      const acsOnly = subtract(sumOf(docAcs, "charge"), sumOf(docAcs, "allowance"));
+      const otherBranch = !exact && docAcs.length > 0 && within(rowBase, acsOnly, ONE);
+      if (unused || !(within(rowBase, expected, exact ? ZERO : ONE) || otherBranch)) {
         fail(
           exact ? `aligned-ibrp-${code.toLowerCase()}-08-aunz` : "aligned-ibrp-s-08-aunz",
           [`${pointer}/base`, "/lines"],

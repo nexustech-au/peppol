@@ -62,10 +62,10 @@ export interface Item {
   /** The given figures the item's GST comes from. */
   gstFrom: string[];
   /**
-   * The business terms of the item's net, category and rate, and the PINT
-   * rule a missing net fails.
+   * The business terms of the item's net, category and rate. A missing net
+   * is refused under its term: the UBL would fail XSD before any PINT rule.
    */
-  terms: { net: string; category: string; rate: string; netRule: string };
+  terms: { net: string; category: string; rate: string };
 }
 
 function dec(value: string | undefined): Decimal | undefined {
@@ -116,7 +116,7 @@ export function resolveItem(
     // given: then its GST or total, which have no rule or term (tax.amount).
     const gstMissing = net !== undefined;
     refusals.push({
-      rule: gstMissing ? "tax.amount" : input.terms.netRule,
+      rule: gstMissing ? "tax.amount" : input.terms.net,
       reason: "missing_term",
       pointers: [
         ...(net === undefined ? [pointers.net] : []),
@@ -158,10 +158,10 @@ export function resolveItem(
   const zero = ZERO_RATED.has(code);
   const expected = round(divide(multiply(figures.net, rate), HUNDRED, 10), 2);
   const fromNetAndTotal = gst === undefined;
-  // Its GST has its net's sign, or is zero.
+  // Its GST has its net's sign, or is zero; with a net of 0.00, it is 0.00.
   const opposite =
-    (figures.gst.units < 0n && figures.net.units > 0n) ||
-    (figures.gst.units > 0n && figures.net.units < 0n);
+    (figures.gst.units < 0n && figures.net.units >= 0n) ||
+    (figures.gst.units > 0n && figures.net.units <= 0n);
   if (!within(figures.gst, zero ? ZERO : expected, zero ? ZERO : CENT) || opposite) {
     const shown = fromNetAndTotal
       ? `its net ${format(figures.net)} and total ${format(figures.total)} differ by ${format(figures.gst)}`
@@ -173,7 +173,7 @@ export function resolveItem(
       message: zero
         ? `${input.label} is in category ${code}, with no GST; ${shown}`
         : opposite && within(figures.gst, expected, CENT)
-          ? `${input.label}'s GST is ${format(figures.gst)}${fromNetAndTotal ? ", its total less its net" : ""}: its net is ${format(figures.net)}, and its GST has the net's sign or is 0.00`
+          ? `${input.label}'s GST is ${format(figures.gst)}${fromNetAndTotal ? ", its total less its net" : ""}: its net is ${format(figures.net)}, and its GST has the net's sign or is 0.00${figures.net.units === 0n ? " (with a net of 0.00, it is 0.00)" : ""}`
           : `${input.label}'s GST is ${format(figures.gst)}${fromNetAndTotal ? ", its total less its net" : ""}; its net ${format(figures.net)} × ${format(rate)}% is ${format(expected)}, more than 0.01 away`,
     });
   }

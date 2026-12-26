@@ -2,7 +2,7 @@
   "$comment": "Converter test vector for @nexustech/au-einvoice. CC0-1.0: no rights reserved. Every party, number and address is fictitious; the ABNs are valid check-digit examples.",
   "license": "CC0-1.0",
   "name": "refusal-totals-missing",
-  "description": "No GST-exclusive total, GST total or total: each is refused as missing (ibt-109, ibt-110, ibt-112). toUbl doesn't work them out.",
+  "description": "No GST-exclusive total, GST total or total: each is refused as missing (ibr-013, ibt-110, ibr-014, naming ibt-109, ibt-110 and ibt-112). toUbl doesn't work them out.",
   "covers": ["ibt-109", "ibt-110", "ibt-112"],
   "document": {
     "$schema": "https://bookkee.dev/schema/invoice/v1",
@@ -133,7 +133,7 @@
     "ok": false,
     "refusals": [
       {
-        "rule": "ibt-109",
+        "rule": "ibr-013",
         "reason": "missing_term",
         "kind": "structural"
       },
@@ -143,7 +143,7 @@
         "kind": "structural"
       },
       {
-        "rule": "ibt-112",
+        "rule": "ibr-014",
         "reason": "missing_term",
         "kind": "structural"
       }

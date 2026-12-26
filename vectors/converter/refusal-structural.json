@@ -102,7 +102,7 @@
         "kind": "structural"
       },
       {
-        "rule": "ibt-034",
+        "rule": "ibr-081",
         "reason": "seller_address_missing",
         "kind": "structural"
       }

@@ -863,6 +863,11 @@ interface GstItem {
  * item with no net, gets none (`W_LINE_GST`). Codes of another category get
  * none, and no warning beyond W_TAX_CATEGORY.
  */
+/** -1, 0 or 1. */
+function signOf(d: Decimal): number {
+  return d.units < 0n ? -1 : d.units > 0n ? 1 : 0;
+}
+
 function allocateGst(
   codes: readonly TaxCode[],
   lines: readonly Line[],
@@ -966,13 +971,23 @@ function allocateGst(
     const shortfall = members.map((item, i) =>
       times(subtract(exact[i] as Decimal, rounded[i] as Decimal), direction * item.sign),
     );
+    // A cent moved never gives an item a GST of the opposite sign to its net,
+    // which toUbl refuses: only items whose moved GST is 0 or of the net's sign.
+    const movedTo = (i: number) =>
+      add(rounded[i] as Decimal, times(cent, direction * (members[i] as GstItem).sign));
+    const sameSign = (i: number) => {
+      const net = signOf((members[i] as GstItem).net as Decimal);
+      const gst = signOf(movedTo(i));
+      return gst === 0 || gst === net;
+    };
     const order = members
       .map((_, i) => i)
+      .filter(sameSign)
       .sort((a, b) => compare(shortfall[b] as Decimal, shortfall[a] as Decimal) || a - b);
     if (compare(gapCents, gap) !== 0 || needed > BigInt(order.length)) {
       warn(
         "W_LINE_GST",
-        `The GST of the items at ${code.id}, each rounded, sums to ${format(roundedSum)}; it can't be made the breakdown's ${format(target)} by moving at most one cent an item, so their GST is not written`,
+        `The GST of the items at ${code.id}, each rounded, sums to ${format(roundedSum)}; it can't be made the breakdown's ${format(target)} by moving at most one cent an item, keeping each of its net's sign, so their GST is not written`,
         pointer,
       );
       return;
@@ -985,7 +1000,7 @@ function allocateGst(
       }
       write(
         item,
-        add(rounded[i] as Decimal, times(cent, direction * item.sign)),
+        movedTo(i),
         `${formula}, then moved a cent so the items at ${code.id} sum to the breakdown GST ${format(target)}`,
       );
     });

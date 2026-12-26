@@ -325,10 +325,12 @@ describe("issue #42: refused where PINT A-NZ fails", () => {
       invoice(lines, acs, totals, undefined, [S10, SX]);
     const sx = { code: "SX", amount: "1.00" };
     // Two lines on the code: one refusal. PINT fails a standard-rated line
-    // with no rate on s-05, as it does an allowance on s-06.
+    // with no rate on s-05, as it does an allowance on s-06. With no printed
+    // row for the code, the row added for its items has no rate: 048, once.
+    const at048: Refusal = ["aligned-ibrp-048-aunz", "missing_term", [PERCENT]];
     expect(
       refusals(doc([line("10.00", sx), line("10.00", sx)], [], totalsOf("20.00", "2.00", "22.00"))),
-    ).toEqual([["aligned-ibrp-s-05-aunz", "missing_term", [PERCENT]]]);
+    ).toEqual([["aligned-ibrp-s-05-aunz", "missing_term", [PERCENT]], at048]);
     expect(
       refusals(
         doc(
@@ -337,7 +339,7 @@ describe("issue #42: refused where PINT A-NZ fails", () => {
           totalsOf("90.00", "9.00", "99.00", { lines: "100.00", allowances: "10.00" }),
         ),
       ),
-    ).toEqual([["aligned-ibrp-s-06-aunz", "missing_term", [PERCENT]]]);
+    ).toEqual([["aligned-ibrp-s-06-aunz", "missing_term", [PERCENT]], at048]);
     expect(
       refusals(
         doc(
@@ -346,7 +348,7 @@ describe("issue #42: refused where PINT A-NZ fails", () => {
           totalsOf("110.00", "11.00", "121.00", { lines: "100.00", charges: "10.00" }),
         ),
       ),
-    ).toEqual([["aligned-ibrp-s-07-aunz", "missing_term", [PERCENT]]]);
+    ).toEqual([["aligned-ibrp-s-07-aunz", "missing_term", [PERCENT]], at048]);
     const xml = written(
       invoice(
         [line("100.00")],
@@ -980,5 +982,61 @@ describe("issue #42: refused where PINT A-NZ fails", () => {
       const out = written(items((l) => (l.origin_country = country)));
       expectPasses(out);
     }
+  });
+});
+
+describe("written documents the validator passes, at both targets", () => {
+  test("two codes of one rate, a row each, merged into one row", () => {
+    const S10C = code("S10c", "standard", "10");
+    const xml = written(
+      invoice(
+        [line("100.00"), line("50.00", { code: "S10c", amount: "5.00" })],
+        [],
+        totalsOf("150.00", "15.00", "165.00"),
+        [
+          { code: "S10", base: "100.00", amount: "10.00" },
+          { code: "S10c", base: "50.00", amount: "5.00" },
+        ],
+        [S10, S10C],
+      ),
+    );
+    expect(xml.match(/<cac:TaxSubtotal>/g)?.length).toBe(1);
+    expectPasses(xml);
+  });
+
+  test("an NZ buyer whose NZBN is given with spaces: its 13 digits, in its id and address", () => {
+    const d = invoice([line("100.00")], [], totalsOf("100.00", "10.00", "110.00"));
+    d.buyer = {
+      name: "Totara Supplies Limited",
+      identifiers: [{ scheme: "NZ:NZBN", value: " 9429 0412 34563 " }],
+    };
+    const xml = written(d);
+    expect(xml).toContain('<cbc:EndpointID schemeID="0088">9429041234563</cbc:EndpointID>');
+    expect(xml).toMatch(/<cac:PartyIdentification>\s*<cbc:ID schemeID="0088">9429041234563</);
+    expectPasses(xml);
+  });
+
+  test("an S row within 1.00 of its rate's charges passes s-08 there too", () => {
+    // The validator's s-08 on the would-be output: the row's base 20.00 is
+    // the document charge's. 051 and s-09 fire on its GST.
+    const xml = written(
+      invoice(
+        [line("100.00")],
+        [ac("charge", "20.00", s10("20.00"))],
+        totalsOf("120.00", "12.00", "132.00", { lines: "100.00", charges: "20.00" }),
+      ),
+    );
+    expectPasses(xml);
+    const edited = edit(
+      xml,
+      /(<cac:TaxSubtotal>\s*<cbc:TaxableAmount currencyID="AUD">)120\.00</,
+      "$120.00<",
+    );
+    if (!READY) return;
+    for (const [target, failed] of Object.entries(failedRules(edited)))
+      expect({ target, s08: failed.includes("aligned-ibrp-s-08-aunz") }).toEqual({
+        target,
+        s08: false,
+      });
   });
 });

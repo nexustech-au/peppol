@@ -184,6 +184,22 @@ const FAULTS: [string, (d: Doc) => void][] = [
   ],
   ["an allowance's kind 5", (d) => (d.allowances_charges[0].kind = 5)],
   [
+    "an E code at 0.1%, line 1's (e-05)",
+    (d) => {
+      d.tax_codes.push({ id: "E1", category: "GST", rate: "input_taxed", percent: "0.1" });
+      d.lines[0].tax.code = "E1";
+    },
+  ],
+  [
+    "one rate's rows split unevenly across its two codes",
+    (d) => {
+      d.tax_codes.push({ id: "S10x", category: "GST", rate: "standard", percent: "10" });
+      for (const l of d.lines) l.tax.code = "S10x";
+      d.allowances_charges[0].tax.code = "S10x";
+      d.taxes.push({ code: "S10x", base: "0.00", amount: "0.00" });
+    },
+  ],
+  [
     "a line charge and allowance, and unit prices",
     (d) => {
       d.lines[0].allowances_charges = [
@@ -250,6 +266,7 @@ const FIGURES = [
   "/taxes/0/base",
   "/taxes/0/amount",
   "/tax_codes/0/percent",
+  "/tax_codes/3/percent",
   ...["lines", "allowances", "net", "tax", "total", "paid", "rounding", "due"].map(
     (k) => `/totals/${k}`,
   ),
@@ -257,9 +274,28 @@ const FIGURES = [
 interface Position {
   at: string;
   bad: unknown[];
+  /** Bad values made from the one given, such as it with a removed key. */
+  badFrom?: (original: unknown) => unknown[];
   good: (original: unknown) => unknown[];
 }
+const withKey = (key: string, value: unknown) => (o: unknown) => [
+  { ...(o as object), [key]: value },
+];
 const POSITIONS: Position[] = [
+  // Keys 0.3 removed, beside what is given.
+  {
+    at: "/lines/0/tax",
+    bad: [],
+    badFrom: (o) => [
+      ...withKey("category", "GST")(o),
+      ...withKey("rate", "standard")(o),
+      ...withKey("percent", "10")(o),
+    ],
+    good: (o) => [o],
+  },
+  { at: "/taxes/0", bad: [], badFrom: withKey("percent", "10"), good: (o) => [o] },
+  { at: "/lines/0", bad: [], badFrom: withKey("item", { name: "x" }), good: (o) => [o] },
+  { at: "/totals", bad: [], badFrom: withKey("prices_include_tax", true), good: (o) => [o] },
   ...FIGURES.map((at) => ({
     at,
     // A quantity, price or percent has no decimals limit: 1.234 is a good one.
@@ -369,7 +405,8 @@ test("a bad value adds no refusal, beside any independent fault, in every shape 
           p[k] = structuredClone(value);
           return new Set(refusalsOf(d).map(key));
         });
-        for (const value of position.bad) {
+        const bads = [...position.bad, ...(position.badFrom?.(structuredClone(original)) ?? [])];
+        for (const value of bads) {
           cases++;
           const d = made();
           const [p, k] = pointerAt(d, position.at);

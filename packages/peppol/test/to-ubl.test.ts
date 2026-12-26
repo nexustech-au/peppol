@@ -345,11 +345,14 @@ describe("the version and the tax codes", () => {
       ["aligned-ibrp-s-05-aunz", "missing_term", ["/tax_codes/0/percent"]],
       ["aligned-ibrp-s-06-aunz", "missing_term", ["/tax_codes/0/percent"]],
       ["aligned-ibrp-s-07-aunz", "missing_term", ["/tax_codes/0/percent"]],
+      // No printed row: the row added for its items has no rate either.
+      ["aligned-ibrp-048-aunz", "missing_term", ["/tax_codes/0/percent"]],
     ]);
     expect(none.refusals.map((x) => /\((ibt-\d+)\)/.exec(x.message)?.[1])).toEqual([
       "ibt-152",
       "ibt-096",
       "ibt-103",
+      "ibt-119",
     ]);
     // A printed row on such a code: aligned-ibrp-048-aunz, at the code too.
     const row = refused(
@@ -527,7 +530,7 @@ describe("refusals: every reason at once, no partial output", () => {
         }),
       ).refusals[0]?.message,
     ).toBe(
-      "Tax breakdown 1's GST is 10.01; the GST of the items at 10%, less allowances and plus charges, sum to 10.00",
+      "Tax breakdown 1's GST is 10.01; the GST of the items at 10%, less allowances and plus charges, sums to 10.00",
     );
     // 0.50 rounds to 1 in XPath, so 051 fires too; 0.49 doesn't.
     expect(
@@ -668,7 +671,7 @@ describe("refusals: every reason at once, no partial output", () => {
         ["ibt-116", "arithmetic", ["/taxes/0/base", "/taxes/1/base", "/lines/0"]],
       ]);
       expect(two.refusals[1]?.message).toBe(
-        `The rows' taxable amount sum to 50.00; the nets of the items${c === "o" ? "" : " at 0%"}, less allowances and plus charges, sum to 25.00`,
+        `The rows' taxable amounts sum to 50.00; the nets of the items${c === "o" ? "" : " at 0%"}, less allowances and plus charges, sum to 25.00`,
       );
     }
     // A category with items and no printed row is never refused: its row is added.
@@ -739,9 +742,12 @@ describe("refusals: every reason at once, no partial output", () => {
     expect(
       rules(refused(doc("payment", (d) => (d.ext = { "org.peppol": { selfBilling: true } })))),
     ).toEqual(["ibt-024:unsupported"]);
-    expect(rules(refused(doc("payment", (d) => (d.type = "other"))))).toEqual([
-      "ibt-003:missing_term",
-    ]);
+    // No type code: ibr-004 fires, naming ibt-003.
+    const noCode = refused(doc("payment", (d) => (d.type = "other")));
+    expect(refusalsOf(noCode)).toEqual([["ibr-004", "missing_term", ["/type"]]]);
+    expect(noCode.refusals[0]?.message).toBe(
+      "The document type code (ibt-003) is missing and can't be derived",
+    );
   });
 
   test("type codes ibr-cl-01 rejects are refused: self-billed ones as unsupported", () => {
@@ -807,10 +813,14 @@ describe("refusals: every reason at once, no partial output", () => {
       ["ibr-002", "missing_term", ["/number"]],
       ["ibt-002", "missing_term", ["/issue_date"]],
       ["ibt-005", "missing_term", ["/currency"]],
-      ["ibt-027", "missing_term", ["/supplier/name"]],
+      ["ibr-006", "missing_term", ["/supplier/name"]],
       ["ibr-007", "buyer_name_missing", ["/buyer/name"]],
     ]);
     for (const x of r.refusals) expect(x.kind).toBe("structural");
+    // ibr-006 fires, naming ibt-027.
+    expect(r.refusals[3]?.message).toBe(
+      "The seller name (ibt-027) is missing and can't be derived",
+    );
     // The vector: an invoice with no number.
     expect(refusalsOf(refused(doc("refusal-no-number")))).toEqual([
       ["ibr-002", "missing_term", ["/number"]],
@@ -893,7 +903,7 @@ describe("refusals: every reason at once, no partial output", () => {
     expect(refusalsOf(r)).toEqual([
       ["ibr-025", "missing_term", ["/lines/1/name"]],
       ["ibr-041", "missing_term", ["/lines/1/allowances_charges/0/amount"]],
-      ["ibr-024", "missing_term", ["/lines/1/net", "/lines/1/tax/amount", "/lines/1/total"]],
+      ["ibt-131", "missing_term", ["/lines/1/net", "/lines/1/tax/amount", "/lines/1/total"]],
     ]);
     // The description is never the name.
     const described = refused(doc("payment", (d) => drop(d.lines?.[0], "name")));
@@ -902,19 +912,21 @@ describe("refusals: every reason at once, no partial output", () => {
 
   test("the totals' net, GST and total are given; the sums of the items are added", () => {
     expect(refusalsOf(refused(doc("refusal-totals-missing")))).toEqual([
-      ["ibt-109", "missing_term", ["/totals/net"]],
+      ["ibr-013", "missing_term", ["/totals/net"]],
       ["ibt-110", "missing_term", ["/totals/tax"]],
-      ["ibt-112", "missing_term", ["/totals/total"]],
+      ["ibr-014", "missing_term", ["/totals/total"]],
     ]);
-    // Each alone.
-    for (const [key, ibt] of [
-      ["net", "ibt-109"],
-      ["tax", "ibt-110"],
-      ["total", "ibt-112"],
-    ] as const)
-      expect(refusalsOf(refused(doc("payment", (d) => drop(d.totals, key))))).toEqual([
-        [ibt, "missing_term", [`/totals/${key}`]],
-      ]);
+    // Each alone: ibr-013 and ibr-014 fire for the net and total, naming
+    // their terms; the GST total has no rule of its own.
+    for (const [key, rule, ibt] of [
+      ["net", "ibr-013", "ibt-109"],
+      ["tax", "ibt-110", "ibt-110"],
+      ["total", "ibr-014", "ibt-112"],
+    ] as const) {
+      const r = refused(doc("payment", (d) => drop(d.totals, key)));
+      expect(refusalsOf(r)).toEqual([[rule, "missing_term", [`/totals/${key}`]]]);
+      expect(r.refusals[0]?.message).toContain(`(${ibt}) is missing`);
+    }
     // The sums of the lines, allowances and charges, and the amount due, are
     // added when absent, as exact sums.
     const out = ok(
@@ -1315,20 +1327,20 @@ describe("each item's figures: two of net, GST and total", () => {
   });
 
   test("one amount alone is refused at the item, at each missing figure", () => {
-    // Only the net: tax.amount, at the GST and the total; with no net:
-    // ibr-024, at each missing figure.
+    // Only the net: tax.amount, at the GST and the total; with no net: the
+    // net's term, ibt-131, at each missing figure.
     const at = (f: Figures) => refusalsOf(refused(figuresDoc([f], T("100.00", "10.00", "110.00"))));
     expect(at({ net: "100.00" })).toEqual([
       ["tax.amount", "missing_term", ["/lines/0/tax/amount", "/lines/0/total"]],
     ]);
     expect(at({ total: "110.00" })).toEqual([
-      ["ibr-024", "missing_term", ["/lines/0/net", "/lines/0/tax/amount"]],
+      ["ibt-131", "missing_term", ["/lines/0/net", "/lines/0/tax/amount"]],
     ]);
     expect(at({ gst: "10.00" })).toEqual([
-      ["ibr-024", "missing_term", ["/lines/0/net", "/lines/0/total"]],
+      ["ibt-131", "missing_term", ["/lines/0/net", "/lines/0/total"]],
     ]);
     expect(at({})).toEqual([
-      ["ibr-024", "missing_term", ["/lines/0/net", "/lines/0/tax/amount", "/lines/0/total"]],
+      ["ibt-131", "missing_term", ["/lines/0/net", "/lines/0/tax/amount", "/lines/0/total"]],
     ]);
     const messages = [{ net: "100.00" }, { total: "110.00" }, { gst: "10.00" }, {}].map(
       (f) => refused(figuresDoc([f], T("100.00", "10.00", "110.00"))).refusals[0]?.message,
@@ -1339,8 +1351,8 @@ describe("each item's figures: two of net, GST and total", () => {
       "Line 1 gives only its GST: give its net (ibt-131) too, or its total",
       "Line 1 gives no amount: give its net (ibt-131) too, or its total",
     ]);
-    // A document allowance and charge: tax.amount for the GST; ibr-031 and
-    // ibr-036 for the amount.
+    // A document allowance and charge: tax.amount for the GST; the amount's
+    // terms, ibt-092 and ibt-099, for the amount.
     const acs = (allowance: Figures, charge: Figures) =>
       refusalsOf(
         refused(
@@ -1364,21 +1376,21 @@ describe("each item's figures: two of net, GST and total", () => {
     // The vector: one line with only its net, one with only its total.
     expect(refusalsOf(refused(doc("refusal-one-amount")))).toEqual([
       ["tax.amount", "missing_term", ["/lines/0/tax/amount", "/lines/0/total"]],
-      ["ibr-024", "missing_term", ["/lines/1/net", "/lines/1/tax/amount"]],
+      ["ibt-131", "missing_term", ["/lines/1/net", "/lines/1/tax/amount"]],
     ]);
     // The net of each is unknown: the GST-exclusive total isn't tested
     // against the items (ibr-co-13), as for a line.
     expect(acs({ total: "5.50" }, { gst: "1.50" })).toEqual([
       [
-        "ibr-031",
+        "ibt-092",
         "missing_term",
         ["/allowances_charges/0/amount", "/allowances_charges/0/tax/amount"],
       ],
-      ["ibr-036", "missing_term", ["/allowances_charges/1/amount", "/allowances_charges/1/total"]],
+      ["ibt-099", "missing_term", ["/allowances_charges/1/amount", "/allowances_charges/1/total"]],
     ]);
     expect(acs({}, {})).toEqual([
       [
-        "ibr-031",
+        "ibt-092",
         "missing_term",
         [
           "/allowances_charges/0/amount",
@@ -1387,7 +1399,7 @@ describe("each item's figures: two of net, GST and total", () => {
         ],
       ],
       [
-        "ibr-036",
+        "ibt-099",
         "missing_term",
         [
           "/allowances_charges/1/amount",
@@ -1597,7 +1609,10 @@ describe("derivations", () => {
         d.buyer = { name: "Somebody", endpoint: { scheme: "9925", value: "BE0123456789" } };
       }),
     );
-    expect(rules(none)).toEqual(["ibt-055:missing_term"]);
+    expect(refusalsOf(none)).toEqual([["ibr-010", "missing_term", ["/buyer/address/country"]]]);
+    expect(none.refusals[0]?.message).toBe(
+      "The buyer country (ibt-055) is missing and can't be derived",
+    );
   });
 
   test("lines: amount-only, no price, negative price, zero quantity", () => {
@@ -1641,7 +1656,10 @@ describe("derivations", () => {
     );
     expect(refusalsOf(bad)).toEqual([["ibt-129", "invalid_value", ["/lines/0/quantity"]]]);
     const noQty = refused(doc("payment", (d) => delete d.lines?.[0]?.quantity));
-    expect(refusalsOf(noQty)).toEqual([["ibt-129", "missing_term", ["/lines/0/quantity"]]]);
+    expect(refusalsOf(noQty)).toEqual([["ibr-022", "missing_term", ["/lines/0/quantity"]]]);
+    expect(noQty.refusals[0]?.message).toBe(
+      "Line 1's quantity (ibt-129) is missing and can't be derived",
+    );
   });
 
   test("a price is the net ÷ the quantity only when exact in 6 decimals, with the fewest from 2", () => {
@@ -2728,7 +2746,14 @@ describe("what toUbl writes", () => {
 
   test("without validation-only mode a missing seller country is refused", () => {
     const r = refused(doc("validation-only-no-country"));
-    expect(rules(r)).toEqual(["ibt-034:seller_address_missing", "ibt-040:missing_term"]);
+    expect(refusalsOf(r)).toEqual([
+      ["ibr-081", "seller_address_missing", ["/supplier/endpoint", "/supplier/tax_id"]],
+      ["ibr-009", "missing_term", ["/supplier/address/country"]],
+    ]);
+    expect(r.refusals.map((x) => x.message)).toEqual([
+      "No ABN or NZBN for the seller's electronic address (ibt-034)",
+      "The seller country (ibt-040) is missing and can't be derived",
+    ]);
   });
 
   test("isIgnorableFailure matches the rule, and the location prefix when there is one", () => {
@@ -2949,7 +2974,7 @@ describe("base quantity (ibt-149, ibt-150)", () => {
         line0(d).base_quantity = "100";
       }),
     );
-    expect(rules(bad)).toEqual(["ibt-129:missing_term"]);
+    expect(rules(bad)).toEqual(["ibr-022:missing_term"]);
   });
 
   test("a base quantity that isn't a decimal is refused", () => {
@@ -3124,8 +3149,7 @@ describe("the rule that fires: renamed rules, row sums, blank strings and remove
       ["aligned-ibrp-s-08-aunz", "arithmetic", ["/taxes/0/base", "/lines"]],
       ["aligned-ibrp-s-08-aunz", "arithmetic", ["/taxes/1/base", "/lines"]],
     ]);
-    // Two codes of one rate, a row each: s-08 sums the rate's items, so each
-    // row's base is short of the rate's 150.00.
+    // Two codes of one rate, a row each: merged into one row (see below).
     const twoCodes = (taxes: { code: string; base: string; amount: string }[]) =>
       figuresDoc(
         [
@@ -3139,18 +3163,15 @@ describe("the rule that fires: renamed rules, row sums, blank strings and remove
         },
       );
     expect(
-      refusalsOf(
-        refused(
+      rowsOf(
+        ok(
           twoCodes([
             { code: "S10", base: "100.00", amount: "10.00" },
             { code: "S10B", base: "50.00", amount: "5.00" },
           ]),
         ),
       ),
-    ).toEqual([
-      ["aligned-ibrp-s-08-aunz", "arithmetic", ["/taxes/0/base", "/lines"]],
-      ["aligned-ibrp-s-08-aunz", "arithmetic", ["/taxes/1/base", "/lines"]],
-    ]);
+    ).toEqual(["S 150.00/15.00"]);
     // One row for the rate is its items' sums, whichever code it names.
     expect(rowsOf(ok(twoCodes([{ code: "S10", base: "150.00", amount: "15.00" }])))).toEqual([
       "S 150.00/15.00",
@@ -3163,17 +3184,20 @@ describe("the rule that fires: renamed rules, row sums, blank strings and remove
         refused(doc("payment", (d) => (((d.lines as Line[])[0] as Line).tax.code = blank))),
       ),
     ).toEqual([["ibt-151", "missing_term", ["/lines/0/tax/code"]]]);
-    expect(
-      refusalsOf(
-        refused(
-          doc("allowances-charges", (d) => {
-            for (const ac of d.allowances_charges ?? []) if (ac.tax) ac.tax.code = blank;
-          }),
-        ),
-      ),
-    ).toEqual([
-      ["ibt-095", "missing_term", ["/allowances_charges/0/tax/code"]],
-      ["ibt-102", "missing_term", ["/allowances_charges/1/tax/code"]],
+    const acs = refused(
+      doc("allowances-charges", (d) => {
+        for (const ac of d.allowances_charges ?? []) if (ac.tax) ac.tax.code = blank;
+      }),
+    );
+    // A document allowance or charge with no category: aligned-ibrp-032-aunz
+    // or -037-aunz fires, and the message names the code's term.
+    expect(acs.refusals.map((x) => x.message)).toEqual([
+      "The value at /allowances_charges/0/tax/code (ibt-095) is blank",
+      "The value at /allowances_charges/1/tax/code (ibt-102) is blank",
+    ]);
+    expect(refusalsOf(acs)).toEqual([
+      ["aligned-ibrp-032-aunz", "missing_term", ["/allowances_charges/0/tax/code"]],
+      ["aligned-ibrp-037-aunz", "missing_term", ["/allowances_charges/1/tax/code"]],
     ]);
     expect(
       refusalsOf(refused(doc("payment", (d) => ((d.taxes?.[0] as { code: string }).code = blank)))),
@@ -3210,7 +3234,7 @@ describe("the rule that fires: renamed rules, row sums, blank strings and remove
         ["ibt-002", "missing_term", ["/issue_date"]],
       ]);
       expect(at((d) => ((d.supplier as { name: string }).name = blank))).toEqual([
-        ["ibt-027", "missing_term", ["/supplier/name"]],
+        ["ibr-006", "missing_term", ["/supplier/name"]],
       ]);
       expect(at((d) => ((d.buyer as { name: string }).name = blank))).toEqual([
         ["ibr-007", "buyer_name_missing", ["/buyer/name"]],
@@ -3539,6 +3563,526 @@ describe("the rule that fires: renamed rules, row sums, blank strings and remove
         "arithmetic",
         ["/lines/0/total", "/lines/0/tax/amount", "/lines/0/quantity", "/lines/0/unit_price"],
       ],
+    ]);
+  });
+});
+
+describe("one rate's codes merged; the rules that fire", () => {
+  /** S10 and S10c, both standard at 10%: a ledger's two codes for one rate. */
+  const S10C: TaxCode = { id: "S10c", category: "GST", rate: "standard", percent: "10" };
+  type Row = { code: string; base: string; amount: string };
+  const ROWS: Row[] = [
+    { code: "S10", base: "100.00", amount: "10.00" },
+    { code: "S10c", base: "50.00", amount: "5.00" },
+  ];
+  /** A line at S10 (100.00) and one at S10c (50.00), with these rows. */
+  const twoCodes = (rows: Row[] = ROWS, change: (d: BookkeeDocument) => void = () => {}) =>
+    figuresDoc(
+      [
+        { net: "100.00", gst: "10.00" },
+        { net: "50.00", gst: "5.00", code: "S10c" },
+      ],
+      T("150.00", "15.00", "165.00"),
+      (d) => {
+        d.tax_codes.push(structuredClone(S10C));
+        d.taxes = structuredClone(rows);
+        change(d);
+      },
+    );
+
+  test("two codes of one rate, a row each, are written as one row, their sums, recorded", () => {
+    const out = ok(twoCodes());
+    expect(rowsOf(out)).toEqual(["S 150.00/15.00"]);
+    expect(out.xml.match(/<cac:TaxSubtotal>/g)?.length).toBe(1);
+    const merged = out.report.derived.filter((x) => x.ibt === "ibt-116" || x.ibt === "ibt-117");
+    expect(merged).toEqual([
+      {
+        ibt: "ibt-116",
+        value: "150.00",
+        reason: "Tax codes S10, S10c are one rate: one row, the sum of their rows' taxable amounts",
+        pointer: "/taxes/0/base",
+      },
+      {
+        ibt: "ibt-117",
+        value: "15.00",
+        reason: "Tax codes S10, S10c are one rate: one row, the sum of their rows' GST",
+        pointer: "/taxes/0/amount",
+      },
+    ]);
+    // At the first row's position: before a later row of another rate.
+    const mixed = ok(
+      figuresDoc(
+        [
+          { net: "100.00", gst: "10.00" },
+          { net: "20.00", gst: "0.00", code: "Z" },
+          { net: "50.00", gst: "5.00", code: "S10c" },
+        ],
+        T("170.00", "15.00", "185.00"),
+        (d) => {
+          d.tax_codes.push(structuredClone(S10C));
+          d.taxes = [
+            { code: "S10", base: "100.00", amount: "10.00" },
+            { code: "Z", base: "20.00", amount: "0.00" },
+            { code: "S10c", base: "50.00", amount: "5.00" },
+          ];
+        },
+      ),
+    );
+    expect(rowsOf(mixed)).toEqual(["S 150.00/15.00", "Z 20.00/0.00"]);
+  });
+
+  test("the merged document reads back as one code a rate, and is written again", () => {
+    const out = ok(twoCodes());
+    const back = toJson(out.xml).document;
+    expect(back.tax_codes.map((c) => c.id)).toEqual(["S10"]);
+    expect(back.lines?.map((l) => l.tax.code)).toEqual(["S10", "S10"]);
+    expect(back.taxes).toEqual([{ code: "S10", base: "150.00", amount: "15.00" }]);
+    const again = ok(back);
+    expect(rowsOf(again)).toEqual(["S 150.00/15.00"]);
+    expect(again.report.derived.filter((x) => x.ibt === "ibt-116")).toEqual([]);
+  });
+
+  test("each code's row is first its own items' sums: off, it is refused at that code's items", () => {
+    const base = refused(
+      twoCodes([
+        { code: "S10", base: "100.50", amount: "10.00" },
+        { code: "S10c", base: "49.50", amount: "5.00" },
+      ]),
+    );
+    // The rows sum to the rate's 150.00, so no rate-wide check fires.
+    expect(refusalsOf(base)).toEqual([
+      ["ibt-116", "arithmetic", ["/taxes/0/base", "/lines/0"]],
+      ["ibt-116", "arithmetic", ["/taxes/1/base", "/lines/1"]],
+    ]);
+    expect(base.refusals.map((x) => x.message)).toEqual([
+      "Tax breakdown 1's taxable amount is 100.50; the nets of the items at tax code S10, less allowances and plus charges, sum to 100.00",
+      "Tax breakdown 2's taxable amount is 49.50; the nets of the items at tax code S10c, less allowances and plus charges, sum to 50.00",
+    ]);
+    const gst = refused(
+      twoCodes([
+        { code: "S10", base: "100.00", amount: "10.01" },
+        { code: "S10c", base: "50.00", amount: "4.99" },
+      ]),
+    );
+    expect(refusalsOf(gst)).toEqual([
+      ["ibt-117", "arithmetic", ["/taxes/0/amount", "/lines/0"]],
+      ["ibt-117", "arithmetic", ["/taxes/1/amount", "/lines/1"]],
+    ]);
+    expect(gst.refusals[0]?.message).toBe(
+      "Tax breakdown 1's GST is 10.01; the GST of the items at tax code S10, less allowances and plus charges, sums to 10.00",
+    );
+  });
+
+  test("the PINT row rules run on the merged row, naming each row merged into it", () => {
+    // S10's row 10.00 short: its own check, then s-08 on the merged 140.00.
+    const r = refused(
+      twoCodes([
+        { code: "S10", base: "90.00", amount: "10.00" },
+        { code: "S10c", base: "50.00", amount: "5.00" },
+      ]),
+    );
+    expect(refusalsOf(r)).toEqual([
+      ["ibt-116", "arithmetic", ["/taxes/0/base", "/lines/0"]],
+      ["aligned-ibrp-s-08-aunz", "arithmetic", ["/taxes/0/base", "/taxes/1/base", "/lines"]],
+    ]);
+    expect(r.refusals[1]?.message).toBe("/taxes/0/base is 140.00; the formula gives 150.00");
+    // GST off by more than 1.00 at the merged row: 051 and s-09, at both rows.
+    const g = refused(
+      twoCodes(
+        [
+          { code: "S10", base: "100.00", amount: "12.00" },
+          { code: "S10c", base: "50.00", amount: "5.00" },
+        ],
+        (d) => (d.totals = T("150.00", "17.00", "167.00")),
+      ),
+    );
+    expect(refusalsOf(g)).toEqual([
+      ["ibt-117", "arithmetic", ["/taxes/0/amount", "/lines/0"]],
+      [
+        "aligned-ibrp-051-aunz",
+        "arithmetic",
+        ["/taxes/0/amount", "/taxes/1/amount", "/taxes/0/base", "/taxes/1/base"],
+      ],
+      [
+        "aligned-ibrp-s-09-aunz",
+        "arithmetic",
+        ["/taxes/0/amount", "/taxes/1/amount", "/taxes/0/base", "/taxes/1/base"],
+      ],
+    ]);
+  });
+
+  test("the -01 rules count merged rows once; two rows for one code are not merged", () => {
+    // Two Z codes, a row each: one Z row, no z-01.
+    const zeros = (codes: string[], rows: Row[]) =>
+      figuresDoc(
+        codes.map((code) => ({ net: "25.00", gst: "0.00", code })),
+        T("50.00", "0.00", "50.00"),
+        (d) => {
+          d.tax_codes.push({ id: "Z2", category: "GST", rate: "free", percent: "0" });
+          d.taxes = rows;
+        },
+      );
+    const z = ok(
+      zeros(
+        ["Z", "Z2"],
+        [
+          { code: "Z", base: "25.00", amount: "0.00" },
+          { code: "Z2", base: "25.00", amount: "0.00" },
+        ],
+      ),
+    );
+    expect(rowsOf(z)).toEqual(["Z 50.00/0.00"]);
+    // One Z code printed twice: z-01, as before.
+    expect(
+      refusalsOf(
+        refused(
+          zeros(
+            ["Z", "Z"],
+            [
+              { code: "Z", base: "25.00", amount: "0.00" },
+              { code: "Z", base: "25.00", amount: "0.00" },
+            ],
+          ),
+        ),
+      ),
+    ).toEqual([
+      ["aligned-ibrp-z-01-aunz", "invalid_value", ["/taxes/0", "/taxes/1"]],
+      // Each row, unmerged, is half the category's items: z-08 is exact.
+      ["aligned-ibrp-z-08-aunz", "arithmetic", ["/taxes/0/base", "/lines"]],
+      ["aligned-ibrp-z-08-aunz", "arithmetic", ["/taxes/1/base", "/lines"]],
+    ]);
+    // One S code printed twice: ibt-118, as before.
+    expect(
+      rules(
+        refused(
+          twoCodes([
+            { code: "S10", base: "50.00", amount: "5.00" },
+            { code: "S10", base: "50.00", amount: "5.00" },
+            { code: "S10c", base: "50.00", amount: "5.00" },
+          ]),
+        ),
+      )[0],
+    ).toBe("ibt-118:invalid_value");
+  });
+
+  test("beside a row whose code or percent can't be read, no row-sum check or row rule is reported", () => {
+    // Row 1 is 10.00 short; row 2's code is unknown or blank.
+    for (const code of ["NOPE", "", " "]) {
+      const r = refused(
+        twoCodes(
+          [
+            { code: "S10", base: "90.00", amount: "10.00" },
+            { code: "S10c", base: "50.00", amount: "5.00" },
+          ],
+          (d) => ((d.taxes?.[1] as { code: string }).code = code),
+        ),
+      );
+      expect(r.refusals.map((x) => x.rule)).toEqual(["ibt-118"]);
+    }
+    // S10c's percent isn't a decimal: which codes are one rate isn't known.
+    const percent = refused(
+      twoCodes(
+        [
+          { code: "S10", base: "90.00", amount: "10.00" },
+          { code: "S10c", base: "50.00", amount: "5.00" },
+        ],
+        (d) => ((d.tax_codes[6] as TaxCode).percent = "x"),
+      ),
+    );
+    expect(refusalsOf(percent)).toEqual([["decimal", "not_a_decimal", ["/tax_codes/6/percent"]]]);
+  });
+
+  test("s-08 passes an S row within 1.00 of its rate's document charges less allowances", () => {
+    const withCharge = (base: string) =>
+      figuresDoc([{ net: "100.00", gst: "10.00" }], {}, (d) => {
+        d.allowances_charges = [acOf("charge", { net: "20.00", gst: "2.00" })];
+        d.taxes = [{ code: "S10", base, amount: "12.00" }];
+        d.totals = { ...T("120.00", "12.00", "132.00"), charges: "20.00" };
+      });
+    // 20.00 is the charges: s-08's other branch holds. 051, s-09 and the
+    // row sum (ibt-116) still fire.
+    expect(refusalsOf(refused(withCharge("20.00")))).toEqual([
+      ["aligned-ibrp-051-aunz", "arithmetic", ["/taxes/0/amount", "/taxes/0/base"]],
+      ["aligned-ibrp-s-09-aunz", "arithmetic", ["/taxes/0/amount", "/taxes/0/base"]],
+      ["ibt-116", "arithmetic", ["/taxes/0/base", "/lines/0", "/allowances_charges/0"]],
+    ]);
+    // 18.00 is more than 1.00 from both: s-08 fires.
+    expect(rules(refused(withCharge("18.00")))).toContain("aligned-ibrp-s-08-aunz:arithmetic");
+    // With no document allowance or charge, a base of 0.00 isn't within it.
+    expect(
+      rules(
+        refused(
+          figuresDoc([{ net: "100.00", gst: "10.00" }], T("100.00", "10.00", "110.00"), (d) => {
+            d.taxes = [{ code: "S10", base: "0.50", amount: "10.00" }];
+          }),
+        ),
+      ),
+    ).toContain("aligned-ibrp-s-08-aunz:arithmetic");
+  });
+
+  test("a standard-rated code with no percent, used, with no row for it: 048 at its percent, once a code", () => {
+    const r = refused(
+      figuresDoc(
+        [
+          { net: "10.00", gst: "1.00", code: "SX" },
+          { net: "10.00", gst: "1.00", code: "SX" },
+          { net: "10.00", gst: "1.00", code: "SY" },
+        ],
+        T("30.00", "3.00", "33.00"),
+        (d) =>
+          d.tax_codes.push(
+            { id: "SX", category: "GST", rate: "standard" },
+            { id: "SY", category: "GST", rate: "standard" },
+          ),
+      ),
+    );
+    expect(refusalsOf(r)).toEqual([
+      ["aligned-ibrp-s-05-aunz", "missing_term", ["/tax_codes/6/percent"]],
+      ["aligned-ibrp-s-05-aunz", "missing_term", ["/tax_codes/7/percent"]],
+      ["aligned-ibrp-048-aunz", "missing_term", ["/tax_codes/6/percent"]],
+      ["aligned-ibrp-048-aunz", "missing_term", ["/tax_codes/7/percent"]],
+    ]);
+    expect(r.refusals[2]?.message).toBe(
+      "The rate of the tax breakdown row for tax code SX (ibt-119) is missing and can't be derived",
+    );
+    // A printed row for the code: 048 at its percent, from the row, as before.
+    const printed = refused(
+      figuresDoc([{ net: "10.00", gst: "1.00", code: "SX" }], T("10.00", "1.00", "11.00"), (d) => {
+        d.tax_codes.push({ id: "SX", category: "GST", rate: "standard" });
+        d.taxes = [{ code: "SX", base: "10.00", amount: "1.00" }];
+      }),
+    );
+    const at048 = printed.refusals.filter((x) => x.rule === "aligned-ibrp-048-aunz");
+    expect(at048.map((x) => [x.pointers, x.message])).toEqual([
+      [
+        ["/tax_codes/6/percent"],
+        "Tax breakdown 1's rate (ibt-119) is missing and can't be derived",
+      ],
+    ]);
+  });
+
+  test("an item with a net of 0.00 and a GST that isn't 0.00 is refused under its rate term", () => {
+    const one = (f: Figures, totals: Totals) => refused(figuresDoc([f], totals));
+    for (const gst of ["0.01", "-0.01"]) {
+      const r = one({ net: "0.00", gst }, T("0.00", gst, gst));
+      expect(refusalsOf(r)).toEqual([["ibt-152", "arithmetic", ["/lines/0/tax/amount"]]]);
+      expect(r.refusals[0]?.message).toBe(
+        `Line 1's GST is ${gst}: its net is 0.00, and its GST has the net's sign or is 0.00 (with a net of 0.00, it is 0.00)`,
+      );
+    }
+    // From its net and total: at both.
+    const byTotal = one({ net: "0.00", total: "0.01" }, T("0.00", "0.01", "0.01"));
+    expect(refusalsOf(byTotal)).toEqual([
+      ["ibt-152", "arithmetic", ["/lines/0/net", "/lines/0/total"]],
+    ]);
+    expect(byTotal.refusals[0]?.message).toBe(
+      "Line 1's GST is 0.01, its total less its net: its net is 0.00, and its GST has the net's sign or is 0.00 (with a net of 0.00, it is 0.00)",
+    );
+    // A document allowance and charge: their rate terms.
+    const acs = refused(
+      figuresDoc([{ net: "100.00", gst: "10.00" }], {}, (d) => {
+        d.allowances_charges = [
+          acOf("allowance", { net: "0.00", gst: "-0.01" }),
+          acOf("charge", { net: "0.00", gst: "0.01" }),
+        ];
+        d.totals = { ...T("100.00", "10.02", "110.02"), allowances: "0.00", charges: "0.00" };
+      }),
+    );
+    expect(refusalsOf(acs)).toEqual([
+      ["ibt-096", "arithmetic", ["/allowances_charges/0/tax/amount"]],
+      ["ibt-103", "arithmetic", ["/allowances_charges/1/tax/amount"]],
+    ]);
+    // A GST of 0.00 on a net of 0.00 passes.
+    ok(figuresDoc([{ net: "0.00", gst: "0.00" }], T("0.00", "0.00", "0.00")));
+  });
+
+  test("removed options given together are refused once each, in order", () => {
+    const r = refused(doc("payment"), {
+      ...TARGET,
+      ownAbn: "x",
+      ownName: "y",
+      id: "z",
+    } as ToUblOptions);
+    expect(refusalsOf(r)).toEqual([
+      ["options", "invalid_value", []],
+      ["options", "invalid_value", []],
+      ["options", "invalid_value", []],
+    ]);
+    expect(r.refusals.map((x) => x.message)).toEqual(
+      ["ownAbn", "ownName", "id"].map(
+        (o) => `The ${o} option was removed in Bookkee 0.3: the document gives every term itself`,
+      ),
+    );
+  });
+
+  test("an NZ buyer's NZBN: from its tax id too, and written as its 13 digits", () => {
+    const fromTaxId = ok(
+      doc("payment", (d) => {
+        d.buyer = {
+          name: "Totara Supplies Limited",
+          tax_id: { scheme: "NZ:NZBN", value: "9429041234563" },
+        };
+      }),
+    );
+    expect(derivedOf(fromTaxId, "ibt-049")).toEqual(["/buyer/endpoint=0088:9429041234563"]);
+    expect(fromTaxId.report.derived.find((x) => x.ibt === "ibt-049")?.reason).toBe(
+      "Buyer electronic address from the buyer's NZBN",
+    );
+    expect(fromTaxId.xml).toContain(
+      '<cbc:EndpointID schemeID="0088">9429041234563</cbc:EndpointID>',
+    );
+    const spaced = ok(
+      doc("payment", (d) => {
+        d.buyer = {
+          name: "Totara Supplies Limited",
+          identifiers: [{ scheme: "NZ:NZBN", value: " 9429 0412 34563 " }],
+        };
+      }),
+    );
+    expect(derivedOf(spaced, "ibt-049")).toEqual(["/buyer/endpoint=0088:9429041234563"]);
+    expect(spaced.xml).toContain('<cbc:EndpointID schemeID="0088">9429041234563</cbc:EndpointID>');
+    expect(spaced.xml).toMatch(
+      /<cac:PartyIdentification>\s*<cbc:ID schemeID="0088">9429041234563<\/cbc:ID>/,
+    );
+    expect(spaced.xml).not.toContain("9429 0412");
+  });
+
+  test("a wallet's blank text or payment reference is read as absent", () => {
+    const means = (xml: string) => /<cac:PaymentMeans>[\s\S]*?<\/cac:PaymentMeans>/.exec(xml)?.[0];
+    const notWritten = (r: ToUblResult) =>
+      r.report.warnings.filter((w) => w.code === "W_NOT_WRITTEN").map((w) => w.pointer);
+    for (const blank of ["", "  "]) {
+      const text = ok(doc("wallet", (d) => ((d.payment?.means?.[0] as PaymentMeans).text = blank)));
+      expect(means(text.xml)).toContain('<cbc:PaymentMeansCode name="USDC on ethereum">ZZZ<');
+      expect(derivedOf(text, "ibt-082")).toEqual(["/payment/means/0/text=USDC on ethereum"]);
+      expect(notWritten(text)).toEqual(["/payment/means/0/wallet/chain_id"]);
+      const reference = ok(
+        doc("wallet", (d) => ((d.payment as { reference?: string }).reference = blank)),
+      );
+      expect(means(reference.xml)).toContain("<cbc:PaymentID>INV-1008</cbc:PaymentID>");
+      expect(derivedOf(reference, "ibt-083")).toEqual(["/payment/means/0/wallet/memo=INV-1008"]);
+      expect(notWritten(reference)).toEqual(["/payment/means/0/wallet/chain_id"]);
+    }
+  });
+
+  test("each renamed rule: its rule, reason and pointers, and its term in the message", () => {
+    const one = (r: Refusal) => {
+      expect(r.refusals.length).toBe(1);
+      const [x] = r.refusals;
+      return [x?.rule, x?.reason, x?.pointers, x?.message];
+    };
+    const term = (ibt: string) => expect.stringContaining(`(${ibt})`);
+    expect(one(refused(doc("payment", (d) => delete d.supplier?.name)))).toEqual([
+      "ibr-006",
+      "missing_term",
+      ["/supplier/name"],
+      term("ibt-027"),
+    ]);
+    expect(one(refused(doc("payment", (d) => (d.type = "other"))))).toEqual([
+      "ibr-004",
+      "missing_term",
+      ["/type"],
+      term("ibt-003"),
+    ]);
+    expect(
+      one(
+        refused(
+          doc("payment", (d) => {
+            delete d.supplier?.endpoint;
+            delete d.supplier?.tax_id;
+            delete d.supplier?.identifiers;
+          }),
+        ),
+      ),
+    ).toEqual([
+      "ibr-081",
+      "seller_address_missing",
+      ["/supplier/endpoint", "/supplier/tax_id"],
+      term("ibt-034"),
+    ]);
+    expect(
+      one(
+        refused(
+          doc("payment", (d) => {
+            d.supplier = {
+              name: "Somebody",
+              endpoint: { scheme: "9925", value: "BE0123456789" },
+            };
+          }),
+        ),
+      ),
+    ).toEqual(["ibr-009", "missing_term", ["/supplier/address/country"], term("ibt-040")]);
+    expect(
+      one(
+        refused(
+          doc("payment", (d) => {
+            d.buyer = { name: "Somebody", endpoint: { scheme: "9925", value: "BE0123456789" } };
+          }),
+        ),
+      ),
+    ).toEqual(["ibr-010", "missing_term", ["/buyer/address/country"], term("ibt-055")]);
+    expect(one(refused(doc("payment", (d) => drop(d.totals, "net"))))).toEqual([
+      "ibr-013",
+      "missing_term",
+      ["/totals/net"],
+      term("ibt-109"),
+    ]);
+    expect(one(refused(doc("payment", (d) => drop(d.totals, "total"))))).toEqual([
+      "ibr-014",
+      "missing_term",
+      ["/totals/total"],
+      term("ibt-112"),
+    ]);
+    expect(one(refused(doc("payment", (d) => drop(d.totals, "tax"))))).toEqual([
+      "ibt-110",
+      "missing_term",
+      ["/totals/tax"],
+      term("ibt-110"),
+    ]);
+    expect(one(refused(doc("payment", (d) => delete d.lines?.[0]?.quantity)))).toEqual([
+      "ibr-022",
+      "missing_term",
+      ["/lines/0/quantity"],
+      term("ibt-129"),
+    ]);
+    // A blank code: on a document allowance or charge, 032 or 037; on a line
+    // or row, the code's term.
+    const blank = refused(
+      doc("allowances-charges", (d) => {
+        for (const ac of d.allowances_charges ?? []) if (ac.tax) ac.tax.code = "";
+        ((d.lines as Line[])[0] as Line).tax.code = "";
+        (d.taxes?.[0] as { code: string }).code = "";
+      }),
+    );
+    expect(blank.refusals.map((x) => [x.rule, x.reason, x.pointers])).toEqual([
+      ["ibt-151", "missing_term", ["/lines/0/tax/code"]],
+      ["aligned-ibrp-032-aunz", "missing_term", ["/allowances_charges/0/tax/code"]],
+      ["aligned-ibrp-037-aunz", "missing_term", ["/allowances_charges/1/tax/code"]],
+      ["ibt-118", "missing_term", ["/taxes/0/code"]],
+    ]);
+    // An item with no net, giving one other figure: the net's term.
+    const nets = refused(
+      figuresDoc([{ total: "110.00" }], {}, (d) => {
+        d.allowances_charges = [
+          acOf("allowance", { gst: "1.00" }),
+          acOf("charge", { total: "5.50" }),
+        ];
+        d.totals = T("100.00", "10.00", "110.00");
+      }),
+    );
+    expect(nets.refusals.map((x) => [x.rule, x.reason, x.pointers])).toEqual([
+      ["ibt-131", "missing_term", ["/lines/0/net", "/lines/0/tax/amount"]],
+      ["ibt-092", "missing_term", ["/allowances_charges/0/amount", "/allowances_charges/0/total"]],
+      [
+        "ibt-099",
+        "missing_term",
+        ["/allowances_charges/1/amount", "/allowances_charges/1/tax/amount"],
+      ],
+    ]);
+    expect(nets.refusals.map((x) => /\((ibt-\d+)\)/.exec(x.message)?.[1])).toEqual([
+      "ibt-131",
+      "ibt-092",
+      "ibt-099",
     ]);
   });
 });
