@@ -480,15 +480,123 @@ describe("issue #42: refused where PINT A-NZ fails", () => {
     expectFires(edit(xml, /(<cac:TaxSubtotal>[\s\S]*?)<cbc:Percent>0<\/cbc:Percent>/, "$1"), [
       "aligned-ibrp-048-aunz",
     ]);
-    // An O row given a percent is written without it, and passes.
+    // An O row given a percent of 0 is written without it, recorded, and
+    // passes; any other percent is refused under 051, which it would fail.
     const O = { category: "GST", rate: "out_of_scope" } as const;
-    const o = written(
+    const oRow = (percent: string) =>
       invoice([line("1000.00", O)], [], totals, [
-        { ...O, percent: "10", base: "1000.00", amount: "0.00" },
+        { ...O, percent, base: "1000.00", amount: "0.00" },
+      ]);
+    const r0 = toUbl(oRow("0"), TARGET);
+    if (!r0.ok) throw new Error(JSON.stringify(r0.refusals));
+    expect(r0.xml).not.toContain("<cbc:Percent>");
+    expect(
+      r0.report.derived
+        .filter((x) => x.pointer === "/taxes/0/percent")
+        .map((x) => [x.ibt, x.value]),
+    ).toEqual([["ibt-119", ""]]);
+    expectPasses(r0.xml);
+    const r10 = toUbl(oRow("10"), TARGET);
+    expect(r10.ok ? [] : r10.refusals.map((x) => [x.rule, x.pointers])).toEqual([
+      ["aligned-ibrp-051-aunz", ["/taxes/0/percent"]],
+    ]);
+    expectFires(
+      edit(
+        r0.xml,
+        /(<cac:TaxSubtotal>[\s\S]*?<cbc:ID>O<\/cbc:ID>)/,
+        "$1<cbc:Percent>10</cbc:Percent>",
+      ),
+      ["aligned-ibrp-051-aunz"],
+    );
+  });
+
+  test("O lines beside a printed Z, E or G row that no item uses (aligned-ibrp-o-11-aunz)", () => {
+    const O = { category: "GST", rate: "out_of_scope" } as const;
+    const totals = { net: "1000.00", tax: "0.00", total: "1000.00", due: "1000.00" };
+    const oRow = { ...O, base: "1000.00", amount: "0.00" };
+    for (const rate of ["free", "input_taxed", "export"] as const) {
+      const r = toUbl(
+        invoice([line("1000.00", O)], [], totals, [
+          oRow,
+          { category: "GST", rate, percent: "0", base: "0.00", amount: "0.00" },
+        ]),
+        TARGET,
+      );
+      expect(r.ok ? [] : r.refusals.map((x) => [x.rule, x.pointers])).toEqual([
+        ["aligned-ibrp-o-11-aunz", ["/lines/0/tax", "/taxes/1"]],
+      ]);
+    }
+    const xml = written(invoice([line("1000.00", O)], [], totals, [oRow]));
+    expectPasses(xml);
+    expectFires(
+      edit(
+        xml,
+        /(<\/cac:TaxSubtotal>)/,
+        '$1<cac:TaxSubtotal><cbc:TaxableAmount currencyID="AUD">0.00</cbc:TaxableAmount><cbc:TaxAmount currencyID="AUD">0.00</cbc:TaxAmount><cac:TaxCategory><cbc:ID>Z</cbc:ID><cbc:Percent>0</cbc:Percent><cac:TaxScheme><cbc:ID>GST</cbc:ID></cac:TaxScheme></cac:TaxCategory></cac:TaxSubtotal>',
+      ),
+      ["aligned-ibrp-o-11-aunz"],
+    );
+  });
+
+  test("each category's rows in the breakdown (aligned-ibrp-s-01-aunz, -z-01-aunz)", () => {
+    const Z0 = { category: "GST", rate: "free", percent: "0" } as const;
+    const zRow = (base: string) => ({ ...Z0, base, amount: "0.00" });
+    const totals = { net: "100.00", tax: "0.00", total: "100.00", due: "100.00" };
+    // Two Z rows: one is allowed.
+    const r = toUbl(
+      invoice([line("100.00", Z0)], [], totals, [zRow("100.00"), zRow("0.00")]),
+      TARGET,
+    );
+    expect(r.ok ? [] : r.refusals.map((x) => x.rule)).toContain("aligned-ibrp-z-01-aunz");
+    const one = written(invoice([line("100.00", Z0)], [], totals, [zRow("100.00")]));
+    expectPasses(one);
+    const subtotal = /<cac:TaxSubtotal>[\s\S]*?<\/cac:TaxSubtotal>/.exec(one)?.[0] as string;
+    expectFires(edit(one, /(<\/cac:TaxSubtotal>)/, `$1${subtotal.replace(">100.00<", ">0.00<")}`), [
+      "aligned-ibrp-z-01-aunz",
+    ]);
+    // An S line with only a Z row printed and no GST total: the S row is
+    // asked for (ibg-23), and s-01 is named.
+    const sz = [line("100.00"), line("100.00", Z0)];
+    expect(refusedRules(invoice(sz, [], {}, [zRow("100.00")]))).toEqual([
+      "ibg-23",
+      "aligned-ibrp-s-01-aunz",
+    ]);
+    const both = written(
+      invoice(sz, [], { net: "200.00", tax: "10.00", total: "210.00", due: "210.00" }, [
+        zRow("100.00"),
       ]),
     );
-    expect(o).not.toContain("<cbc:Percent>");
-    expectPasses(o);
+    expectPasses(both);
+    expectFires(
+      edit(
+        both,
+        /<cac:TaxSubtotal>(?:(?!<\/cac:TaxSubtotal>)[\s\S])*?<cbc:ID>S<\/cbc:ID>[\s\S]*?<\/cac:TaxSubtotal>/,
+        "",
+      ),
+      ["aligned-ibrp-s-01-aunz"],
+    );
+  });
+
+  test("an O line given a rate: 0 is left out and recorded; any other fails aligned-ibrp-o-05-aunz", () => {
+    const totals = { net: "1000.00", tax: "0.00", total: "1000.00", due: "1000.00" };
+    const O = (percent: string) => ({ category: "GST", rate: "out_of_scope", percent }) as const;
+    const r0 = toUbl(invoice([line("1000.00", O("0"))], [], totals), TARGET);
+    if (!r0.ok) throw new Error(JSON.stringify(r0.refusals));
+    expect(r0.report.derived.find((x) => x.pointer === "/lines/0/tax/percent")?.ibt).toBe(
+      "ibt-152",
+    );
+    expectPasses(r0.xml);
+    expect(refusedRules(invoice([line("1000.00", O("10"))], [], totals))).toEqual([
+      "aligned-ibrp-o-05-aunz",
+    ]);
+    expectFires(
+      edit(
+        r0.xml,
+        /(<cac:ClassifiedTaxCategory>\s*<cbc:ID>O<\/cbc:ID>)/,
+        "$1<cbc:Percent>10</cbc:Percent>",
+      ),
+      ["aligned-ibrp-o-05-aunz"],
+    );
   });
 
   test("a printed O row that no item uses, beside standard-rated lines (aligned-ibrp-o-11 and -12)", () => {
@@ -554,20 +662,27 @@ describe("issue #42: refused where PINT A-NZ fails", () => {
     expectFires(withRow, ["aligned-ibrp-o-11-aunz", "aligned-ibrp-o-14-aunz"]);
   });
 
-  test("aligned-ibrp-051-aunz as the validator runs it: the rate rounded to a whole number, halves up", () => {
-    // A rate under 0.5% rounds to 0: the row's GST must then round to 0.
+  test("aligned-ibrp-051-aunz as the validator runs it, and aligned-ibrp-s-09-aunz beside it", () => {
+    // A rate under 0.5% rounds to 0 in 051: the row's GST must round to 0.
+    // s-09 has no such exception: within 1.00 of base × rate. At 1000.00 no
+    // GST meets both; at 100.00, 0.40 does.
     const low = { ...S10, percent: "0.4" };
-    const lowDoc = (gst: string, total: string) =>
-      invoice([line("1000.00", low)], [], { net: "1000.00", tax: gst, total, due: total });
-    expect(refusedRules(lowDoc("4.00", "1004.00"))).toEqual(["aligned-ibrp-051-aunz"]);
-    written(lowDoc("0.49", "1000.49"));
+    const lowDoc = (net: string, gst: string, total: string) =>
+      invoice([line(net, low)], [], { net, tax: gst, total, due: total });
+    expect(refusedRules(lowDoc("1000.00", "4.00", "1004.00"))).toEqual(["aligned-ibrp-051-aunz"]);
+    expect(refusedRules(lowDoc("1000.00", "0.49", "1000.49"))).toEqual(["aligned-ibrp-s-09-aunz"]);
+    expectPasses(written(lowDoc("100.00", "0.40", "100.40")));
     // At 10%, within 1.00 of round(base × rate) / 100.
     const ten = (gst: string, total: string) =>
       invoice([line("1000.00")], [], { net: "1000.00", tax: gst, total, due: total }, [
         { ...S10, base: "1000.00", amount: gst },
       ]);
     written(ten("101.00", "1101.00"));
-    expect(refusedRules(ten("101.01", "1101.01"))).toEqual(["aligned-ibrp-051-aunz"]);
+    // At a rate that rounds above 0, s-09 is 051's test: both fire.
+    expect(refusedRules(ten("101.01", "1101.01"))).toEqual([
+      "aligned-ibrp-051-aunz",
+      "aligned-ibrp-s-09-aunz",
+    ]);
     const xml = written(ten("100.00", "1100.00"));
     expectPasses(xml);
     const at = (rate: string, gst: string) =>
@@ -578,7 +693,8 @@ describe("issue #42: refused where PINT A-NZ fails", () => {
           `$1${gst}<`,
         );
     expectFires(at("0.4", "4.00"), ["aligned-ibrp-051-aunz"]);
-    expectFires(at("10", "101.01"), ["aligned-ibrp-051-aunz"]);
+    expectFires(at("10", "101.01"), ["aligned-ibrp-051-aunz", "aligned-ibrp-s-09-aunz"]);
+    expectFires(at("0.4", "0.49"), ["aligned-ibrp-s-09-aunz"]);
     if (READY) {
       for (const [target, failed] of Object.entries(failedRules(at("0.4", "0.49"))))
         expect({ target, fired: failed.includes("aligned-ibrp-051-aunz") }).toEqual({

@@ -42,7 +42,7 @@ export function categoryCode(tax: Tax | undefined): string | undefined {
 }
 
 function dec(value: string | undefined): Decimal | undefined {
-  return value === undefined ? undefined : (parseDecimal(value) ?? undefined);
+  return typeof value !== "string" ? undefined : (parseDecimal(value) ?? undefined);
 }
 
 /** XPath's round(): to the nearest whole number, halves toward +∞. */
@@ -235,6 +235,18 @@ export function checkArithmetic(
           expected ?? { units: 0n, scale: 2 },
           row.amount as string,
         );
+      }
+      // aligned-ibrp-s-09-aunz: a standard-rated row's GST within 1.00 of
+      // round(base × rate) / 100, with no exception for a rate under 0.5%.
+      if (code === "S" && percent !== undefined) {
+        const s09 = divide(xpathRound(multiply(abs(rowBase), percent)), HUNDRED, 2);
+        if (!within(abs(amount), s09, ONE))
+          fail(
+            "aligned-ibrp-s-09-aunz",
+            [`${pointer}/amount`, `${pointer}/base`],
+            s09,
+            row.amount as string,
+          );
       }
     }
   });

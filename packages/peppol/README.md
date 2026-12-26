@@ -168,21 +168,23 @@ Net and total alone give GST = total − net. Rounding is to the cent, half away
 - **Sums**: the line nets, less allowances and plus charges, equal the GST-exclusive total exactly (`ibr-co-13`); `ibr-co-10` to `ibr-co-16` are all exact.
 - **GST, rate by rate**: a rate's GST is fixed when every item at it gives or works out its GST (forms B and C), or its category has none; otherwise (any form A item) it is open.
   - A fixed rate's GST is the sum of its items' GST, less allowances and plus charges. A printed row's GST must equal it (ibt-117), and with no row printed for it the row is that sum, added after any printed rows; the GST total must equal the rows' sum exactly (`ibr-co-14`), at the items' GST, so a printed GST total that leaves an added row out is refused. Z, E, G and O have one row a category, as PINT sums them.
-  - An open rate's printed row is written as given, under PINT's own rules (`aligned-ibrp-051-aunz`, `-s-08-aunz`, and the zero categories' `-08` and `-09`). Beside printed rows, one open rate with none takes what a printed GST total leaves after the other rows; with no GST total, or more than one such rate, the document is refused as `ibg-23` (`missing_term`), asking for the row. With no rows printed and one open rate, its row's GST is the GST total less the fixed GST. With several, each is its taxable amount × rate rounded, and the GST total less the fixed GST must match their sum within a cent a rate. The cents go by largest rounding remainder, then the larger taxable amount, then order, never taking a row's GST to the other sign. Further off, the document is refused as `ibg-23` with `gst_split_unknown` at `/totals/tax`, asking for the breakdown rows.
+  - An open rate's printed row is written as given, under PINT's own rules (`aligned-ibrp-051-aunz`, `-s-08-aunz`, and the zero categories' `-08` and `-09`). Beside printed rows, one open rate with none takes what the GST total leaves after the other rows: the printed GST total, else the total less the GST-exclusive total. With neither a GST total nor a total, or more than one such rate, the document is refused as `ibg-23` (`missing_term`), asking for the row, beside each rule the would-be UBL fails (`ibr-co-14`, `aligned-ibrp-s-01-aunz`). With no rows printed and one open rate, its row's GST is the GST total less the fixed GST. With several, each is its taxable amount × rate rounded, and the GST total less the fixed GST must match their sum within a cent a rate. The cents go by largest rounding remainder, then the larger taxable amount, then order, never taking a row's GST to the other sign. Further off, the document is refused as `ibg-23` with `gst_split_unknown` at `/totals/tax`, asking for the breakdown rows.
   - A derived row more than PINT's 1.00 from its taxable amount × rate (`aligned-ibrp-051-aunz`), such as hundreds of items each a cent off, is refused at the items' GST and the GST total.
-- **Form C given with only the rate**: the worked-out nets may move by a cent an item at most to meet the GST-exclusive total, else the total less the GST, else the items' totals less the GST. The cents go by largest rounding remainder, then line order, and the item's GST moves the other way. A net never moves to 0.00, to the other sign, or past the item's GST-inclusive amount, and a moved item isn't held to the 0.01 above, which is for a given GST. Further off, the document is refused under each rule the unmoved nets would fail: ibt-116 for a printed row, `ibr-co-10` for a printed line total, else `ibr-co-13` for a printed GST-exclusive total, `ibr-co-15` for the total less the GST, `ibr-co-14` for the GST total. A cent is never placed where it would change a rate's GST sign. Nothing else moves.
+- **Form C given with only the rate**: the worked-out nets may move by a cent an item at most to meet the GST-exclusive total, else the total less the GST, else the items' totals less the GST. The cents go by largest rounding remainder, then line order, and the item's GST moves the other way. A net never moves to 0.00, to the other sign, or past the item's GST-inclusive amount, and a moved item isn't held to the 0.01 above, which is for a given GST. Further off, the document is refused under each rule the unmoved nets would fail: ibt-116 for a printed row; `ibr-co-10` when a printed line total isn't the line nets, and `ibr-co-13` when the GST-exclusive total isn't the line total less allowances plus charges; `ibr-co-15` for the total less the GST, `ibr-co-14` for the GST total. A cent is never placed where it would change a rate's GST sign. Nothing else moves.
 - **Missing totals** are the exact sums: the GST-exclusive total is the line nets less allowances plus charges, else the total less the GST. The GST total is the printed rows' sum, else the total less the GST-exclusive total (printed, or the exact sum of the items), else the lines' GST when every rate is fixed, else the fixed GST plus each open rate's taxable amount × rate. The total is the net plus the GST. A printed amount due is never rewritten when the total was worked out: one that differs is refused (`ibr-co-16`). No rounding amount (ibt-114) is ever derived; a printed one (cash rounding) is kept.
 
 - **PINT A-NZ's own rules** for what `toUbl` writes:
   - an allowance or charge amount is its base × percent ÷ 100 within 0.02, when both are given (`aligned-ibrp-054`, allowances; `aligned-ibrp-055`, charges), and the base and percent are given both or neither (`-057`, `-058`);
   - a standard-rated item has a rate above 0 (`aligned-ibrp-s-05-aunz` for lines, `-06` for allowances, `-07` for charges), and a Z, E or G item a rate of 0 (`aligned-ibrp-z-05-aunz` to `-07`, and the E and G rules);
   - each printed row has a rate, except in category O, whose rate is never written (`aligned-ibrp-048-aunz`);
-  - each row's GST meets `aligned-ibrp-051-aunz` as the validator runs it: with the rate rounded to a whole number (halves up), a rate of 0 needs a GST that rounds to 0, and any other is within 1.00 of the taxable amount × rate;
+  - each row's GST meets `aligned-ibrp-051-aunz` as the validator runs it: with the rate rounded to a whole number (halves up), a rate of 0 needs a GST that rounds to 0, and any other is within 1.00 of the taxable amount × rate. A standard-rated row's GST is also within 1.00 of its taxable amount × rate (`aligned-ibrp-s-09-aunz`), with no exception for a rate under 0.5%;
+  - each category with items has its rows in a printed breakdown: at least one for S, exactly one for Z, E, G and O (`aligned-ibrp-s-01-aunz`, `-z-01-aunz`, and the E, G and O rules);
+  - a category O item or row has no rate: a rate of 0 is left out and recorded in `report.derived`; any other is refused (`aligned-ibrp-o-05-aunz` lines, `-06` allowances, `-07` charges, `aligned-ibrp-051-aunz` rows);
   - a printed standard-rated row has a line, allowance or charge at its rate (`aligned-ibrp-s-08-aunz`);
-  - a category O item or row can't be beside items in another category (`aligned-ibrp-o-11-aunz` to `-o-14-aunz`): an O document allowance or charge, an O row no item uses, or O lines beside a document allowance or charge in another category. O lines beside other lines are [#32](https://github.com/nexustech-au/peppol/issues/32);
+  - a category O item or row can't be beside items in another category (`aligned-ibrp-o-11-aunz` to `-o-14-aunz`): an O document allowance or charge, an O row no item uses, or O lines beside a document allowance or charge, or a printed row no item uses, in another category. O lines beside other lines are [#32](https://github.com/nexustech-au/peppol/issues/32);
   - a GST-inclusive item at −100% has no net, and is refused at its rate.
 
-A `tax` given as `null`, or a `null` breakdown row, is refused (`invalid_value`).
+A value outside the types is refused at its pointer with `invalid_value`, under the business term it belongs to, and never thrown on: `null` or a wrong type in place of a line, allowance, charge or breakdown row; a list given as something other than a list; a `tax` that isn't an object; a `tax.category`, `tax.rate`, `description`, `item.name`, `kind` or `reason` that isn't a string. A figure given as anything but a string is `not_a_decimal`. Nothing else is refused for the bad value alone, and a figure that isn't a decimal hides only the checks that use it.
 
 A refusal points at the printed figures it came from: a total that wasn't printed is replaced by those it was worked out from.
 
@@ -283,6 +285,14 @@ if (result.ok) {
 }
 ```
 
+`toUbl`'s warnings, in `report.warnings` on a written document and in `warnings` on a refusal:
+
+- `W_NOT_WRITTEN`: a field with no place in PINT A-NZ, or one left out for a reason the detail gives, such as the seller's GST registration on an all-O document.
+- `W_NO_PRECEDING`: a credit note with no preceding invoice reference (BG-3).
+- `W_ADDRESS_LINES`: more than three address lines; the rest are joined into the address line.
+- `W_UNIT_CODE`: a unit code this package doesn't know, written as given.
+- `W_UNMAPPED_NOT_PLACED`: an element or attribute kept from `toJson` that has no place in the output, or isn't well-formed.
+
 ## Read UBL: toJson
 
 ```ts
@@ -301,12 +311,16 @@ if (result.ok) {
 
 It is tolerant. It warns instead of failing:
 
-- `W_ARITH_TOTAL`: the totals don't add up, or a breakdown row fails its rule, which the detail names, with the same checks as `toUbl`: a Z, E, G or O row whose taxable amount isn't exactly its category's line nets (`aligned-ibrp-z-08-aunz`, and e-, g- and o-08), or whose GST isn't zero (`-09`); a standard-rated row more than 1.00 from its line nets, or whose rate no item uses (`aligned-ibrp-s-08-aunz`); a row with a rate whose GST fails `aligned-ibrp-051-aunz` as the validator runs it.
+- `W_ARITH_TOTAL`: the totals don't add up, or a breakdown row fails its rule, which the detail names, with the same checks as `toUbl`: a Z, E, G or O row whose taxable amount isn't exactly its category's line nets (`aligned-ibrp-z-08-aunz`, and e-, g- and o-08), or whose GST isn't zero (`-09`); a standard-rated row more than 1.00 from its line nets, or whose rate no item uses (`aligned-ibrp-s-08-aunz`); a row with a rate whose GST fails `aligned-ibrp-051-aunz` as the validator runs it, and a standard-rated row whose GST isn't within 1.00 of its taxable amount × rate (`aligned-ibrp-s-09-aunz`).
 - `W_ARITH_LINE`: a line net isn't quantity × price ÷ base quantity + charges − allowances, within 0.02 (aligned-ibrp-053).
 - `W_GST_RATE`: a standard-rated line from an Australian seller isn't at 10%.
 - `W_TAX_CATEGORY`: a tax category PINT A-NZ doesn't use. It's kept as `rate: "other"` with its `code`.
 - `W_SELF_BILLING`: a self-billed document. It can be read but not written back.
 - `W_PLACEHOLDER_BUYER_REFERENCE`: a buyer reference of `"n/a"`, read as absent.
+- `W_CUSTOMIZATION`: a CustomizationID that isn't PINT A-NZ billing.
+- `W_CHARGE_INDICATOR`: a ChargeIndicator that isn't `true` or `false`, read as an allowance.
+- `W_PAYMENT_ID_VARIES`: payment means that quote different payment references; the first is mapped.
+- `W_ATTACHMENT_NOT_BASE64`: an embedded attachment that isn't valid base64, kept as printed.
 
 Elements it can't map are kept in `ext["org.peppol"].unmapped`, each as a path and its XML. `toUbl` puts them back where they were. So UBL → JSON → UBL keeps every business term.
 
