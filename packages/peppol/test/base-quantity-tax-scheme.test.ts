@@ -184,10 +184,73 @@ describe("base quantity as {value, unit, unit_code}", () => {
     };
     const line = doc.lines?.[0] as Line;
     line.base_quantity = undefined;
-    line.unit_price = "89.95";
+    line.unit_price = "8995";
     const out = toUbl(doc, TARGET);
     if (!out.ok) throw new Error(JSON.stringify(out.refusals));
     expect(out.report.warnings.map((w) => w.code)).toEqual(["W_UNMAPPED_NOT_PLACED"]);
+  });
+
+  test("a valid kept base quantity counts in the line's price check, as the validator counts it", () => {
+    const kept = (path: string, attrs: string, value: string) => {
+      const doc = toJson(withBase("100")).document;
+      const line = doc.lines?.[0] as Line;
+      line.base_quantity = undefined;
+      doc.ext = {
+        "org.peppol": {
+          unmapped: [
+            {
+              path,
+              xml: `<cbc:BaseQuantity xmlns:cbc="urn:oasis:names:specification:ubl:schema:xsd:CommonBasicComponents-2"${attrs}>${value}</cbc:BaseQuantity>`,
+            },
+          ],
+        },
+      };
+      return { doc, line };
+    };
+    const at = "/Invoice/cac:InvoiceLine[1]/cac:Price[1]/cbc:BaseQuantity[1]";
+    const rules = (doc: object) => {
+      const out = toUbl(doc as never, TARGET);
+      return out.ok ? [] : out.refusals.map((r) => r.rule);
+    };
+    // The price for 100 holds; the price for 1 doesn't.
+    expect(rules(kept(at, ' unitCode="EA"', "100").doc)).toEqual([]);
+    const wrong = kept(at, ' unitCode="EA"', "100");
+    wrong.line.unit_price = "89.95";
+    expect(rules(wrong.doc)).toEqual(["aligned-ibrp-053"]);
+    // A unit other than the quantity's: ibr-088.
+    expect(rules(kept(at, ' unitCode="KGM"', "100").doc)).toEqual(["ibr-088"]);
+    // Not a decimal as XML reads it, a no-break space included: ibt-149, the price unchecked.
+    expect(rules(kept(at, ' unitCode="EA"', "100\u00a0").doc)).toEqual(["ibt-149"]);
+    // A second base quantity beside the line's own: the schema allows one.
+    const second = kept(at, ' unitCode="EA"', "100");
+    second.line.base_quantity = { value: "100" };
+    expect(rules(second.doc)).toEqual(["ibt-149"]);
+    // At any index: it is placed after what the line has.
+    expect(
+      rules(kept(at.replace("[1]$", "[2]").replace(/\[1\]$/, "[2]"), ' unitCode="EA"', "100").doc),
+    ).toEqual([]);
+    // Two kept: the second is refused.
+    const two = kept(at, ' unitCode="EA"', "100");
+    two.doc.ext?.["org.peppol"]?.unmapped?.push({
+      ...(two.doc.ext?.["org.peppol"]?.unmapped?.[0] as { path: string; xml: string }),
+      path: at.replace(/\[1\]$/, "[2]"),
+    });
+    expect(rules(two.doc)).toEqual(["ibt-149"]);
+    // Where it is never written (a credit note's path on an invoice, another element, or
+    // a line not given), the price is checked without it.
+    for (const [path, xml] of [
+      ["/CreditNote/cac:CreditNoteLine[1]/cac:Price[1]/cbc:BaseQuantity[1]", undefined],
+      [
+        at,
+        '<cbc:Note xmlns:cbc="urn:oasis:names:specification:ubl:schema:xsd:CommonBasicComponents-2">100</cbc:Note>',
+      ],
+    ] as const) {
+      const off = kept(path, ' unitCode="EA"', "100");
+      if (xml !== undefined)
+        (off.doc.ext?.["org.peppol"]?.unmapped?.[0] as { xml: string }).xml = xml;
+      off.line.unit_price = "8995";
+      expect({ path, rules: rules(off.doc) }).toEqual({ path, rules: ["aligned-ibrp-053"] });
+    }
   });
 });
 
@@ -469,6 +532,9 @@ describe("taxes other than GST are refused (tax_not_gst)", () => {
     const keptLine = (id: string) =>
       `<cac:InvoiceLine ${NS_ATTRS}><cbc:ID>9</cbc:ID><cac:Item><cbc:Name>Extra</cbc:Name>${classified(id).replace(` ${NS_ATTRS}`, "")}</cac:Item></cac:InvoiceLine>`;
     const F = "/ext/org.peppol/unmapped/0";
+    // A whole allowance or charge kept: PINT's row rules count it in its category's row,
+    // which the library doesn't sum, so it is refused (`unmapped`).
+    const counted = ["unmapped", "invalid_value", [F]];
     const tns = (rule: string, ...at: string[]) => [
       `aligned-ibrp-${rule}-aunz`,
       "tax_not_gst",
@@ -594,21 +660,30 @@ describe("taxes other than GST are refused (tax_not_gst)", () => {
         path: "/Invoice/cac:AllowanceCharge[9]",
         xml: kept("true"),
         placed: true,
-        wet: [tns("037")],
+        gst: [counted],
+        wet: [counted, tns("037")],
       },
       {
         path: "/Invoice/cac:AllowanceCharge[9]",
         xml: kept(" 1 "),
         placed: true,
-        wet: [tns("037")],
+        gst: [counted],
+        wet: [counted, tns("037")],
       },
       {
         path: "/Invoice/cac:AllowanceCharge[9]",
         xml: kept("false"),
         placed: true,
-        wet: [tns("032")],
+        gst: [counted],
+        wet: [counted, tns("032")],
       },
-      { path: "/Invoice/cac:AllowanceCharge[9]", xml: kept("0"), placed: true, wet: [tns("032")] },
+      {
+        path: "/Invoice/cac:AllowanceCharge[9]",
+        xml: kept("0"),
+        placed: true,
+        gst: [counted],
+        wet: [counted, tns("032")],
+      },
       { path: "/Invoice/cac:InvoiceLine[9]", xml: keptLine, placed: true, wet: [tns("050")] },
       // A whole line kept with two categories: 059, and 050 when neither is GST.
       {
@@ -637,8 +712,46 @@ describe("taxes other than GST are refused (tax_not_gst)", () => {
       }
       expect([path, refusals(withFragment(path, xml("WET")))] as unknown[]).toEqual([path, wet]);
     }
-    // A ChargeIndicator that isn't an xs:boolean fails the schema first: no tax rule is named.
-    expect(withFragment("/Invoice/cac:AllowanceCharge[9]", kept("TRUE")("WET")).ok).toBe(true);
+    // A ChargeIndicator that isn't an xs:boolean fails the schema: refused under `unmapped`,
+    // in GST or not, on the document, on a line, or inside a kept line.
+    const unmapped = [["unmapped", "invalid_value", [F]]];
+    const noIndicator = (id: string) =>
+      kept("x")(id).replace(/<cbc:ChargeIndicator>x<\/cbc:ChargeIndicator>/, "");
+    for (const make of [kept("TRUE"), kept("yes"), kept("2"), kept(""), noIndicator])
+      for (const id of ["GST", "WET"]) {
+        expect(refusals(withFragment("/Invoice/cac:AllowanceCharge[9]", make(id)))).toEqual(
+          unmapped,
+        );
+        expect(
+          refusals(withFragment("/Invoice/cac:InvoiceLine[1]/cac:AllowanceCharge[9]", make(id))),
+        ).toEqual(unmapped);
+      }
+    const lineWithAc = keptLine("GST").replace(
+      "<cac:Item>",
+      `${kept("TRUE")("GST").replace(` ${NS_ATTRS}`, "")}<cac:Item>`,
+    );
+    expect(refusals(withFragment("/Invoice/cac:InvoiceLine[9]", lineWithAc))).toEqual(unmapped);
+    // An element other than the one its path names: refused under `unmapped`, whatever it is.
+    for (const [path, xml] of [
+      ["/Invoice/cac:InvoiceLine[1]/cac:Item[1]/cbc:Foo[1]", classified("WET")],
+      ["/Invoice/cac:AllowanceCharge[3]", keptLine("WET")],
+      ["/Invoice/cac:InvoiceLine[9]", kept("true")("WET")],
+      ["/Invoice/cac:AllowanceCharge[9]", classified("GST")],
+      [
+        "/Invoice/cbc:Note[2]",
+        '<cbc:Note xmlns:cbc="urn:oasis:names:specification:ubl:schema:xsd:CommonBasicComponents-2">x</cbc:Note>'
+          .replace("Note", "Notes")
+          .replace("</cbc:Note>", "</cbc:Notes>"),
+      ],
+    ] as const)
+      expect([path, refusals(withFragment(path, xml))] as unknown[]).toEqual([path, unmapped]);
+    // The element its path names, under another prefix's namespace: not refused for it.
+    expect(
+      withFragment(
+        "/Invoice/cbc:Note[2]",
+        '<cbc:Note xmlns:cbc="urn:oasis:names:specification:ubl:schema:xsd:CommonBasicComponents-2">x</cbc:Note>',
+      ).ok,
+    ).toBe(true);
     // A written path whose XML can't be read isn't refused for its scheme: placing it warns.
     const broken = withFragment(
       "/Invoice/cac:TaxTotal[1]/cac:TaxSubtotal[2]",

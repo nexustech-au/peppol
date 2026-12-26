@@ -29,6 +29,8 @@ const RULES = new Set([
   "aligned-ibrp-047-aunz",
   "aligned-ibrp-cl-01-aunz",
   "ibr-087",
+  "aligned-ibrp-s-08-aunz",
+  "aligned-ibrp-z-08-aunz",
 ]);
 
 function written(name: string): string {
@@ -232,6 +234,108 @@ describe.skipIf(!READY)(
           expect({ target, named: named.sort() }).toEqual({ target, named: source.fired });
         }
       }
+    });
+
+    describe("another category kept on a document allowance or charge, counted as the validator counts it", () => {
+      // allowances-charges, with a zero-rated line of 20.00 and its row.
+      const v = JSON.parse(
+        readFileSync(new URL("converter/allowances-charges.json", VECTORS), "utf8"),
+      ).document;
+      v.tax_codes.push({ id: "Z", category: "GST", rate: "free" });
+      v.lines.push({
+        name: "Zero-rated",
+        quantity: "1",
+        unit_price: "20.00",
+        net: "20.00",
+        tax: { code: "Z", amount: "0.00" },
+      });
+      v.taxes.push({ code: "Z", base: "20.00", amount: "0.00" });
+      Object.assign(v.totals, { lines: "175.00", net: "180.00", total: "196.00", due: "196.00" });
+      const zDoc = (toUbl(v, { target: "pint-aunz@1.1.4" }) as ToUblResult).xml;
+      const second = (id: string, percent: string) =>
+        `<cac:TaxCategory><cbc:ID>${id}</cbc:ID><cbc:Percent>${percent}</cbc:Percent>${vat("VAT")}</cac:TaxCategory>`;
+      const onAc = (xml: string, n: number, extra: string) => {
+        let i = -1;
+        const at = xml.indexOf("<cac:InvoiceLine>");
+        return (
+          xml
+            .slice(0, at)
+            .replace(/<cac:AllowanceCharge>[\s\S]*?<\/cac:AllowanceCharge>/g, (ac) =>
+              ++i === n ? ac.replace("</cac:TaxCategory>", `</cac:TaxCategory>${extra}`) : ac,
+            ) + xml.slice(at)
+        );
+      };
+      const zRow = (xml: string, base: string) =>
+        xml.replace(
+          /(<cbc:TaxableAmount currencyID="AUD">)20\.00(<\/cbc:TaxableAmount>\s*<cbc:TaxAmount currencyID="AUD">0\.00<\/cbc:TaxAmount>\s*<cac:TaxCategory>\s*<cbc:ID>Z)/,
+          `$1${base}$2`,
+        );
+      const outcome = (xml: string) => {
+        const { report, document } = toJson(xml);
+        const out = toUbl(document, { target: "pint-aunz@1.1.4" });
+        return {
+          warned: report.warnings
+            .filter((w) => w.code === "W_TAX_CATEGORY" || w.code === "W_ARITH_TOTAL")
+            .map((w) => w.rule ?? w.code),
+          refused: out.ok ? [] : [...new Set(out.refusals.map((r) => r.rule))],
+        };
+      };
+
+      test("the base passes", () => {
+        for (const target of TARGETS) expect(validate(zDoc, target).ok).toBe(true);
+      });
+
+      test.each([
+        ["allowance", allowance],
+        ["charge", charge],
+      ] as const)(
+        "a Z category in VAT on the %s: warned and refused, whether the Z row holds or not",
+        (_kind, n) => {
+          const kept = onAc(zDoc, n, second("Z", "0"));
+          const sign = _kind === "allowance" ? -10 : 15;
+          const holds = zRow(kept, (20 + sign).toFixed(2));
+          expect(holds).not.toBe(kept);
+          for (const target of TARGETS) {
+            // As printed, the Z row leaves the allowance or charge out: z-08 fires.
+            expect(validate(kept, target).fired).toContain("aligned-ibrp-z-08-aunz");
+            // Counting it, the row holds: nothing fires.
+            expect({ target, ok: validate(holds, target).ok }).toEqual({ target, ok: true });
+          }
+          // Either way: warned, no false -08 warning or refusal, and refused under `unmapped`.
+          for (const xml of [kept, holds])
+            expect(outcome(xml)).toEqual({ warned: ["W_TAX_CATEGORY"], refused: ["unmapped"] });
+        },
+      );
+
+      test("a Z category in VAT with no Z row or item: written, and it passes", () => {
+        const xml = onAc(ACS, allowance, second("Z", "0"));
+        for (const target of TARGETS) expect(validate(xml, target).ok).toBe(true);
+        const out = toUbl(toJson(xml).document, { target: "pint-aunz@1.1.4" });
+        if (!out.ok) throw new Error(JSON.stringify(out.refusals));
+        for (const target of TARGETS) expect(validate(out.xml, target).ok).toBe(true);
+      });
+
+      test.each([["AE"], [""], ["S\u00a0"]])(
+        "an off-list category %p in VAT: refused under cl-01, as it fires",
+        (id) => {
+          const line = ACS.indexOf("<cac:InvoiceLine>");
+          for (const xml of [
+            onAc(ACS, allowance, second(id, "0")),
+            onAc(ACS, charge, second(id, "0")),
+            ACS.slice(0, line) +
+              ACS.slice(line).replace(
+                /(<cac:InvoiceLine>[\s\S]*?<cac:AllowanceCharge>[\s\S]*?<cbc:Amount currencyID="AUD">[^<]*<\/cbc:Amount>)/,
+                `$1${second(id, "0")}`,
+              ),
+          ]) {
+            for (const target of TARGETS)
+              expect(validate(xml, target).fired).toContain("aligned-ibrp-cl-01-aunz");
+            const out = toUbl(toJson(xml).document, { target: "pint-aunz@1.1.4" });
+            if (out.ok) throw new Error("expected a refusal");
+            expect(out.refusals.map((r) => r.rule)).toContain("aligned-ibrp-cl-01-aunz");
+          }
+        },
+      );
     });
 
     test("a base quantity that isn't a decimal fails the schema first: refused as ibt-149", () => {

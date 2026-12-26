@@ -456,6 +456,13 @@ export function toJson(xml: string | Uint8Array, options: ToJsonOptions = {}): T
   const badBases: { el: XmlElement; index: number; printed: string }[] = [];
   // Each line's quantity unitCode as printed, whatever the quantity's text; null when there is no quantity element (ibr-088).
   const quantityUnits: (string | undefined | null)[] = [];
+  // The categories of the items and rows read: a row of one may be the validator's sum.
+  const itemCategories = new Set<string>();
+  const seen = (...args: Parameters<typeof readTax>) => {
+    const raw = readTax(...args);
+    if (raw !== undefined) itemCategories.add(raw.category);
+    return raw;
+  };
   const lines: Line[] = r.all(root, lineStep).map((el, index) => {
     const quantityEl = r.one(el, quantityStep);
     quantityUnits[index] = quantityEl === undefined ? null : r.peekAttr(quantityEl, "unitCode");
@@ -513,7 +520,7 @@ export function toJson(xml: string | Uint8Array, options: ToJsonOptions = {}): T
       // A line with no tax category has no tax (W_TAX_CATEGORY).
       tax: itemTaxOf(
         codes,
-        readTax(
+        seen(
           r,
           taxCategoryOf(r, item, cac("ClassifiedTaxCategory")),
           `/lines/${index}/tax`,
@@ -533,24 +540,35 @@ export function toJson(xml: string | Uint8Array, options: ToJsonOptions = {}): T
     }) as Line;
   });
 
+  // The document allowances' and charges' kept categories that count them in another row.
+  const docExtras: { index: number; kind: string; id: string }[] = [];
   const allowancesCharges: AllowanceCharge[] = r
     .all(root, cac("AllowanceCharge"))
     .map((el, index) => {
       const base = lineAllowanceChargeOf(r, el, money, warn);
-      const raw = readTax(
-        r,
-        taxCategoryOf(r, el, cac("TaxCategory")),
-        `/allowances_charges/${index}/tax`,
-        warn,
-        (scheme, kept) => {
-          notGstWarn(
-            `Document ${base.kind} ${index + 1}'s tax is ${scheme}`,
-            `/allowances_charges/${index}/tax`,
-            base.kind === "charge" ? "aligned-ibrp-037-aunz" : "aligned-ibrp-032-aunz",
-            kept,
-          );
-        },
-      );
+      const chosen = taxCategoryOf(r, el, cac("TaxCategory"));
+      const raw = readTax(r, chosen, `/allowances_charges/${index}/tax`, warn, (scheme, kept) => {
+        notGstWarn(
+          `Document ${base.kind} ${index + 1}'s tax is ${scheme}`,
+          `/allowances_charges/${index}/tax`,
+          base.kind === "charge" ? "aligned-ibrp-037-aunz" : "aligned-ibrp-032-aunz",
+          kept,
+        );
+      });
+      // Its other categories are kept as received. PINT's row rules (-08) test any of its
+      // categories' IDs, and any of their percents: one that isn't its own again counts it
+      // in that category's row too.
+      for (const other of r.all(el, cac("TaxCategory"))) {
+        if (other === chosen) continue;
+        const id = xmlTrim(textOf(r.one(other, cbc("ID")) ?? other));
+        const percent = parseDecimal(xmlTrim(textOf(r.one(other, cbc("Percent")) ?? other)));
+        const own = raw === undefined ? null : parseDecimal(raw.percent ?? "");
+        const again =
+          raw?.category === id &&
+          (id !== "S" || (percent !== null && own !== null && compare(percent, own) === 0));
+        if (!again) docExtras.push({ index, kind: base.kind, id });
+      }
+      if (raw !== undefined) itemCategories.add(raw.category);
       return tidy<AllowanceCharge>({ ...base, tax: itemTaxOf(codes, raw) }) as AllowanceCharge;
     });
 
@@ -587,6 +605,7 @@ export function toJson(xml: string | Uint8Array, options: ToJsonOptions = {}): T
       if (notGst) notGstRows.push({ el: st, index });
       // A row's scheme that isn't GST is kept, and warned once, as W_TAX_NOT_GST, below.
       const raw = readTax(r, r.one(st, cac("TaxCategory")), `/taxes/${index}`, warn);
+      if (raw !== undefined) itemCategories.add(raw.category);
       const base = money(st, cbc("TaxableAmount"));
       const amount = money(st, cbc("TaxAmount"));
       return tidy({ code: itemTaxOf(codes, raw)?.code, base, amount }) as TaxBreakdown;
@@ -732,7 +751,21 @@ export function toJson(xml: string | Uint8Array, options: ToJsonOptions = {}): T
     printedTotal !== null &&
     printedTotal !== undefined &&
     compare(printedTotal, add(add(printedNet, printedTax), sum(otherOutside as Decimal[]))) === 0;
+  // A kept category that counts a document allowance or charge in a row toJson doesn't
+  // sum: warned, and toJson's own sum of that row (-08) isn't the validator's.
+  const unsummed = new Set<string>();
+  for (const { index, kind, id } of docExtras) {
+    if (!itemCategories.has(id)) continue;
+    unsummed.add(id);
+    warn(
+      "W_TAX_CATEGORY",
+      `Document ${kind} ${index + 1} has another tax category, ${id}, kept as received: PINT A-NZ's row rule (aligned-ibrp-${id.toLowerCase()}-08-aunz) counts it in the category ${id} row too, which toJson doesn't sum, and toUbl refuses`,
+      `/allowances_charges/${index}/tax`,
+    );
+  }
   for (const failure of checkArithmetic(document, nets, linesTotal, ZERO)) {
+    const eight = /^aligned-ibrp-([szego])-08-aunz$/.exec(failure.rule);
+    if (eight !== null && unsummed.has((eight[1] as string).toUpperCase())) continue;
     if (failure.rule === "ibr-co-14" && taxHoldsWithOthers) continue;
     if (failure.rule === "ibr-co-15" && totalHoldsWithOthers) continue;
     report.warnings.push({
