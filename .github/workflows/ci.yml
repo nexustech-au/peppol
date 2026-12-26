@@ -24,13 +24,18 @@ jobs:
           path: artefacts/cache
           key: artefacts-${{ hashFiles('artefacts/manifest.json') }}
       - run: bun run artefacts
-      - run: bun run check
-      - run: bun run build
-      - run: bun test --coverage
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: clippy, rustfmt
       - uses: Swatinem/rust-cache@v2
+      # The validator-backed tests run against the release validator and the
+      # artefacts fetched above (never committed): build it first, and fail
+      # rather than let them skip.
+      - run: cargo build --release
+      - run: test -x target/release/peppol-validate
+      - run: bun run check
+      - run: bun run build
+      - run: bun test --coverage
       - run: cargo fmt --all --check
       - run: cargo clippy --all-targets -- -D warnings
       - run: cargo test
