@@ -96,7 +96,7 @@
         "kind": "structural"
       },
       {
-        "rule": "aligned-ibrp-050-aunz",
+        "rule": "ibt-151",
         "reason": "missing_tax_category",
         "kind": "structural"
       },

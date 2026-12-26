@@ -2,7 +2,7 @@
   "$comment": "Converter test vector for @nexustech/au-einvoice. CC0-1.0: no rights reserved. Every party, number and address is fictitious; the ABNs are valid check-digit examples.",
   "license": "CC0-1.0",
   "name": "minimal-h-includes-gst-no-abn",
-  "description": "The total is stated to include GST, but the supplier has no ABN: no tax invoice and no GST credit, so the line is out of scope (O). With no ABN there is no seller address, so this runs in validation-only mode.",
+  "description": "The total is stated to include GST, the supplier has no ABN, and there are no lines. Refused: no line (ibg-25) and no GST amount (ibt-110).",
   "covers": ["ibt-151", "ibt-110", "ibt-034"],
   "document": {
     "$schema": "https://bookkee.dev/schema/invoice/v1",
@@ -53,49 +53,17 @@
     }
   },
   "expect": {
-    "ok": true,
-    "derived": [
-      "ibg-23",
-      "ibg-25",
-      "ibt-010",
-      "ibt-022",
-      "ibt-030",
-      "ibt-034",
-      "ibt-047",
-      "ibt-049",
-      "ibt-055",
-      "ibt-106",
-      "ibt-109",
-      "ibt-110",
-      "ibt-115",
-      "ibt-116",
-      "ibt-117",
-      "ibt-126",
-      "ibt-129",
-      "ibt-130",
-      "ibt-131",
-      "ibt-146",
-      "ibt-151",
-      "ibt-153"
-    ],
-    "warnings": [],
-    "validationOnly": true,
-    "ignorable": [
+    "ok": false,
+    "refusals": [
       {
-        "rule": "ibr-081"
+        "rule": "ibg-25",
+        "reason": "missing_term",
+        "kind": "structural"
       },
       {
-        "rule": "ibr-co-26"
-      },
-      {
-        "rule": "aligned-ibr-001-aunz"
-      },
-      {
-        "rule": "aligned-ibr-002-aunz"
-      },
-      {
-        "rule": "ibr-cl-14",
-        "location": "/Invoice/cac:AccountingSupplierParty[1]/cac:Party[1]/cac:PostalAddress[1]/cac:Country[1]/cbc:IdentificationCode[1]"
+        "rule": "ibt-110",
+        "reason": "missing_term",
+        "kind": "structural"
       }
     ]
   },

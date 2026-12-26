@@ -2,7 +2,7 @@
   "$comment": "Converter test vector for @nexustech/au-einvoice. CC0-1.0: no rights reserved. Every party, number and address is fictitious; the ABNs are valid check-digit examples.",
   "license": "CC0-1.0",
   "name": "minimal-q-nz-15",
-  "description": "An NZ plumber's invoice with no lines: the GST-exclusive total, GST 15% and the total are printed. The line made from the total is S at the printed 15%.",
+  "description": "An NZ plumber's invoice with one line at 15%: the GST-exclusive total, GST 15%, the total and the tax breakdown are printed.",
   "covers": ["ibg-25", "ibt-151"],
   "document": {
     "$schema": "https://bookkee.dev/schema/invoice/v1",
@@ -54,12 +54,24 @@
         "base": "400.00",
         "amount": "60.00"
       }
+    ],
+    "lines": [
+      {
+        "description": "Plumbing labour and materials",
+        "quantity": "1",
+        "unit_price": "400.00",
+        "net": "400.00",
+        "tax": {
+          "category": "GST",
+          "rate": "standard",
+          "percent": "15"
+        }
+      }
     ]
   },
   "expect": {
     "ok": true,
     "derived": [
-      "ibg-25",
       "ibt-010",
       "ibt-030",
       "ibt-034",
@@ -69,14 +81,9 @@
       "ibt-106",
       "ibt-115",
       "ibt-126",
-      "ibt-129",
       "ibt-130",
-      "ibt-131",
-      "ibt-146",
-      "ibt-151",
       "ibt-153"
-    ],
-    "warnings": []
+    ]
   },
   "options": {
     "target": "pint-aunz@1.1.4"

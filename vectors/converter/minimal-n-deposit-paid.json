@@ -2,7 +2,7 @@
   "$comment": "Converter test vector for @nexustech/au-einvoice. CC0-1.0: no rights reserved. Every party, number and address is fictitious; the ABNs are valid check-digit examples.",
   "license": "CC0-1.0",
   "name": "minimal-n-deposit-paid",
-  "description": "A deposit is printed as a label with no amount read, and the amount due is the total less it: the paid amount (ibt-113) is the total less the amount due.",
+  "description": "A deposit is printed as a label with no amount read, and the amount due is the total less it. No paid amount is inferred from the label (issue #41): the amount due disagrees with the total less paid, and is refused (ibr-co-16).",
   "covers": ["ibt-113"],
   "document": {
     "$schema": "https://bookkee.dev/schema/invoice/v1",
@@ -57,33 +57,30 @@
           }
         }
       }
-    }
+    },
+    "lines": [
+      {
+        "description": "Labour and materials",
+        "quantity": "1",
+        "unit_price": "450.00",
+        "net": "450.00",
+        "tax": {
+          "category": "GST",
+          "rate": "standard",
+          "percent": "10"
+        }
+      }
+    ]
   },
   "expect": {
-    "ok": true,
-    "derived": [
-      "ibg-23",
-      "ibg-25",
-      "ibt-010",
-      "ibt-022",
-      "ibt-030",
-      "ibt-034",
-      "ibt-047",
-      "ibt-049",
-      "ibt-055",
-      "ibt-106",
-      "ibt-113",
-      "ibt-116",
-      "ibt-117",
-      "ibt-126",
-      "ibt-129",
-      "ibt-130",
-      "ibt-131",
-      "ibt-146",
-      "ibt-151",
-      "ibt-153"
-    ],
-    "warnings": []
+    "ok": false,
+    "refusals": [
+      {
+        "rule": "ibr-co-16",
+        "reason": "arithmetic",
+        "kind": "invoice_invalid"
+      }
+    ]
   },
   "options": {
     "target": "pint-aunz@1.1.4"

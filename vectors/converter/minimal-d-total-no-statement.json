@@ -2,7 +2,7 @@
   "$comment": "Converter test vector for @nexustech/au-einvoice. CC0-1.0: no rights reserved. Every party, number and address is fictitious; the ABNs are valid check-digit examples.",
   "license": "CC0-1.0",
   "name": "minimal-d-total-no-statement",
-  "description": "A total alone, with no GST amount, no statement that it includes GST and no evidence that the page shows no GST: refused as totals_incomplete (a layout fault, so another layout may read the missing figure).",
+  "description": "A total alone, with no lines and no GST amount. Refused: no line (ibg-25).",
   "covers": ["ibt-109", "ibg-23", "ibg-25"],
   "document": {
     "$schema": "https://bookkee.dev/schema/invoice/v1",
@@ -45,8 +45,8 @@
     "ok": false,
     "refusals": [
       {
-        "rule": "ibt-110",
-        "reason": "totals_incomplete",
+        "rule": "ibg-25",
+        "reason": "missing_term",
         "kind": "structural"
       }
     ]

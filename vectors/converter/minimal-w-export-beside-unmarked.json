@@ -2,7 +2,7 @@
   "$comment": "Converter test vector for @nexustech/au-einvoice. CC0-1.0: no rights reserved. Every party, number and address is fictitious; the ABNs are valid check-digit examples.",
   "license": "CC0-1.0",
   "name": "minimal-w-export-beside-unmarked",
-  "description": "An export (G, 0%) line beside an unmarked one, no GST shown and not_found on /totals/tax: held as gst_split_unknown.",
+  "description": "An export (G, 0%) line beside an unmarked one, no GST shown and not_found on /totals/tax. Refused: the unmarked line has no category.",
   "covers": ["ibt-110", "ibt-151"],
   "document": {
     "$schema": "https://bookkee.dev/schema/invoice/v1",
@@ -69,13 +69,8 @@
     "ok": false,
     "refusals": [
       {
-        "rule": "ibt-110",
-        "reason": "gst_split_unknown",
-        "kind": "structural"
-      },
-      {
-        "rule": "aligned-ibrp-050-aunz",
-        "reason": "gst_split_unknown",
+        "rule": "ibt-151",
+        "reason": "missing_tax_category",
         "kind": "structural"
       }
     ]

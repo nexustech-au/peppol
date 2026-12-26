@@ -80,7 +80,8 @@ Checked the hot water unit while on site: tempering valve operating normally, re
     <cbc:InvoicedQuantity unitCode="EA">1</cbc:InvoicedQuantity>
     <cbc:LineExtensionAmount currencyID="AUD">450.00</cbc:LineExtensionAmount>
     <cac:Item>
-      <cbc:Name>Attended site at 14 Gully Lane after the call-out on Tuesday morning regarding water pooling under…</cbc:Name>
+      <cbc:Description>Labour and materials</cbc:Description>
+      <cbc:Name>Labour and materials</cbc:Name>
       <cac:ClassifiedTaxCategory>
         <cbc:ID>S</cbc:ID>
         <cbc:Percent>10</cbc:Percent>

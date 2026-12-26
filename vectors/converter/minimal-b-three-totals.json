@@ -2,7 +2,7 @@
   "$comment": "Converter test vector for @nexustech/au-einvoice. CC0-1.0: no rights reserved. Every party, number and address is fictitious; the ABNs are valid check-digit examples.",
   "license": "CC0-1.0",
   "name": "minimal-b-three-totals",
-  "description": "No lines; the GST-exclusive total, the GST and the total are printed. One line holds the GST-exclusive total, and its category is S because the GST is 10% of it.",
+  "description": "No lines; the GST-exclusive total, the GST and the total are printed. Refused: no line (ibg-25). toUbl doesn't make a line from the totals.",
   "covers": ["ibg-25", "ibt-131", "ibt-151"],
   "document": {
     "$schema": "https://bookkee.dev/schema/invoice/v1",
@@ -44,30 +44,14 @@
     }
   },
   "expect": {
-    "ok": true,
-    "derived": [
-      "ibg-23",
-      "ibg-25",
-      "ibt-010",
-      "ibt-022",
-      "ibt-030",
-      "ibt-034",
-      "ibt-047",
-      "ibt-049",
-      "ibt-055",
-      "ibt-106",
-      "ibt-115",
-      "ibt-116",
-      "ibt-117",
-      "ibt-126",
-      "ibt-129",
-      "ibt-130",
-      "ibt-131",
-      "ibt-146",
-      "ibt-151",
-      "ibt-153"
-    ],
-    "warnings": []
+    "ok": false,
+    "refusals": [
+      {
+        "rule": "ibg-25",
+        "reason": "missing_term",
+        "kind": "structural"
+      }
+    ]
   },
   "options": {
     "target": "pint-aunz@1.1.4"

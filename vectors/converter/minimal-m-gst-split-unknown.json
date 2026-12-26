@@ -2,7 +2,7 @@
   "$comment": "Converter test vector for @nexustech/au-einvoice. CC0-1.0: no rights reserved. Every party, number and address is fictitious; the ABNs are valid check-digit examples.",
   "license": "CC0-1.0",
   "name": "minimal-m-gst-split-unknown",
-  "description": "A GST amount is printed that is not 10% of the GST-exclusive total, and the line has no category: refused gst_split_unknown, held for review.",
+  "description": "A GST amount is printed that is not 10% of the GST-exclusive total, and the line has no category. Refused: the line has no category.",
   "covers": ["ibt-151"],
   "document": {
     "$schema": "https://bookkee.dev/schema/invoice/v1",
@@ -56,8 +56,8 @@
     "ok": false,
     "refusals": [
       {
-        "rule": "aligned-ibrp-050-aunz",
-        "reason": "gst_split_unknown",
+        "rule": "ibt-151",
+        "reason": "missing_tax_category",
         "kind": "structural"
       }
     ]

@@ -2,7 +2,7 @@
   "$comment": "Converter test vector for @nexustech/au-einvoice. CC0-1.0: no rights reserved. Every party, number and address is fictitious; the ABNs are valid check-digit examples.",
   "license": "CC0-1.0",
   "name": "gst-inclusive-rounding",
-  "description": "GST-inclusive prices whose printed GST-exclusive total (27.28) is a cent above the half-up line nets: the printed net, GST (2.72) and total are written as given, the derived line nets are spread to meet the net, and the GST, a cent from 1/11 of the total, gets a gst_share_differs warning. No rounding amount is made.",
+  "description": "A 0.2.x GST-inclusive invoice (deprecated reading) whose printed GST-exclusive total (27.28) is a cent above the lines' nets (9.09 each): one line's net moves by a cent, by largest rounding remainder then line order, to meet it. The printed net, GST (2.72) and total are written as given. No rounding amount is made.",
   "covers": ["ibt-106", "ibt-109", "ibt-116", "ibt-117", "ibt-131", "ibt-146"],
   "document": {
     "$schema": "https://bookkee.dev/schema/invoice/v1",
@@ -120,9 +120,11 @@
       "ibt-131",
       "ibt-146",
       "ibt-146",
-      "ibt-146"
-    ],
-    "warnings": ["gst_share_differs"]
+      "ibt-146",
+      "tax.amount",
+      "tax.amount",
+      "tax.amount"
+    ]
   },
   "options": {
     "target": "pint-aunz@1.1.4"

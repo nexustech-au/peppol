@@ -2,7 +2,7 @@
   "$comment": "Converter test vector for @nexustech/au-einvoice. CC0-1.0: no rights reserved. Every party, number and address is fictitious; the ABNs are valid check-digit examples.",
   "license": "CC0-1.0",
   "name": "minimal-l-includes-gst-mixed",
-  "description": "The total is stated to include GST, but one line is marked GST-free (Z): mixed lines, refused gst_split_unknown; the other line is never defaulted to S.",
+  "description": "The total is stated to include GST, and one line is GST-free (Z) beside an unmarked one. Refused: the unmarked line has no category, and no GST amount is printed (ibt-110).",
   "covers": ["ibt-110", "ibt-151"],
   "document": {
     "$schema": "https://bookkee.dev/schema/invoice/v1",
@@ -75,13 +75,13 @@
     "ok": false,
     "refusals": [
       {
-        "rule": "ibt-110",
-        "reason": "gst_split_unknown",
+        "rule": "ibt-151",
+        "reason": "missing_tax_category",
         "kind": "structural"
       },
       {
-        "rule": "aligned-ibrp-050-aunz",
-        "reason": "gst_split_unknown",
+        "rule": "ibt-110",
+        "reason": "missing_term",
         "kind": "structural"
       }
     ]

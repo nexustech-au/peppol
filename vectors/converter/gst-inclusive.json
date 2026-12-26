@@ -2,7 +2,7 @@
   "$comment": "Converter test vector for @nexustech/au-einvoice. CC0-1.0: no rights reserved. Every party, number and address is fictitious; the ABNs are valid check-digit examples.",
   "license": "CC0-1.0",
   "name": "gst-inclusive",
-  "description": "Prices printed including GST: line nets and prices are derived GST-exclusive (S at 10%: × 100 / 110, half-up).",
+  "description": "A 0.2.x GST-inclusive invoice (deprecated reading): each line's net holds its GST-inclusive amount and is read as its total, with GST = total × r / (1 + r) rounded half away from zero and net = total − GST (S at 10%).",
   "covers": ["ibt-106", "ibt-131", "ibt-146"],
   "document": {
     "$schema": "https://bookkee.dev/schema/invoice/v1",
@@ -123,17 +123,18 @@
   "expect": {
     "ok": true,
     "derived": [
-      "ibt-034",
-      "ibt-049",
       "ibt-030",
+      "ibt-034",
       "ibt-047",
+      "ibt-049",
+      "ibt-106",
+      "ibt-131",
       "ibt-131",
       "ibt-146",
-      "ibt-131",
       "ibt-146",
-      "ibt-106"
-    ],
-    "warnings": []
+      "tax.amount",
+      "tax.amount"
+    ]
   },
   "options": {
     "target": "pint-aunz@1.1.4"

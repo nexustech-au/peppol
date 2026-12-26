@@ -2,7 +2,7 @@
   "$comment": "Converter test vector for @nexustech/au-einvoice. CC0-1.0: no rights reserved. Every party, number and address is fictitious; the ABNs are valid check-digit examples.",
   "license": "CC0-1.0",
   "name": "minimal-p-no-lines-gst-split",
-  "description": "No lines, and the printed GST (30.00 on 450.00) fits no single rate: refused gst_split_unknown, held for review.",
+  "description": "No lines, and the printed GST (30.00 on 450.00) fits no single rate. Refused: no line (ibg-25).",
   "covers": ["ibg-25", "ibt-151"],
   "document": {
     "$schema": "https://bookkee.dev/schema/invoice/v1",
@@ -48,7 +48,7 @@
     "refusals": [
       {
         "rule": "ibg-25",
-        "reason": "gst_split_unknown",
+        "reason": "missing_term",
         "kind": "structural"
       }
     ]

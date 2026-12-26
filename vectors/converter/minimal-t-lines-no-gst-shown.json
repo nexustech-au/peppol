@@ -2,7 +2,7 @@
   "$comment": "Converter test vector for @nexustech/au-einvoice. CC0-1.0: no rights reserved. Every party, number and address is fictitious; the ABNs are valid check-digit examples.",
   "license": "CC0-1.0",
   "name": "minimal-t-lines-no-gst-shown",
-  "description": "The same lines and total, with the layout's evidence that the page shows no GST (/totals/tax not_found): out of scope (O), GST 0.00.",
+  "description": "Lines with no category, a total and the layout's evidence that the page shows no GST (/totals/tax not_found). Refused: the lines have no category. toUbl doesn't make them out of scope.",
   "covers": ["ibt-109", "ibt-110", "ibt-151"],
   "document": {
     "$schema": "https://bookkee.dev/schema/invoice/v1",
@@ -61,36 +61,19 @@
     }
   },
   "expect": {
-    "ok": true,
-    "derived": [
-      "ibg-23",
-      "ibt-010",
-      "ibt-022",
-      "ibt-030",
-      "ibt-034",
-      "ibt-047",
-      "ibt-049",
-      "ibt-055",
-      "ibt-106",
-      "ibt-109",
-      "ibt-110",
-      "ibt-115",
-      "ibt-116",
-      "ibt-117",
-      "ibt-126",
-      "ibt-126",
-      "ibt-129",
-      "ibt-129",
-      "ibt-130",
-      "ibt-130",
-      "ibt-146",
-      "ibt-146",
-      "ibt-151",
-      "ibt-151",
-      "ibt-153",
-      "ibt-153"
-    ],
-    "warnings": ["W_NOT_WRITTEN"]
+    "ok": false,
+    "refusals": [
+      {
+        "rule": "ibt-151",
+        "reason": "missing_tax_category",
+        "kind": "structural"
+      },
+      {
+        "rule": "ibt-151",
+        "reason": "missing_tax_category",
+        "kind": "structural"
+      }
+    ]
   },
   "options": {
     "target": "pint-aunz@1.1.4"
