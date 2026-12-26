@@ -1279,7 +1279,8 @@ describe("derivations", () => {
     ]);
     // A derived row's GST keeps its lines' sign: 0.05 at 10% beside 1,000.00
     // at 15%, GST 1.80 under the shares, would need a 10% row of 0.99 and
-    // -0.93 (a 0.99 net for the 0.05 line). Refused on the given GST alone.
+    // -0.93 (a 0.99 net for the 0.05 line). PINT would pass that, but the
+    // library can't derive the breakdown: ibg-23, not a 051 that wouldn't fire.
     const sign = refused(
       inclusiveDoc(
         [...inclusiveLines("0.05", 1), ...inclusiveLines("1000.00", 1, S15)],
@@ -1292,12 +1293,30 @@ describe("derivations", () => {
         },
       ),
     );
-    expect(sign.refusals.map((x) => [x.rule, x.pointers])).toEqual([
-      ["aligned-ibrp-051-aunz", ["/totals/tax"]],
+    expect(sign.refusals.map((x) => [x.rule, x.reason, x.pointers])).toEqual([
+      ["ibg-23", "gst_split_unknown", ["/totals/tax", "/lines"]],
     ]);
     expect(sign.refusals[0]?.message).toBe(
-      "The GST 128.63 is 1.80 from the sum of the rates' GST shares, 130.43: no split over the rows keeps each within PINT's 1.00 of its taxable amount × rate, with GST of its lines' sign",
+      "The GST 128.63 is 1.80 from the sum of the rates' GST shares, 130.43: no split over the rows keeps each derived row within PINT's 1.00 of its taxable amount × rate with GST of its lines' sign and its rate's nets moved no more than 1.00, so the breakdown can't be derived",
     );
+    // Many lines, so a cent a line meets the net: the rows are split as the
+    // breakdown is derived, with the same two outcomes.
+    const many = (tax: string) =>
+      refused(
+        inclusiveDoc(
+          [...inclusiveLines("0.05", 1), ...inclusiveLines("11.50", 300, S15)],
+          { tax, total: "3450.05" },
+          (d) => {
+            delete d.totals?.net;
+          },
+        ),
+      );
+    expect(many("448.50").refusals.map((x) => [x.rule, x.reason, x.pointers])).toEqual([
+      ["ibg-23", "gst_split_unknown", ["/totals/tax", "/lines"]],
+    ]);
+    expect(many("448.15").refusals.map((x) => [x.rule, x.reason, x.pointers])).toEqual([
+      ["aligned-ibrp-051-aunz", "arithmetic", ["/totals/tax"]],
+    ]);
     // No unforced zero: 0.01 + 109.99 as 99.99 / 10.01 / 110.00 takes the cent
     // from the large line, not the 0.01 one.
     const noZero = ok(
@@ -1314,6 +1333,13 @@ describe("derivations", () => {
       "aligned-ibrp-051-aunz",
       "/totals/tax",
     ]);
+    // No split fits PINT's room, whatever its signs: every split fails 051.
+    expect(over.refusals.map((x) => [x.rule, x.reason])).toEqual([
+      ["aligned-ibrp-051-aunz", "arithmetic"],
+    ]);
+    expect(over.refusals[0]?.message).toMatch(
+      /: no split over the rows keeps each within PINT's 1\.00 of its taxable amount × rate$/,
+    );
     // The library's own rows are not refused again (no ibr-co-14).
     expect(rules(over)).not.toContain("ibr-co-14:arithmetic");
     // Past PINT's 1.00 at a rate: refused, as the same figures exclusive are.
