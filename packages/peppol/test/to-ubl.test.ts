@@ -4368,8 +4368,8 @@ describe("the term named where the XSD fails first; ABNs and NZBNs as their digi
   });
 });
 
-describe("Pearl's -01 input: two free codes, a row each", () => {
-  const pearl = (change: (d: BookkeeDocument) => void = () => {}) =>
+describe("two free codes, a row each: one Z row, whatever can't be read", () => {
+  const twoFree = (change: (d: BookkeeDocument) => void = () => {}) =>
     figuresDoc(
       [
         { net: "100.00", gst: "0.00", code: "Z" },
@@ -4390,7 +4390,7 @@ describe("Pearl's -01 input: two free codes, a row each", () => {
     );
 
   test("written as one row, merged, from both rows", () => {
-    const out = ok(pearl());
+    const out = ok(twoFree());
     expect(rowsOf(out)).toEqual(["Z 150.00/0.00"]);
     expect(
       out.report.derived
@@ -4408,14 +4408,16 @@ describe("Pearl's -01 input: two free codes, a row each", () => {
       ["/taxes/1/base", (d: BookkeeDocument) => ((d.taxes?.[1] as { base: string }).base = "abc")],
       ["/lines/1/net", (d: BookkeeDocument) => ((d.lines?.[1] as Line).net = "abc")],
     ] as const) {
-      expect(refusalsOf(refused(pearl(change)))).toEqual([["decimal", "not_a_decimal", [pointer]]]);
+      expect(refusalsOf(refused(twoFree(change)))).toEqual([
+        ["decimal", "not_a_decimal", [pointer]],
+      ]);
     }
   });
 
   test("beside an item that can't be read, with 2+ rows, no row rule: which rows merge isn't known", () => {
     // The Z2 row has GST on a free rate: z-09 and 051 fire with every item read.
     const gstOnZ2 = (third: Figures, tax: string, total: string) =>
-      pearl((d) => {
+      twoFree((d) => {
         d.tax_codes.push(structuredClone(CODES[0]) as TaxCode);
         d.lines?.push(lineOf(third, 2));
         (d.taxes?.[1] as { amount: string }).amount = "0.50";
