@@ -564,11 +564,21 @@ describe("toJson maps the document", () => {
         ),
       ).document.supplier;
 
-    test("a valid ABN is written as its 11 digits", () => {
+    test("a valid ABN is kept as received, for the seller and the buyer", () => {
       for (const printed of ["51 100 000 170", "ABN 51100000170", "51100000170"]) {
-        expect(sellerTax(printed)?.tax_id).toEqual({ scheme: "AU:ABN", value: "51100000170" });
+        expect(sellerTax(printed)?.tax_id).toEqual({ scheme: "AU:ABN", value: printed });
+        const buyer = toJson(
+          edit(
+            INVOICE,
+            /(<cac:AccountingCustomerParty>[\s\S]*?<cac:PartyTaxScheme>\s*<cbc:CompanyID>)[^<]*/,
+            `$1${printed.replace("51100000170", "89111111111").replace("51 100 000 170", "89 111 111 111")}`,
+          ),
+        ).document.buyer;
+        expect(buyer?.tax_id?.value).toBe(
+          printed.replace("51100000170", "89111111111").replace("51 100 000 170", "89 111 111 111"),
+        );
       }
-      // Not a valid ABN: kept as printed.
+      // Not a valid ABN: kept as printed too.
       expect(sellerTax("51 100 000 171")?.tax_id).toEqual({
         scheme: "AU:ABN",
         value: "51 100 000 171",

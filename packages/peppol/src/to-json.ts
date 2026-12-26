@@ -2,12 +2,7 @@
  * UBL → Bookkee JSON, receive-tolerant.
  *
  */
-import {
-  isValidAbn,
-  isValidNzGstNumber,
-  normaliseAbn,
-  parseGstBranchNumber,
-} from "@nexustech/au-business";
+import { isValidAbn, isValidNzGstNumber, parseGstBranchNumber } from "@nexustech/au-business";
 import { checkArithmetic, lineNetHolds, lineNetOf } from "./arithmetic";
 import { decodeBase64, sha256Hex } from "./bytes";
 import {
@@ -870,21 +865,17 @@ function periodOf(r: Reader, el: XmlElement | undefined): Period | undefined {
 }
 
 /**
- * A party's GST id: an ABN with a GST branch number (14 digits, spaced or
- * not) is split; a seller's valid ABN is written as its 11 digits.
+ * A party's GST id, kept as received: an ABN with a GST branch number (14
+ * digits, spaced or not) is split.
  */
 function taxIdOf(
   value: string,
   country: string | undefined,
-  role: "supplier" | "buyer",
 ): { taxId: SchemedId; branch?: string } {
   const branch = parseGstBranchNumber(value);
   if (branch !== null)
     return { taxId: { scheme: "AU:ABN", value: branch.abn }, branch: branch.branch };
-  if (isValidAbn(value)) {
-    const abn = role === "supplier" ? (normaliseAbn(value) ?? value) : value;
-    return { taxId: { scheme: "AU:ABN", value: abn } };
-  }
+  if (isValidAbn(value)) return { taxId: { scheme: "AU:ABN", value } };
   if (isValidNzGstNumber(value)) return { taxId: { scheme: "NZ:GST", value } };
   const scheme = country === "AU" ? "AU:ABN" : country === "NZ" ? "NZ:GST" : "TAX";
   return { taxId: { scheme, value } };
@@ -947,7 +938,7 @@ function partyOf(
   if (pts !== undefined && schemeId.toUpperCase() === "GST" && companyText !== "") {
     const company = r.get(pts, cbc("CompanyID")) as string;
     r.get(pts, cac("TaxScheme"), cbc("ID"));
-    ({ taxId, branch } = taxIdOf(company, address?.country, role));
+    ({ taxId, branch } = taxIdOf(company, address?.country));
   }
 
   const legal = r.one(el, cac("PartyLegalEntity"));
