@@ -503,7 +503,7 @@ describe("issue #42: refused where PINT A-NZ fails", () => {
     }
   });
 
-  test("an O code: 0 or no percent is never written, 0 recorded at the code; any other fails aligned-ibrp-o-05, -06 and -07", () => {
+  test("an O code: 0 or no percent is never written, 0 recorded at the code; any other is refused at the item's rate term (PINT: aligned-ibrp-o-05, -06 and -07)", () => {
     const totals = totalsOf("1000.00", "0.00", "1000.00");
     for (const percent of [undefined, "0"]) {
       const O = code("O", "out_of_scope", percent);
@@ -536,9 +536,11 @@ describe("issue #42: refused where PINT A-NZ fails", () => {
     const r0 = written(
       invoice([line("1000.00", nil("O"))], [], totals, undefined, [code("O", "out_of_scope", "0")]),
     );
-    // Any other percent contradicts the category: refused at the code, by
-    // each rule that reads it, whether or not PINT tests it written. At
-    // 0.4% on 1000.00 PINT's row rule passes it.
+    // Any other percent contradicts the category: refused at the code, under
+    // the rate term of each kind of item that reads it (ibt-152, ibt-096,
+    // ibt-103), whether or not PINT tests it written; written on a line,
+    // aligned-ibrp-o-05-aunz fires. At 0.4% on 1000.00 PINT's row rule
+    // passes it.
     for (const percent of ["10", "0.4"]) {
       const O = code("O", "out_of_scope", percent);
       const PERCENT = "/tax_codes/0/percent";
@@ -553,7 +555,7 @@ describe("issue #42: refused where PINT A-NZ fails", () => {
           ),
         ),
       ).toEqual([
-        ["aligned-ibrp-o-05-aunz", "invalid_value", [PERCENT]],
+        ["ibt-152", "invalid_value", [PERCENT]],
         ["ibt-119", "invalid_value", [PERCENT]],
       ]);
       expect(
@@ -571,9 +573,9 @@ describe("issue #42: refused where PINT A-NZ fails", () => {
           ),
         ),
       ).toEqual([
-        ["aligned-ibrp-o-05-aunz", "invalid_value", [PERCENT]],
-        ["aligned-ibrp-o-06-aunz", "invalid_value", [PERCENT]],
-        ["aligned-ibrp-o-07-aunz", "invalid_value", [PERCENT]],
+        ["ibt-152", "invalid_value", [PERCENT]],
+        ["ibt-096", "invalid_value", [PERCENT]],
+        ["ibt-103", "invalid_value", [PERCENT]],
       ]);
       expectFires(
         edit(
@@ -941,6 +943,42 @@ describe("issue #42: refused where PINT A-NZ fails", () => {
           target,
           fired: false,
         });
+    }
+  });
+
+  test("an item's standard id scheme and country of origin (ibr-064, ibr-cl-21, ibr-cl-15)", () => {
+    const items = (change: (line: Line) => void = () => {}) => {
+      const v = JSON.parse(
+        readFileSync(new URL("converter/lines-and-items.json", VECTORS), "utf8"),
+      ) as { document: BookkeeDocument };
+      const d = structuredClone(v.document);
+      change(d.lines?.[0] as Line);
+      return d;
+    };
+    const xml = written(items());
+    expectPasses(xml);
+    const SCHEME = "/lines/0/barcode/scheme";
+    // No scheme: ibr-064.
+    expect(refusals(items((l) => (l.barcode = { value: "09312345678907" })))).toEqual([
+      ["ibr-064", "missing_term", [SCHEME]],
+    ]);
+    expectFires(edit(xml, / schemeID="0160"/, ""), ["ibr-064"]);
+    // A scheme that isn't an ICD code: ibr-cl-21.
+    expect(
+      refusals(items((l) => (l.barcode = { scheme: "0092", value: "09312345678907" }))),
+    ).toEqual([["ibr-cl-21", "invalid_value", [SCHEME]]]);
+    expectFires(edit(xml, / schemeID="0160"/, ' schemeID="0092"'), ["ibr-cl-21"]);
+    // A country that isn't ISO 3166-1: ibr-cl-15.
+    expect(refusals(items((l) => (l.origin_country = "UK")))).toEqual([
+      ["ibr-cl-15", "invalid_value", ["/lines/0/origin_country"]],
+    ]);
+    expectFires(edit(xml, /(<cac:OriginCountry>\s*<cbc:IdentificationCode>)AU</, "$1UK<"), [
+      "ibr-cl-15",
+    ]);
+    // 1A and XI pass both.
+    for (const country of ["1A", "XI"]) {
+      const out = written(items((l) => (l.origin_country = country)));
+      expectPasses(out);
     }
   });
 });

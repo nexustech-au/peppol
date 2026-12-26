@@ -9,6 +9,8 @@ import {
   CREDIT_NOTE_TYPE_CODES,
   currencyMinorUnits,
   EAS,
+  ICD,
+  ISO3166,
   ISO4217,
   REC20,
   SELF_BILLED_TYPE_CODES,
@@ -37,7 +39,7 @@ import { ARTEFACTS } from "./helpers";
 
 describe("code lists", () => {
   test("every list names its source and version, and has no duplicate codes", () => {
-    expect(CODE_LISTS.length).toBe(8);
+    expect(CODE_LISTS.length).toBe(9);
     for (const list of CODE_LISTS) {
       expect(list.source.length).toBeGreaterThan(10);
       expect(list.version.length).toBeGreaterThan(0);
@@ -101,6 +103,20 @@ describe("code lists", () => {
     expect(EAS.has("0151")).toBe(true);
     expect(EAS.has("0088")).toBe(true);
   });
+
+  test("countries (ISO 3166-1, with 1A and XI) and ICD scheme codes", () => {
+    expect(ISO3166.has("AU")).toBe(true);
+    expect(ISO3166.has("NZ")).toBe(true);
+    expect(ISO3166.has("1A")).toBe(true);
+    expect(ISO3166.has("XI")).toBe(true);
+    expect(ISO3166.has("UK")).toBe(false);
+    expect(ISO3166.label("NZ")).toBe("New Zealand");
+    expect(ICD.has("0002")).toBe(true);
+    expect(ICD.has("0160")).toBe(true);
+    expect(ICD.has("0251")).toBe(true);
+    for (const code of ["0001", "0092", "0103", "0181", "0182", "0252", "160", "GTIN"])
+      expect(ICD.has(code)).toBe(false);
+  });
 });
 
 /** The codes in a genericode file, read only to compare membership. */
@@ -127,6 +143,7 @@ const PAIRS: [string, (typeof CODE_LISTS)[number], string[]][] = [
   ["eas.gc", EAS, []],
   ["UNECERec20.gc", REC20, []],
   ["ISO4217.gc", ISO4217, []],
+  ["ISO3166.gc", ISO3166, []],
   // 261 and 389 (self-billing) are held to detect self-billed documents on receipt.
   ["UNCL1001-inv.gc", UNCL1001, ["261", "389", "81", "83", "381", "396", "532"]],
 ];
@@ -145,6 +162,17 @@ describe.skipIf(!existsSync(new URL("pint-aunz@1.1.4/trn-invoice/codelist/", ART
           .map((c) => c.code)
           .filter((c) => !official.has(c) && !allowed.includes(c) && !newer.includes(c));
         expect(extra).toEqual([]);
+      });
+      // The ICD codes are the official list exactly; 1.1.3's is older, without
+      // 0249 to 0251. Every official country is held too.
+      test(`${version}: ICD.gc and ISO3166.gc, both ways`, () => {
+        const at = (file: string) =>
+          genericodeIds(new URL(`pint-aunz@${version}/trn-invoice/codelist/${file}`, ARTEFACTS));
+        const icd = at("ICD.gc");
+        const newer = version === "1.1.3" ? ["0249", "0250", "0251"] : [];
+        expect([...ICD].filter((c) => !icd.has(c) && !newer.includes(c))).toEqual([]);
+        expect([...icd].filter((c) => !ICD.has(c))).toEqual([]);
+        expect([...at("ISO3166.gc")].filter((c) => !ISO3166.has(c))).toEqual([]);
       });
     }
   },

@@ -2,7 +2,7 @@
   "$comment": "Converter test vector for @nexustech/au-einvoice. CC0-1.0: no rights reserved. Every party, number and address is fictitious; the ABNs are valid check-digit examples.",
   "license": "CC0-1.0",
   "name": "refusal-no-references",
-  "description": "No buyer reference and no purchase order reference: refused (ibt-010). A caller that accepts such an invoice sends \"n/a\" as the buyer reference.",
+  "description": "No buyer reference (ibt-010) and no purchase order reference: refused (aligned-ibrp-003). A caller that accepts such an invoice sends \"n/a\" as the buyer reference.",
   "covers": ["ibt-010", "ibt-013"],
   "document": {
     "$schema": "https://bookkee.dev/schema/invoice/v1",
@@ -133,7 +133,7 @@
     "ok": false,
     "refusals": [
       {
-        "rule": "ibt-010",
+        "rule": "aligned-ibrp-003",
         "reason": "missing_term",
         "kind": "structural"
       }

@@ -2,7 +2,7 @@
   "$comment": "Converter test vector for @nexustech/au-einvoice. CC0-1.0: no rights reserved. Every party, number and address is fictitious; the ABNs are valid check-digit examples.",
   "license": "CC0-1.0",
   "name": "refusal-no-terms",
-  "description": "An amount due with no due date and no payment terms: refused (ibr-co-25). toUbl doesn't write n/a terms.",
+  "description": "An amount due with no due date and no payment terms: refused (aligned-ibrp-061). toUbl doesn't write n/a terms.",
   "covers": ["ibt-009", "ibt-020", "ibt-115"],
   "document": {
     "$schema": "https://bookkee.dev/schema/invoice/v1",
@@ -135,7 +135,7 @@
     "ok": false,
     "refusals": [
       {
-        "rule": "ibr-co-25",
+        "rule": "aligned-ibrp-061",
         "reason": "missing_term",
         "kind": "structural"
       }

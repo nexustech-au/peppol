@@ -61,8 +61,11 @@ export interface Item {
   pointers: { net: string; gst: string; total: string; percent: string };
   /** The given figures the item's GST comes from. */
   gstFrom: string[];
-  /** The business terms of the item's net, category and rate. */
-  terms: { net: string; category: string; rate: string };
+  /**
+   * The business terms of the item's net, category and rate, and the PINT
+   * rule a missing net fails.
+   */
+  terms: { net: string; category: string; rate: string; netRule: string };
 }
 
 function dec(value: string | undefined): Decimal | undefined {
@@ -109,12 +112,17 @@ export function resolveItem(
   const total = dec(input.total);
   const count = [net, gst, total].filter((d) => d !== undefined).length;
   if (count < 2) {
-    // Its net, unless that is the one given: then its GST.
+    // Its net, under the rule a missing net fails, unless that is the one
+    // given: then its GST or total, which have no rule or term (tax.amount).
     const gstMissing = net !== undefined;
     refusals.push({
-      rule: gstMissing ? input.terms.rate : input.terms.net,
+      rule: gstMissing ? "tax.amount" : input.terms.netRule,
       reason: "missing_term",
-      pointers: [input.at],
+      pointers: [
+        ...(net === undefined ? [pointers.net] : []),
+        ...(gst === undefined ? [pointers.gst] : []),
+        ...(total === undefined ? [pointers.total] : []),
+      ],
       message: gstMissing
         ? `${input.label} gives only its net: give its GST (tax.amount) or its total too`
         : `${input.label} gives ${total === undefined && gst === undefined ? "no amount" : `only its ${total !== undefined ? "total" : "GST"}`}: give its net (${input.terms.net}) too, or its ${total !== undefined ? "GST (tax.amount)" : "total"}`,
@@ -150,7 +158,11 @@ export function resolveItem(
   const zero = ZERO_RATED.has(code);
   const expected = round(divide(multiply(figures.net, rate), HUNDRED, 10), 2);
   const fromNetAndTotal = gst === undefined;
-  if (!within(figures.gst, zero ? ZERO : expected, zero ? ZERO : CENT)) {
+  // Its GST has its net's sign, or is zero.
+  const opposite =
+    (figures.gst.units < 0n && figures.net.units > 0n) ||
+    (figures.gst.units > 0n && figures.net.units < 0n);
+  if (!within(figures.gst, zero ? ZERO : expected, zero ? ZERO : CENT) || opposite) {
     const shown = fromNetAndTotal
       ? `its net ${format(figures.net)} and total ${format(figures.total)} differ by ${format(figures.gst)}`
       : `its GST is ${format(figures.gst)}`;
@@ -160,7 +172,9 @@ export function resolveItem(
       pointers: fromNetAndTotal ? [pointers.net, pointers.total] : [pointers.gst],
       message: zero
         ? `${input.label} is in category ${code}, with no GST; ${shown}`
-        : `${input.label}'s GST is ${format(figures.gst)}${fromNetAndTotal ? ", its total less its net" : ""}; its net ${format(figures.net)} × ${format(rate)}% is ${format(expected)}, more than 0.01 away`,
+        : opposite && within(figures.gst, expected, CENT)
+          ? `${input.label}'s GST is ${format(figures.gst)}${fromNetAndTotal ? ", its total less its net" : ""}: its net is ${format(figures.net)}, and its GST has the net's sign or is 0.00`
+          : `${input.label}'s GST is ${format(figures.gst)}${fromNetAndTotal ? ", its total less its net" : ""}; its net ${format(figures.net)} × ${format(rate)}% is ${format(expected)}, more than 0.01 away`,
     });
   }
   return {

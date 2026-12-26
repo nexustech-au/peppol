@@ -158,9 +158,9 @@ const FAULTS: [string, (d: Doc) => void][] = [
     },
   ],
   ["no GST total (ibt-110)", (d) => delete d.totals.tax],
-  ["no number (ibt-001)", (d) => delete d.number],
-  ["no buyer reference (ibt-010)", (d) => delete d.references],
-  ["no due date or terms (ibr-co-25)", (d) => delete d.due_date],
+  ["no number (ibr-002)", (d) => delete d.number],
+  ["no buyer reference (aligned-ibrp-003)", (d) => delete d.references],
+  ["no due date or terms (aligned-ibrp-061)", (d) => delete d.due_date],
   ["an unknown code on another line", (d) => (d.lines[2].tax.code = "X")],
   ["a duplicate code id", (d) => d.tax_codes.push({ id: "Z", category: "GST", rate: "export" })],
   ["taxes [null]", (d) => (d.taxes = [null])],
@@ -183,6 +183,49 @@ const FAULTS: [string, (d: Doc) => void][] = [
     },
   ],
   ["an allowance's kind 5", (d) => (d.allowances_charges[0].kind = 5)],
+  [
+    "a line charge and allowance, and unit prices",
+    (d) => {
+      d.lines[0].allowances_charges = [
+        { kind: "charge", amount: "5.00", reason: "Freight" },
+        { kind: "allowance", amount: "5.00", reason: "Discount" },
+      ];
+      for (const l of d.lines) l.unit_price = "100.00";
+    },
+  ],
+  [
+    "a price derived from quantity 4",
+    (d) => {
+      d.lines[1].quantity = "4";
+    },
+  ],
+  [
+    "two rows of one rate, splitting it",
+    (d) => {
+      d.tax_codes.push({ id: "S10b", category: "GST", rate: "standard", percent: "10.00" });
+      d.lines[2].tax.code = "S10b";
+      d.taxes = [
+        { code: "S10", base: "190.00", amount: "19.00" },
+        { code: "S10b", base: "100.00", amount: "10.00" },
+      ];
+    },
+  ],
+  [
+    "two rows for one code (ibt-118)",
+    (d) => {
+      d.taxes = [
+        { code: "S10", base: "145.00", amount: "14.50" },
+        { code: "S10", base: "145.00", amount: "14.50" },
+      ];
+    },
+  ],
+  [
+    "two Z rows (z-01)",
+    (d) => {
+      zOnlyRow(d);
+      d.taxes.push({ code: "Z", base: "0.00", amount: "0.00" });
+    },
+  ],
   ["another line's net not a decimal", (d) => (d.lines[2].net = "abc")],
   ["totals.paid not a decimal", (d) => (d.totals.paid = "abc")],
   ["a row base with too many decimals", (d) => (d.taxes[0].base = "1.234")],
@@ -194,6 +237,11 @@ const FIGURES = [
   "/lines/0/total",
   "/lines/1/net",
   "/lines/0/quantity",
+  "/lines/0/unit_price",
+  "/lines/0/allowances_charges/0/amount",
+  "/lines/0/allowances_charges/1/amount",
+  "/taxes/1/base",
+  "/taxes/1/amount",
   "/allowances_charges/0/amount",
   "/allowances_charges/0/tax/amount",
   "/allowances_charges/0/total",
@@ -214,8 +262,8 @@ interface Position {
 const POSITIONS: Position[] = [
   ...FIGURES.map((at) => ({
     at,
-    // A quantity or percent has no decimals limit: 1.234 is a good one.
-    bad: /(percent|quantity)$/.test(at) ? ["abc", 5, null] : ["abc", "1.234", 5, null],
+    // A quantity, price or percent has no decimals limit: 1.234 is a good one.
+    bad: /(percent|quantity|unit_price)$/.test(at) ? ["abc", 5, null] : ["abc", "1.234", 5, null],
     good: (o: unknown) => [o, "0.00", "7.00", "1000.00"],
   })),
   {
@@ -228,8 +276,19 @@ const POSITIONS: Position[] = [
     bad: [5, null],
     good: (o) => [o, { code: "Z", amount: "0.00" }],
   },
-  { at: "/lines/0/tax/code", bad: [5, null, "X"], good: (o) => [o, "Z"] },
-  { at: "/taxes/0/code", bad: [5, null, "X"], good: (o) => [o, "Z"] },
+  { at: "/lines/0/tax/code", bad: [5, null, "X", ""], good: (o) => [o, "Z"] },
+  { at: "/taxes/0/code", bad: [5, null, "X", ""], good: (o) => [o, "Z"] },
+  { at: "/taxes/1/code", bad: [5, null, "X", ""], good: (o) => [o, "Z"] },
+  {
+    at: "/taxes/1",
+    bad: [null, 5],
+    good: (o) => [o, { code: "Z", base: "0.00", amount: "0.00" }],
+  },
+  {
+    at: "/lines/0/allowances_charges/0",
+    bad: [null, 5],
+    good: (o) => [o, { kind: "allowance", amount: "5.00", reason: "x" }],
+  },
   {
     at: "/tax_codes/0",
     bad: [null, 5],

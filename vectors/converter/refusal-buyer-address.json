@@ -2,7 +2,7 @@
   "$comment": "Converter test vector for @nexustech/au-einvoice. CC0-1.0: no rights reserved. Every party, number and address is fictitious; the ABNs are valid check-digit examples.",
   "license": "CC0-1.0",
   "name": "refusal-buyer-address",
-  "description": "No buyer ABN or electronic address: buyer_address_missing. toUbl doesn't take the business's own ABN from the caller.",
+  "description": "No buyer ABN, NZBN or electronic address: refused (ibr-080, buyer_address_missing). toUbl doesn't take the business's own ABN from the caller.",
   "covers": ["ibt-049"],
   "document": {
     "$schema": "https://bookkee.dev/schema/invoice/v1",
@@ -82,7 +82,7 @@
     "ok": false,
     "refusals": [
       {
-        "rule": "ibt-049",
+        "rule": "ibr-080",
         "reason": "buyer_address_missing",
         "kind": "structural"
       }

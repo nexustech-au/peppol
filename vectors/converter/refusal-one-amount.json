@@ -2,7 +2,7 @@
   "$comment": "Converter test vector for @nexustech/au-einvoice. CC0-1.0: no rights reserved. Every party, number and address is fictitious; the ABNs are valid check-digit examples.",
   "license": "CC0-1.0",
   "name": "refusal-one-amount",
-  "description": "A line with only its net and a line with only its total: each gives one amount, and is refused at the line, naming the missing term (its GST, ibt-152; its net, ibt-131).",
+  "description": "A line with only its net and a line with only its total: each gives one amount, and is refused at the figures it leaves out (its GST and total, tax.amount; its net and GST, ibr-024).",
   "covers": ["ibt-131", "ibt-152"],
   "document": {
     "$schema": "https://bookkee.dev/schema/invoice/v1",
@@ -134,12 +134,12 @@
     "ok": false,
     "refusals": [
       {
-        "rule": "ibt-152",
+        "rule": "tax.amount",
         "reason": "missing_term",
         "kind": "structural"
       },
       {
-        "rule": "ibt-131",
+        "rule": "ibr-024",
         "reason": "missing_term",
         "kind": "structural"
       }

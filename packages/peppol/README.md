@@ -86,11 +86,11 @@ Options:
 | `conversionDate` | The day of the conversion, `YYYY-MM-DD`. With no `target`, the version mandatory that day is used. `toUbl` reads no clock, so give one. |
 | `validationOnly` | See [Validation-only mode](#validation-only-mode).                                                                                      |
 
-`toUbl` throws a `TypeError` if you give neither `target` nor `conversionDate`.
+`toUbl` throws a `TypeError` if you give neither `target` nor `conversionDate`. The options `ownAbn`, `ownName` and `id` were removed in 0.3: each, given, is refused under the rule `options` (`invalid_value`, with no pointer). The document gives every term itself.
 
 ### The document
 
-A Bookkee document is version `"0.3"` (`bookkee`). A document with no version, or another one, is refused under the rule `bookkee` (`missing_term` or `unsupported`) and nothing else in it is read.
+A Bookkee document is version `"0.3"` (`bookkee`). The version is read first. A document with none is refused under the rule `bookkee` as `missing_term`, one with another as `unsupported` (or `invalid_value` when it isn't a string), and nothing else in it is read, whatever its shape.
 
 - **`tax_codes`** (required) lists each tax the document uses, once. Each code has a unique `id`, an optional `name` (the ledger's, not written), a `category` of `"GST"` or `"other"`, and:
   - for `GST`, a `rate` (`standard`, `free`, `input_taxed`, `export` or `out_of_scope`) and, for `standard`, a `percent`. Z, E and G have a percent of 0, given or not; O has none.
@@ -100,7 +100,13 @@ A Bookkee document is version `"0.3"` (`bookkee`). A document with no version, o
 - **`totals`** gives `net`, `tax` and `total` (ibt-109, ibt-110, ibt-112): each is required. `lines`, `allowances`, `charges`, `paid`, `rounding` and `due` may be left out.
 - **`bookkeeping`** on a line, or on an allowance or charge, holds the ledger's `account`, `project`, `cost_centre` and `tracking` (`[{ category, option }]`). It is not written. A document-level `narration` is not written either.
 
-A code with no category, a GST code with no rate, an `other` code with no `pint_category` or a GST code with one, and a second code with the same id are refused under the rule `tax_codes` at the code. A reference to an id that isn't in `tax_codes` is refused at the reference, under the item's tax category term (ibt-151 lines, ibt-095 allowances, ibt-102 charges, ibt-118 rows). An item with no tax at all is refused as `missing_tax_category` (`aligned-ibrp-050-aunz` lines, `-032` allowances, `-037` charges). Each of these leaves the items and rows that use the code with no tax: nothing else is refused for them.
+A string the document needs (the number, issue and due dates, a party's name, the buyer reference or purchase order, a line's name, the payment terms) that is blank, or only spaces, is read as left out, and refused where it is needed. A blank tax code, row code or code id is refused at it as `missing_term`.
+
+A key 0.3 removed is refused at its pointer as `invalid_value`, never ignored: the document-level `bookkeeping` (rule `type`), `lines[].item` (`ibg-31`), an item's or row's own `category`, `rate` or `percent` (its tax category term), and `totals.prices_include_tax` (`ibg-22`; give a GST-inclusive item its `total` and GST).
+
+A code with no category, a GST code with no rate, an `other` code with no `pint_category` or a GST code with one, and a second code with the same id are refused under the rule `tax_codes` at the code. Every code is checked, used or not: an unused standard-rated code with no percent, or at 0 or below, and an unused Z, E, G or O code at a rate other than 0, are refused under `tax_codes` at its percent. A used code's rate is checked at its items and rows, under the rule that fires. A reference to an id that isn't in `tax_codes` is refused at the reference, under the item's tax category term (ibt-151 lines, ibt-095 allowances, ibt-102 charges, ibt-118 rows). An item with no tax at all is refused as `missing_tax_category` (`aligned-ibrp-050-aunz` lines, `-032` allowances, `-037` charges). Each of these leaves the items and rows that use the code with no tax: nothing else is refused for them.
+
+A line's `barcode` gives its scheme, as an ISO 6523 ICD code such as `0160` or a name such as `GTIN` (`ibr-064` when it has none, `ibr-cl-21` when it isn't one), and its `origin_country` is an ISO 3166-1 code (`ibr-cl-15`).
 
 ### What it derives
 
@@ -116,7 +122,7 @@ if (result.ok) {
 | Term                                  | Derived from                                                                                                    |
 | ------------------------------------- | --------------------------------------------------------------------------------------------------------------- |
 | Seller address (ibt-034)              | The supplier's ABN (`0151`), else its NZBN (`0088`).                                                            |
-| Buyer address (ibt-049)               | The buyer's ABN.                                                                                                |
+| Buyer address (ibt-049)               | The buyer's ABN (`0151`), else its NZBN (`0088`).                                                               |
 | Legal ids (ibt-030, ibt-047)          | The party's ABN, else its NZBN. PINT A-NZ requires them.                                                        |
 | Seller GST id (ibt-031)               | The ABN's 11 digits plus any 3-digit `AU:GST_BRANCH`. Left out when all is `O`, unless it's the only seller id. |
 | Countries (ibt-040, ibt-055)          | The ABN (AU) or NZBN (NZ) the party is keyed by, when no country is printed. One that differs is refused.       |
@@ -132,16 +138,17 @@ if (result.ok) {
 | Amount due (ibt-115)                  | Total less paid, plus rounding.                                                                                 |
 | Zero rate (ibt-152, ibt-096, ibt-103) | `0` for a Z, E or G item whose code has no percent. An O item's rate of 0 is left out.                          |
 
-The document's number (ibt-001), buyer name (ibt-044), buyer reference (ibt-010) and payment terms are never filled in:
+The document's number (ibt-001), buyer name (ibt-044), buyer reference (ibt-010) and payment terms are never filled in. Each is refused under the PINT rule that fires without it:
 
-- **No number**: refused as `missing_term` (`ibt-001`).
-- **No buyer name**: refused as `buyer_name_missing` (`ibt-044`).
-- **No buyer reference and no purchase order**: refused as `missing_term` (`ibt-010`). Give `"n/a"` as the buyer reference where there is none: it is written, and `toJson` reads it back as given.
-- **An amount due with no due date and no payment terms**: refused as `missing_term` (`ibr-co-25`), on an invoice.
+- **No number**: `ibr-002` (`missing_term`).
+- **No buyer name**: `ibr-007` (`buyer_name_missing`).
+- **No buyer reference and no purchase order**: `aligned-ibrp-003` (`missing_term`). Give `"n/a"` as the buyer reference where there is none: it is written, and `toJson` reads it back as given.
+- **An amount due with no due date and no payment terms**: `aligned-ibrp-061` (`missing_term`), on an invoice.
+- **No ABN or NZBN for the buyer's electronic address**: `ibr-080` (`buyer_address_missing`).
 
 #### Prices
 
-A given unit price is GST-exclusive, and is checked as given. With none, the price is the net ÷ the quantity (× the base quantity) when that division is exact in at most 6 decimals, written with the fewest from 2: 10.00 ÷ 4 is 2.50, and 1.00 ÷ 8 is 0.125. Where it isn't exact, as with 10.00 ÷ 3, the line is refused as missing its price (`ibt-146`, `missing_term`) at `/lines/N/unit_price`: give the price. A line with no quantity and no price is 1 at its net. A negative price becomes a positive price on a negative quantity.
+A given unit price is GST-exclusive, and is checked as given. With none, the price is the net ÷ the quantity (× the base quantity) when that division is exact in at most 6 decimals, written with the fewest from 2: 10.00 ÷ 4 is 2.50, and 1.00 ÷ 8 is 0.125. Where it isn't exact, as with 10.00 ÷ 3, the line is refused as missing its price (`ibt-146`, `missing_term`) at `/lines/N/unit_price`: give the price. A line with no quantity and no price is 1 at its net, and a line with a quantity of 0, a net of 0 and no price has a price of 0.00. Each derived price is in `report.derived`. A negative price becomes a positive price on a negative quantity.
 
 A price can be for more than one unit: 12.00 per 100 screws. Give the line a `base_quantity` (ibt-149), and optionally its `base_unit_code` (ibt-150), which must be the line's `unit_code`:
 
@@ -167,13 +174,13 @@ Each line, and each document allowance or charge, carries its figures:
 - `tax.amount`: its GST
 - `total`: GST-inclusive
 
-Each item gives at least two of the three, and the third is net + GST = total. One alone is refused at the item, as `missing_term`, naming the missing term: the GST rate (ibt-152, ibt-096, ibt-103) when only the net is given, else the net. When all three are given, they must agree exactly (`arithmetic`, under the net's term). A figure worked out is in `report.derived`, at its pointer: the net under its business term, the GST as `tax.amount`. The total is never written, so it is never derived.
+Each item gives at least two of the three, and the third is net + GST = total. One alone is refused as `missing_term`, pointing at each figure it leaves out. With only the net, the rule is `tax.amount` (the GST has no business term, and no PINT rule fires); with no net, it is the rule a missing net fails: `ibr-024` for a line, `ibr-031` for an allowance, `ibr-036` for a charge. A line allowance or charge with no amount is `ibr-041` or `ibr-043`. When all three are given, they must agree exactly (`arithmetic`, under the net's term). A figure worked out is in `report.derived`, at its pointer: the net under its business term, the GST as `tax.amount`. The total is never written, so it is never derived.
 
 `toUbl` writes every given figure as given and checks it. Nothing is rounded, moved or worked out from a percent:
 
-- **Each item's GST** is within 0.01 of its net × its code's percent, rounded to the cent (half away from zero), and is 0.00 for a Z, E, G or O code. Otherwise it is refused at the item, naming its rate (ibt-152) or category (ibt-151).
+- **Each item's GST** is within 0.01 of its net × its code's percent, rounded to the cent (half away from zero), has its net's sign or is 0.00, and is 0.00 for a Z, E, G or O code. Otherwise it is refused at the item, naming its rate (ibt-152) or category (ibt-151).
 - **Sums**: the line nets, less allowances and plus charges, equal the GST-exclusive total exactly (`ibr-co-13`); `ibr-co-10` to `ibr-co-16` are all exact. A missing sum of lines, allowances or charges is the exact sum; the net, GST and total are given.
-- **Rows**: each rate's taxable amount is the exact sum of its items' nets, less allowances and plus charges, and its GST the exact sum of its items' GST. A printed row is checked against those sums: its base (`ibt-116`) and its GST (`ibt-117`), refused as `arithmetic` at the row and its items. A rate in use with no printed row gets one, after the printed rows, recorded in `report.derived`. The GST total is the rows' sum exactly (`ibr-co-14`). Z, E, G and O have one row a category, as PINT sums them.
+- **Rows**: each rate's taxable amount is the exact sum of its items' nets, less allowances and plus charges, and its GST the exact sum of its items' GST. A rate's printed rows, together, are checked against those sums, refused as `arithmetic` at the rows and their items: under PINT's row rule where it fires (`-08` for a base; 051 and `-09` for GST), else as `ibt-116` (base) or `ibt-117` (GST). So two rows for one rate that each repeat its sums are refused, and two standard-rated rows for one code are also refused as `ibt-118` (`invalid_value`). A rate in use with no printed row gets one, after the printed rows, recorded in `report.derived`. A Z, E or G row whose code has no percent is written at 0, as its items are (`aligned-ibrp-048-aunz` needs a row's rate). The GST total is the rows' sum exactly (`ibr-co-14`). Z, E, G and O have one row a category, as PINT sums them.
 - **A printed amount due** is never rewritten: one that isn't the total less paid, plus rounding, is refused (`ibr-co-16`), whatever is printed beside it: a deposit, a carried balance, or a due of 0.00 on a receipt. No paid amount is worked out from them. No rounding amount (ibt-114) is ever derived; a printed one (cash rounding) is kept.
 
 - **PINT A-NZ's own rules** for what `toUbl` writes:
@@ -181,10 +188,9 @@ Each item gives at least two of the three, and the third is net + GST = total. O
   - a standard-rated item has a rate above 0 (`aligned-ibrp-s-05-aunz` for lines, `-06` for allowances, `-07` for charges), and a Z, E or G item a rate of 0 (`aligned-ibrp-z-05-aunz` to `-07`, and the E and G rules);
   - each row's GST meets `aligned-ibrp-051-aunz` as the validator runs it: with the rate rounded to a whole number (halves up), a rate of 0 needs a GST that rounds to 0, and any other is within 1.00 of the taxable amount × rate. A standard-rated row's GST is also within 1.00 of its taxable amount × rate (`aligned-ibrp-s-09-aunz`), with no exception for a rate under 0.5%;
   - an S row has S items (`aligned-ibrp-s-01-aunz`), and Z, E, G and O have one printed row each (`aligned-ibrp-z-01-aunz`, and the E, G and O rules);
-  - a category O code has no rate: a rate of 0 is left out and recorded in `report.derived`; any other is refused (`aligned-ibrp-o-05-aunz` lines, `-06` allowances, `-07` charges; `ibt-119` rows);
+  - a category O code has no rate: a rate of 0 is left out and recorded in `report.derived`; any other is refused as `invalid_value` under its rate's term (ibt-152 lines, ibt-096 allowances, ibt-103 charges, ibt-119 rows), since an O rate is never written and no PINT rule can fire;
   - a printed standard-rated row has a line, allowance or charge at its rate (`aligned-ibrp-s-08-aunz`);
   - a category O item or row can't be beside items in another category (`aligned-ibrp-o-11-aunz` to `-o-14-aunz`): an O document allowance or charge, an O row no item uses, or O lines beside a document allowance or charge, or a printed row no item uses, in another category. O lines beside other lines are [#32](https://github.com/nexustech-au/peppol/issues/32);
-  - a GST-inclusive item at −100% has no net, and is refused at its rate.
 
 The currency isn't checked against the supplier's country.
 
@@ -198,7 +204,7 @@ A refusal points at the printed figures it came from: a figure that wasn't print
 
 A means with an account and no code is written as a credit transfer (`30`). A credit transfer, code `30` or `58` given or derived, needs the account `id` (ibt-084): without one, `toUbl` refuses with `missing_term`. The rule is `aligned-ibrp-018` when the code is given and the id is missing or empty, `aligned-ibrp-016` when it is blank (spaces only), else `ibt-084`. A `BPAY` entry (`{ code: "BPAY", bpay: { biller_code, crn } }`) is written as [A-NZ Peppol Guidance Note 02](https://github.com/A-NZ-PEPPOL/Guidance-documents/blob/master/GuidanceNote02_Payment_Means_Code.md) shows: code `30`, the CRN as the payment id, the biller code as the account and `BPAY` as the branch. An empty or blank biller code (ibt-084) is refused with `missing_term` and rule `aligned-ibrp-016`. PINT does not require the CRN (ibt-083): a missing or blank one is left out, with no payment id. `toJson` reads that shape back as a `BPAY` entry. A means with no code, account, BPAY or wallet details is left out with a `W_NOT_WRITTEN` warning. A means' `text` is written as the payment means code's name.
 
-A `wallet` (`{ network, chain_id?, token, token_contract?, address, memo? }`) is a digital wallet to pay into. It is written as code `ZZZ` (mutually defined), with the text `"<token> on <network>"` (ibt-082), the address as the account id (ibt-084), and the memo as the payment id (ibt-083) when the document has no `payment.reference`. The chain id and token contract have no place in PINT A-NZ and are not written. A wallet with no network or token (`ibt-082`) or no address (`ibt-084`) is refused as `missing_term`; one given with a code other than `ZZZ`, or beside an account or BPAY details, is refused as `invalid_value`. `toJson` reads a `ZZZ` means back as given: its code, text, account and payment id.
+A `wallet` (`{ network, chain_id?, token, token_contract?, address, memo? }`) is a digital wallet to pay into. It is written as code `ZZZ` (mutually defined), with the text `"<token> on <network>"` (ibt-082), the address as the account id (ibt-084), and the memo as the payment id (ibt-083) when the document has no `payment.reference`. The chain id and token contract have no place in PINT A-NZ and are not written; nor are the network and token when the means gives a `text`, nor the memo when there is a `payment.reference`. Each one given and not written is warned `W_NOT_WRITTEN` at its pointer. A wallet with no network or token (`ibt-082`) or no address (`ibt-084`) is refused as `missing_term`; one given with a code other than `ZZZ`, or beside an account or BPAY details, is refused as `invalid_value`. `toJson` reads a `ZZZ` means back as given: its code, text, account and payment id.
 
 ```ts
 const crypto = toUbl(
@@ -232,7 +238,7 @@ Some valid tax invoices are very light: a long description of the work, one pric
 
 - **No lines**: refused (`ibg-25`). No line is made from the totals.
 - **No tax code**: a line with none is refused (`aligned-ibrp-050-aunz`, naming ibt-151). None is inferred from the GST shown, from a page that shows no GST, or from the supplier's country.
-- **One figure**: a line that gives only its total is refused as missing its net (ibt-131). The GST is never worked out from a rate.
+- **One figure**: a line that gives only its total is refused as missing its net and GST (`ibr-024`). The GST is never worked out from a rate.
 - **Missing totals**: the GST-exclusive total, GST total and total are required (ibt-109, ibt-110, ibt-112).
 - **Countries**: a printed country that differs from the one the party's ABN or NZBN implies is refused (`ibt-040`, `ibt-055`), not overwritten.
 
@@ -245,7 +251,7 @@ const plumber = toUbl(
   },
   { target: "pint-aunz@1.1.4" },
 );
-!plumber.ok && plumber.refusals.map((r) => r.rule); // ["ibt-131", "ibt-109", "ibt-110"]
+!plumber.ok && plumber.refusals.map((r) => r.rule); // ["ibr-024", "ibt-109", "ibt-110"]
 ```
 
 ### Refusals
@@ -267,9 +273,9 @@ if (!refusal.ok) {
 }
 ```
 
-Each refusal has a `rule`, a `reason`, the JSON `pointers` it's about, and a `kind`. The `rule` is the PINT A-NZ rule the UBL would fail, such as `ibr-cl-01` for a self-billed type code or `aligned-ibrp-018` for a credit transfer with no account id; the message then names the business term. Where no rule would fire, because the term can't be written at all, the `rule` is the business term. Five rules are neither a PINT rule nor a business term: `type`, for a value outside the types in a field with no business term, or a document that isn't an object (`invalid_value`), and for an unmapped fragment's `path` or `xml` left out (`missing_term`); `decimal`, for a figure that isn't a decimal string (`not_a_decimal`); `xml-char`, for a string with a character XML can't hold (`invalid_value`); `bookkee`, for the document's version; and `tax_codes`, for a tax code that can't be used.
+Each refusal has a `rule`, a `reason`, the JSON `pointers` it's about, and a `kind`. The `rule` is the PINT A-NZ rule the UBL would fail, such as `ibr-cl-01` for a self-billed type code or `aligned-ibrp-018` for a credit transfer with no account id; the message then names the business term. Where no rule would fire, because the term can't be written at all, the `rule` is the business term. Seven rules are neither a PINT rule nor a business term: `type`, for a value outside the types in a field with no business term, or a document that isn't an object (`invalid_value`), and for an unmapped fragment's `path` or `xml` left out (`missing_term`); `decimal`, for a figure that isn't a decimal string (`not_a_decimal`); `xml-char`, for a string with a character XML can't hold (`invalid_value`); `bookkee`, for the document's version; `tax_codes`, for a tax code that can't be used; `tax.amount`, for an item that gives only its net; and `options`, for an option 0.3 removed.
 
-- `invoice_invalid`: the invoice's own arithmetic is wrong. The totals formulas (ibr-co-10 to ibr-co-16) are tested exactly, as the validator tests them, so a cent off is refused; a line net may be up to 0.02 off (aligned-ibrp-053). A printed row's taxable amount and GST must equal its rate's sums exactly (ibt-116, ibt-117). A Z, E, G or O row's GST must be zero exactly (aligned-ibrp-z-09-aunz, and e-, g- and o-09). The supplier must fix it.
+- `invoice_invalid`: the invoice's own arithmetic is wrong. The totals formulas (ibr-co-10 to ibr-co-16) are tested exactly, as the validator tests them, so a cent off is refused; a line net may be up to 0.02 off (aligned-ibrp-053). A rate's printed rows must equal its items' sums exactly (the -08 rules, 051 and the -09 rules where they fire, else ibt-116 and ibt-117). A Z, E, G or O row's GST must be zero exactly (aligned-ibrp-z-09-aunz, and e-, g- and o-09). The supplier must fix it.
 - `structural`: something is missing or can't be written. A line has no tax code, an amount has more decimals than the currency allows, or there is no ABN or NZBN for an electronic address.
 
 | `reason`                                                             | `kind`            | When                                                                                          |
@@ -279,7 +285,7 @@ Each refusal has a `rule`, a `reason`, the JSON `pointers` it's about, and a `ki
 | `missing_tax_category`                                               | `structural`      | A line, allowance or charge has no tax code.                                                  |
 | `buyer_name_missing`                                                 | `structural`      | No buyer name is printed.                                                                     |
 | `seller_address_missing`                                             | `structural`      | No ABN or NZBN for the seller's electronic address (ibt-034).                                 |
-| `buyer_address_missing`                                              | `structural`      | No ABN for the buyer's electronic address (ibt-049).                                          |
+| `buyer_address_missing`                                              | `structural`      | No ABN or NZBN for the buyer's electronic address (ibt-049).                                  |
 | `too_many_decimals`, `not_a_decimal`, `invalid_value`, `unsupported` | `structural`      | A value can't be written as it is, or the document type or version isn't supported.           |
 
 `toUbl` never rounds a given amount, and never gives a tax category.
@@ -324,7 +330,7 @@ if (result.ok) {
 It writes a 0.3 document:
 
 - **Tax codes**: one code for each distinct category and percent the UBL uses, as printed: `S10` for S at 10%, `S12.5`, and `Z`, `E`, `G` and `O`. A second code that would take the same id, such as S at `"10.00"` beside S at `"10"`, gets `-2` (`S10-2`).
-- **Line GST**: UBL doesn't carry an item's GST, so `toJson` writes each item's `tax.amount`. A Z, E, G or O item's is 0.00. For a standard rate (its codes with the same percent), each item's GST is its net × the percent, rounded to the cent (half away from zero). While their sum is off the rate's breakdown GST, a cent is moved on one item at a time: the items whose rounding remainder lies furthest in the direction needed first, ties by order (lines, then allowances and charges). No item moves more than a cent, so each stays within 0.01 of its rounded GST, as `toUbl` checks. Each item's GST is recorded in `report.derived`. When a cent an item can't reach the row, the rate's items get no GST, with a `W_LINE_GST` warning at the row; `toUbl` then refuses them, as each gives only its net.
+- **Line GST**: UBL doesn't carry an item's GST, so `toJson` writes each item's `tax.amount`. A Z, E, G or O item's is 0.00. For a standard rate (its codes with the same percent), each item's GST is its net × the percent, rounded to the cent (half away from zero). While their sum is off the rate's breakdown GST, a cent is moved on one item at a time: the items whose rounding remainder lies furthest in the direction needed first, ties by order (lines, then allowances and charges). No item moves more than a cent, so each stays within 0.01 of its rounded GST, as `toUbl` checks. Each item's GST is recorded in `report.derived`. When a cent an item can't reach the row, the rate's items get no GST, with a `W_LINE_GST` warning at the row; `toUbl` then refuses them, as each gives only its net. This is a known limit: a row whose GST is more than a cent an item off its items' rounded GST (a supplier that rounds once on the total, over many lines) can't be read into a document `toUbl` will write. The caller gives those items' GST.
 - **Payment means**: a `ZZZ` means is read as given: its code, its text (the code's name), its account and its payment id. It isn't read back as a wallet.
 
 It is tolerant. It warns instead of failing:
@@ -404,6 +410,9 @@ Each list has `id`, `name`, `source`, `version`, `complete`, `codes`, `has(code)
 | `UNCL4461`                | Payment means                             | UN/EDIFACT UNTDID 4461          |
 | `UNCL5189` and `UNCL7161` | Allowance and charge reasons              | UN/EDIFACT UNTDID               |
 | `REC20`                   | Units, with `unitCodeFor` and `unitLabel` | UNECE Recommendations 20 and 21 |
+| `ISO3166`                 | Countries (ISO 3166-1 alpha-2, 1A, XI)    | ISO 3166                        |
+
+`ICD` is the set of ISO 6523 ICD codes PINT A-NZ accepts for a scheme (ibr-cl-21), such as `0160` for a GTIN.
 
 The lists are written from these public sources. None is copied from OpenPeppol's files.
 

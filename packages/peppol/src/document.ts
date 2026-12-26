@@ -182,9 +182,12 @@ export interface Line {
   sku?: string;
   /** The buyer's item id (ibt-156). */
   buyer_item_id?: string;
-  /** The item's standard id (ibt-157): scheme `0160` for a GTIN. */
+  /**
+   * The item's standard id (ibt-157): its scheme an ISO 6523 ICD code, such
+   * as `0160`, or `GTIN` (ibr-064, ibr-cl-21).
+   */
   barcode?: SchemedId;
-  /** ISO 3166-1 alpha-2 (ibt-159). */
+  /** ISO 3166-1 alpha-2 (ibt-159, ibr-cl-15). */
   origin_country?: string;
   order_line_ref?: string;
   /** Absent means 1, or −1 when the net is negative. */
@@ -193,7 +196,11 @@ export interface Line {
   unit?: string;
   /** UN/ECE Rec 20 (or Rec 21 with X) code. */
   unit_code?: string;
-  /** GST-exclusive. Absent means the net ÷ the quantity. */
+  /**
+   * GST-exclusive. Absent means the net ÷ the quantity (× the base quantity),
+   * only where that division is exact in at most 6 decimals: otherwise the
+   * line is refused as missing its price (ibt-146).
+   */
   unit_price?: DecimalString;
   /**
    * How many units the price is for (ibt-149), above zero: 12.00 per 100

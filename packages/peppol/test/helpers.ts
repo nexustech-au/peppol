@@ -44,7 +44,6 @@ function canonical(el: XmlElement): string {
     .join(",");
   const kids = el.children
     .filter((c): c is XmlElement => c.kind === "element")
-    .filter((c) => !(c.local === "BuyerReference" && textTrim(c) === "n/a"))
     .map(canonical)
     .sort();
   const text = kids.length === 0 ? textTrim(el) : "";
@@ -61,8 +60,8 @@ function textTrim(el: XmlElement): string {
 /**
  * A form of a UBL document for comparing by business term: element order,
  * whitespace between elements, comments and namespace prefixes ignored;
- * text and decimals compared as printed (so at their scale); a buyer
- * reference of exactly "n/a" counts as absent.
+ * text and decimals compared as printed (so at their scale). A buyer
+ * reference of "n/a" is a buyer reference like any other.
  */
 export function businessTerms(xml: string): string {
   return canonical(parseXml(xml));

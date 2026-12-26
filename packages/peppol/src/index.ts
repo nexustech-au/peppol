@@ -6,6 +6,8 @@ export {
   CREDIT_NOTE_TYPE_CODES,
   currencyMinorUnits,
   EAS,
+  ICD,
+  ISO3166,
   ISO4217,
   REC20,
   SELF_BILLED_TYPE_CODES,
