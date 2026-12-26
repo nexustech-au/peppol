@@ -337,6 +337,262 @@ describe("issue #42: refused where PINT A-NZ fails", () => {
     expectFires(o, ["aligned-ibrp-o-11-aunz", "aligned-ibrp-o-12-aunz"]);
   });
 
+  test("the other two positions of aligned-ibrp-054 and -055: a line allowance and a document charge", () => {
+    const lineAllowance = (amount: string, net: string, tax: string, total: string) =>
+      invoice(
+        [
+          line(net, S10, {
+            unit_price: "100.00",
+            allowances_charges: [
+              { kind: "allowance", reason: "Discount", amount, base: "100.00", percent: "5" },
+            ],
+          }),
+        ],
+        [],
+        { lines: net, net, tax, total, due: total },
+      );
+    expect(refusedRules(lineAllowance("6.00", "94.00", "9.40", "103.40"))).toEqual([
+      "aligned-ibrp-054",
+    ]);
+    const allowed = written(lineAllowance("5.00", "95.00", "9.50", "104.50"));
+    expectPasses(allowed);
+    expectFires(
+      edit(
+        allowed,
+        /(<cac:AllowanceCharge>[\s\S]*?<cbc:Amount currencyID="AUD">)5\.00</,
+        "$16.00<",
+      ),
+      ["aligned-ibrp-054"],
+    );
+    const charge = (amount: string, net: string, tax: string, total: string) =>
+      invoice(
+        [line("100.00")],
+        [{ kind: "charge", reason: "Freight", amount, base: "100.00", percent: "10", tax: S10 }],
+        { lines: "100.00", charges: amount, net, tax, total, due: total },
+      );
+    expect(refusedRules(charge("12.00", "112.00", "11.20", "123.20"))).toEqual([
+      "aligned-ibrp-055",
+    ]);
+    const charged = written(charge("10.00", "110.00", "11.00", "121.00"));
+    expectPasses(charged);
+    expectFires(
+      edit(
+        charged,
+        /(<cac:AllowanceCharge>[\s\S]*?<cbc:Amount currencyID="AUD">)10\.00</,
+        "$112.00<",
+      ),
+      ["aligned-ibrp-055"],
+    );
+  });
+
+  test("an allowance or charge with a base and no percent, or a percent and no base (aligned-ibrp-057, -058)", () => {
+    const withBase = (kind: AllowanceCharge["kind"], extra: Partial<AllowanceCharge>) =>
+      invoice(
+        [line("100.00")],
+        [{ kind, reason: "Adjustment", amount: "10.00", tax: S10, ...extra }],
+        kind === "charge"
+          ? {
+              lines: "100.00",
+              charges: "10.00",
+              net: "110.00",
+              tax: "11.00",
+              total: "121.00",
+              due: "121.00",
+            }
+          : {
+              lines: "100.00",
+              allowances: "10.00",
+              net: "90.00",
+              tax: "9.00",
+              total: "99.00",
+              due: "99.00",
+            },
+      );
+    expect(refusedRules(withBase("allowance", { base: "100.00" }))).toEqual(["aligned-ibrp-057"]);
+    expect(refusedRules(withBase("charge", { percent: "10" }))).toEqual(["aligned-ibrp-058"]);
+    const xml = written(withBase("allowance", {}));
+    expectPasses(xml);
+    expectFires(
+      edit(
+        xml,
+        /(<cac:AllowanceCharge>[\s\S]*?<\/cbc:Amount>)/,
+        '$1<cbc:BaseAmount currencyID="AUD">100.00</cbc:BaseAmount>',
+      ),
+      ["aligned-ibrp-057"],
+    );
+  });
+
+  test("a standard-rated item at a rate of 0 (aligned-ibrp-s-05-aunz, -06, -07)", () => {
+    const S0 = { ...S10, percent: "0" };
+    expect(
+      refusedRules(
+        invoice([line("100.00", S0)], [], {
+          net: "100.00",
+          tax: "0.00",
+          total: "100.00",
+          due: "100.00",
+        }),
+      ),
+    ).toEqual(["aligned-ibrp-s-05-aunz"]);
+    expect(
+      refusedRules(
+        invoice(
+          [line("100.00")],
+          [{ kind: "charge", reason: "Freight", amount: "10.00", tax: S0 }],
+          {
+            lines: "100.00",
+            charges: "10.00",
+            net: "110.00",
+            tax: "10.00",
+            total: "120.00",
+            due: "120.00",
+          },
+        ),
+      ),
+    ).toEqual(["aligned-ibrp-s-07-aunz"]);
+    const xml = written(
+      invoice([line("100.00")], [], {
+        net: "100.00",
+        tax: "10.00",
+        total: "110.00",
+        due: "110.00",
+      }),
+    );
+    expectFires(edit(xml, /(<cac:ClassifiedTaxCategory>[\s\S]*?<cbc:Percent>)10</, "$10<"), [
+      "aligned-ibrp-s-05-aunz",
+    ]);
+  });
+
+  test("a printed row with no rate (aligned-ibrp-048-aunz), except O, whose rate is never written", () => {
+    const FREE = { category: "GST", rate: "free", percent: "0" } as const;
+    const totals = { net: "1000.00", tax: "0.00", total: "1000.00", due: "1000.00" };
+    const unrated = invoice([line("1000.00", FREE)], [], totals, [
+      { category: "GST", rate: "free", base: "1000.00", amount: "0.00" },
+    ]);
+    const r = toUbl(unrated, TARGET);
+    expect(r.ok ? [] : r.refusals.map((x) => [x.rule, x.pointers])).toEqual([
+      ["aligned-ibrp-048-aunz", ["/taxes/0/percent"]],
+    ]);
+    const xml = written(
+      invoice([line("1000.00", FREE)], [], totals, [{ ...FREE, base: "1000.00", amount: "0.00" }]),
+    );
+    expectPasses(xml);
+    expectFires(edit(xml, /(<cac:TaxSubtotal>[\s\S]*?)<cbc:Percent>0<\/cbc:Percent>/, "$1"), [
+      "aligned-ibrp-048-aunz",
+    ]);
+    // An O row given a percent is written without it, and passes.
+    const O = { category: "GST", rate: "out_of_scope" } as const;
+    const o = written(
+      invoice([line("1000.00", O)], [], totals, [
+        { ...O, percent: "10", base: "1000.00", amount: "0.00" },
+      ]),
+    );
+    expect(o).not.toContain("<cbc:Percent>");
+    expectPasses(o);
+  });
+
+  test("a printed O row that no item uses, beside standard-rated lines (aligned-ibrp-o-11 and -12)", () => {
+    const rows = [
+      { ...S10, base: "100.00", amount: "10.00" },
+      { category: "GST", rate: "out_of_scope", base: "0.00", amount: "0.00" } as const,
+    ];
+    const totals = { net: "100.00", tax: "10.00", total: "110.00", due: "110.00" };
+    expect(refusedRules(invoice([line("100.00")], [], totals, rows))).toEqual([
+      "aligned-ibrp-o-11-aunz",
+      "aligned-ibrp-o-12-aunz",
+    ]);
+    const xml = written(invoice([line("100.00")], [], totals, rows.slice(0, 1)));
+    const oRow =
+      '<cac:TaxSubtotal><cbc:TaxableAmount currencyID="AUD">0.00</cbc:TaxableAmount><cbc:TaxAmount currencyID="AUD">0.00</cbc:TaxAmount><cac:TaxCategory><cbc:ID>O</cbc:ID><cac:TaxScheme><cbc:ID>GST</cbc:ID></cac:TaxScheme></cac:TaxCategory></cac:TaxSubtotal>';
+    expectFires(edit(xml, /(<\/cac:TaxSubtotal>)/, `$1${oRow}`), [
+      "aligned-ibrp-o-11-aunz",
+      "aligned-ibrp-o-12-aunz",
+    ]);
+  });
+
+  test("O lines beside a standard-rated document charge (aligned-ibrp-o-11 and -14)", () => {
+    const O = { category: "GST", rate: "out_of_scope" } as const;
+    const freight: AllowanceCharge = {
+      kind: "charge",
+      reason: "Freight",
+      amount: "10.00",
+      tax: S10,
+    };
+    const totals = {
+      lines: "100.00",
+      charges: "10.00",
+      net: "110.00",
+      tax: "1.00",
+      total: "111.00",
+      due: "111.00",
+    };
+    expect(refusedRules(invoice([line("100.00", O)], [freight], totals))).toEqual([
+      "aligned-ibrp-o-11-aunz",
+      "aligned-ibrp-o-14-aunz",
+    ]);
+    // The would-be output: a standard-rated line's UBL turned to O, with the
+    // O row beside the S row (PINT's O rules start from an O row).
+    const xml = written(
+      invoice([line("100.00")], [freight], {
+        ...totals,
+        tax: "11.00",
+        total: "121.00",
+        due: "121.00",
+      }),
+    );
+    expectPasses(xml);
+    const o = edit(
+      xml,
+      /<cac:ClassifiedTaxCategory>[\s\S]*?<\/cac:ClassifiedTaxCategory>/,
+      "<cac:ClassifiedTaxCategory><cbc:ID>O</cbc:ID><cac:TaxScheme><cbc:ID>GST</cbc:ID></cac:TaxScheme></cac:ClassifiedTaxCategory>",
+    );
+    const withRow = edit(
+      o,
+      /(<\/cac:TaxSubtotal>)/,
+      '$1<cac:TaxSubtotal><cbc:TaxableAmount currencyID="AUD">100.00</cbc:TaxableAmount><cbc:TaxAmount currencyID="AUD">0.00</cbc:TaxAmount><cac:TaxCategory><cbc:ID>O</cbc:ID><cac:TaxScheme><cbc:ID>GST</cbc:ID></cac:TaxScheme></cac:TaxCategory></cac:TaxSubtotal>',
+    );
+    expectFires(withRow, ["aligned-ibrp-o-11-aunz", "aligned-ibrp-o-14-aunz"]);
+  });
+
+  test("aligned-ibrp-051-aunz as the validator runs it: the rate rounded to a whole number, halves up", () => {
+    // A rate under 0.5% rounds to 0: the row's GST must then round to 0.
+    const low = { ...S10, percent: "0.4" };
+    const lowDoc = (gst: string, total: string) =>
+      invoice([line("1000.00", low)], [], { net: "1000.00", tax: gst, total, due: total });
+    expect(refusedRules(lowDoc("4.00", "1004.00"))).toEqual(["aligned-ibrp-051-aunz"]);
+    written(lowDoc("0.49", "1000.49"));
+    // At 10%, within 1.00 of round(base × rate) / 100.
+    const ten = (gst: string, total: string) =>
+      invoice([line("1000.00")], [], { net: "1000.00", tax: gst, total, due: total }, [
+        { ...S10, base: "1000.00", amount: gst },
+      ]);
+    written(ten("101.00", "1101.00"));
+    expect(refusedRules(ten("101.01", "1101.01"))).toEqual(["aligned-ibrp-051-aunz"]);
+    const xml = written(ten("100.00", "1100.00"));
+    expectPasses(xml);
+    const at = (rate: string, gst: string) =>
+      xml
+        .replaceAll("<cbc:Percent>10</cbc:Percent>", `<cbc:Percent>${rate}</cbc:Percent>`)
+        .replace(
+          /(<cac:TaxSubtotal>[\s\S]*?<cbc:TaxAmount currencyID="AUD">)100\.00</,
+          `$1${gst}<`,
+        );
+    expectFires(at("0.4", "4.00"), ["aligned-ibrp-051-aunz"]);
+    expectFires(at("10", "101.01"), ["aligned-ibrp-051-aunz"]);
+    if (READY) {
+      for (const [target, failed] of Object.entries(failedRules(at("0.4", "0.49"))))
+        expect({ target, fired: failed.includes("aligned-ibrp-051-aunz") }).toEqual({
+          target,
+          fired: false,
+        });
+      for (const [target, failed] of Object.entries(failedRules(at("10", "101.00"))))
+        expect({ target, fired: failed.includes("aligned-ibrp-051-aunz") }).toEqual({
+          target,
+          fired: false,
+        });
+    }
+  });
+
   test("a GST-inclusive item at −100% is refused at its rate, never thrown on", () => {
     const d = invoice(
       [{ description: "Item", total: "10.00", tax: { ...S10, percent: "-100" } } as Line],
@@ -347,6 +603,7 @@ describe("issue #42: refused where PINT A-NZ fails", () => {
     expect(r.ok).toBe(false);
     if (!r.ok) {
       expect(r.refusals.map((x) => [x.rule, x.reason, x.pointers])).toEqual([
+        ["aligned-ibrp-s-05-aunz", "invalid_value", ["/lines/0/tax/percent"]],
         ["ibt-152", "invalid_value", ["/lines/0/tax/percent"]],
       ]);
     }

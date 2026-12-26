@@ -2,43 +2,101 @@
 
 ## 0.3.0 (unreleased)
 
+Changes since 0.2.1.
+
 ### Breaking changes
 
 `toUbl` checks the figures it is given and refuses what PINT A-NZ would refuse. It no longer completes, repairs or estimates a figure (issues [#12](https://github.com/nexustech-au/peppol/issues/12), [#41](https://github.com/nexustech-au/peppol/issues/41) and [#42](https://github.com/nexustech-au/peppol/issues/42)).
 
-- **Line figures in three forms.** Each line, and each document allowance or charge, gives its net and percent (A), its net and `tax.amount` (B), or its GST-inclusive `total` with `tax.amount` or the percent (C). Its net, `tax.amount` (GST) and `total` are checked: net + GST = total exactly, and a GST given, or taken as total − net, is within 0.01 of net × rate, or 0.00 in categories Z, E, G and O. New fields: `Line.total`, `Line.tax.amount` (`LineTax`), `AllowanceCharge.total` and `AllowanceCharge.tax.amount`.
-- **GST rate by rate.** A rate whose items all give their GST (forms B and C), or that has none (Z, E, G, O), has a fixed GST: a printed row must equal it, and beside printed rows for other rates its row is added. Other rates are checked under PINT's rules; several with no printed rows are split only within a cent a rate, else refused (`ibg-23`, `gst_split_unknown`).
-- **No more cent spreading.** The GST-exclusive nets of items given by their total and percent move by at most a cent an item to meet a printed row or total; the moves of up to 1.00 a rate are gone. Beyond a cent an item, the refusal names the rule that would fail: ibt-116 for a printed row, `ibr-co-13`, `-15` or `-14` for the totals.
-- **Zero categories have one row each.** Z, E, G and O items are summed by category, whatever their rate, as PINT's z-, e-, g- and o-08 do.
+- **Line figures in three forms.** Each line, and each document allowance or charge, gives one of these:
+  - A: its net and percent;
+  - B: its net and `tax.amount`;
+  - C: its GST-inclusive `total`, with `tax.amount` or the percent.
+
+  Its net, `tax.amount` (GST) and `total` are checked. Net + GST must equal the total exactly. A GST that is given, or taken as total − net, must be within 0.01 of net × rate, and 0.00 in categories Z, E, G and O. New fields: `Line.total`, `Line.tax.amount` (`LineTax`), `AllowanceCharge.total` and `AllowanceCharge.tax.amount`.
+- **GST worked out rate by rate.** A rate has a fixed GST when all its items give their GST (forms B and C), or when it carries no GST (Z, E, G and O).
+  - A printed tax breakdown row for that rate must equal it.
+  - If rows are printed for other rates but not this one, its row is added and recorded in `report.derived`.
+  - A printed GST total that leaves the added row out is refused (`ibr-co-14`).
+- **Rates that give only their nets** are checked under PINT's rules.
+  - One such rate with no printed row, beside printed rows, takes what remains of a printed GST total. With no GST total, or more than one such rate, the row is asked for (`ibg-23`, `missing_term`).
+  - Several such rates with no printed rows at all are split only when each is within a cent; otherwise they are refused (`ibg-23`, `gst_split_unknown`).
+- **Line nets move by at most a cent.** An item given by its total and percent may have its GST-exclusive net moved by at most a cent to meet a printed row or total. Moves of up to 1.00 a rate are gone. A move that can't be made is refused under every rule it would fail:
+  - `ibt-116` for a printed row;
+  - `ibr-co-10` or `ibr-co-13` for a printed line total or GST-exclusive total;
+  - `ibr-co-15` for total − GST;
+  - `ibr-co-14` for the GST total.
+- **One row for each zero category.** Z, E, G and O items are summed by category, whatever their rate, as PINT's z-, e-, g- and o-08 rules do.
+- **The totals are tested exactly**, as the validator tests `ibr-co-10`, `-13`, `-14`, `-15` and `-16`. Before, 0.02 was allowed, so a total a cent off was written and failed. A missing GST total is the total less the GST-exclusive total, which is either printed or the exact sum of the items.
 - **No completions.** Each of these is now refused, naming the missing or conflicting term:
   - no lines (`ibg-25`): no line is made from the totals;
   - a line with no category, or `rate: "other"` with no code (`aligned-ibrp-050-aunz`, naming ibt-151);
-  - "total includes GST" with no GST amount, unless the figures give it (`ibt-110`);
-  - an amount due that isn't total − paid + rounding (`ibr-co-16`): no paid amount is inferred from a payment label or a due of 0.00, and no carried balance rewrites the due;
-  - a printed country that differs from the party's ABN or NZBN (`ibt-040`, `ibt-055`, `invalid_value`), no longer overwritten;
-  - a standard-rated item with no percent (`ibt-152`).
-- **Refusals don't hide each other.** An unread GST label (`gst_amount_unread`) no longer hides the no-lines or no-category refusals.
-- **PINT A-NZ rules now tested before writing** (each once written as UBL that fails them):
-  - an allowance or charge amount that isn't its base × percent ÷ 100 within 0.02 (`aligned-ibrp-054`, `-055`);
-  - a Z, E or G item with a rate that isn't 0 (`aligned-ibrp-z-05-aunz` to `-07`, and the E and G rules), and a zero-category row with one (`aligned-ibrp-051-aunz`);
-  - a printed standard-rated row for a rate no item uses (`aligned-ibrp-s-08-aunz`);
-  - a category O document allowance or charge beside other categories (`aligned-ibrp-o-11-aunz` to `-14`).
-- **Removed warnings:** `gst_derived_inclusive`, `gst_share_differs`, `line_nets_spread`, `balance_carried`, `paid_receipt_inferred` and `W_COUNTRY`.
-- **Removed exports:** `summaryOf` and `MINIMAL_ITEM_NAME`.
-- **Deprecated:** `Totals.prices_include_tax`. A 0.2.x line with it and no `total` or `tax.amount` is still read as form C, with its `net` as its total. Its document allowances and charges stay GST-exclusive.
+  - "total includes GST" with no GST amount, unless the figures give it (`ibt-110`): the GST is no longer 1/11 of the total;
+  - an amount due that isn't total − paid + rounding (`ibr-co-16`): no paid amount is inferred from a payment label or a due of 0.00, and no carried balance changes the due;
+  - a printed country that differs from the country of the party's ABN or NZBN (`ibt-040`, `ibt-055`, `invalid_value`). It is no longer overwritten. The country is compared as given, so a lower-case code is refused too.
+- **Refused instead of thrown on:**
+  - a standard-rated line with no percent (`ibt-152`);
+  - a document allowance or charge with no rate, under its category's rule (`aligned-ibrp-s-06-aunz` and `-07`, and the Z, E and G rules), naming ibt-096 or ibt-103;
+  - a tax given as `null` (`ibt-151`, `ibt-095`, `ibt-102`), and a `null` tax breakdown row (`ibg-23`), each with `invalid_value`;
+  - a GST-inclusive item at −100%, at its rate (`invalid_value`). Before, it threw a division by zero;
+  - a `total` or `tax.amount` that isn't a decimal, or has too many decimals, or a number given instead of a string, at the figure (`not_a_decimal`, `too_many_decimals`).
+- **Refusals don't hide each other.** Every independent check runs. An unread GST label (`gst_amount_unread`) and a figure that isn't a decimal no longer hide the other refusals.
+- **PINT A-NZ rules now tested before writing.** Each of these was once written as UBL that failed it:
+  - an allowance or charge amount that isn't its base × percent ÷ 100 within 0.02 (`aligned-ibrp-054`, `-055`), or one with a base and no percent, or a percent and no base (`-057`, `-058`);
+  - a standard-rated item at a rate of 0 or less (`aligned-ibrp-s-05-aunz` to `-07`);
+  - a Z, E or G item with a rate that isn't 0 (`aligned-ibrp-z-05-aunz` to `-07`, and the E and G rules);
+  - a tax breakdown row whose GST fails `aligned-ibrp-051-aunz` as the validator runs it, with the rate rounded to a whole number;
+  - a printed row with no rate, except in category O (`aligned-ibrp-048-aunz`);
+  - a printed standard-rated row for a rate that no item uses (`aligned-ibrp-s-08-aunz`);
+  - a category O item or printed row beside items in other categories: an O document allowance or charge, an O row that no item uses, or O lines beside a document allowance or charge in another category (`aligned-ibrp-o-11-aunz` to `-14`);
+  - a self-billed type code (`ibr-cl-01`, `unsupported`), or a type code outside `ibr-cl-01`'s list (`invalid_value`), at `/ext/org.peppol/typeCode`;
+  - a credit transfer (code 30 or 58, given or derived from an account) with no account id (`aligned-ibrp-018`, or `-016` when the id is blank), naming ibt-084;
+  - a BPAY entry with a blank biller code (`aligned-ibrp-016`), naming ibt-084.
+- **Removed warnings:** `gst_derived_inclusive`, `balance_carried`, `paid_receipt_inferred` and `W_COUNTRY`. Each of these cases is now refused, as listed above.
+- **Deprecated:** `Totals.prices_include_tax`.
+  - A 0.2.x line that sets it and gives no `total` or `tax.amount` is still read as form C, with its `net` as its total and its price as GST-inclusive. Its document allowances and charges stay GST-exclusive.
+  - For a line that gives its `total` or `tax.amount`, the flag is a record only. Its unit price and a printed line total are checked as given.
+
+### Now converted
+
+- A BPAY entry with no CRN. PINT doesn't require one, so it is left out of the UBL.
+
+### Also written differently
+
+- The seller's GST identifier (ibt-031) is written as the ABN's 11 digits, with any spaces removed, plus a 3-digit AU:GST_BRANCH when one is given.
+- When every line and tax breakdown row is O, the seller's GST `PartyTaxScheme` is left out, with a `W_NOT_WRITTEN` warning for `/supplier/tax_id`. It is kept when it is the seller's only identifier, so the UBL meets `ibr-co-26`.
+- The type code given for an `other` document is trimmed before the root is chosen.
+
+### `toJson`
+
+- `W_ARITH_TOTAL` warnings come from the same arithmetic checks as `toUbl`, so they name the rules the validator fires:
+  - Z, E, G and O rows are checked by category (`-08`);
+  - `aligned-ibrp-s-08-aunz` fires for a row whose rate no item uses;
+  - `aligned-ibrp-051-aunz` is tested on Z, E and G rows too, never on O rows, and with the rate rounded to a whole number;
+  - an S row with no rate gets no `-08` entry.
+
+  The documents `toJson` returns are unchanged.
 
 ### `report.derived`
 
-- Entries may now name `tax.amount` (an item's GST) or `total` (an item's GST-inclusive amount) in `ibt`, for item figures with no business term. Each figure worked out for an item is recorded, its net under ibt-131, ibt-092 or ibt-099.
+- Entries may now name `tax.amount` (an item's GST) or `total` (an item's GST-inclusive amount) in `ibt`, for item figures with no business term. Each figure worked out for an item is recorded, with its net under ibt-131, ibt-092 or ibt-099.
 - Changed reason texts:
   - ibt-106: "Σ GST-exclusive line nets − allowances + charges" is now "Σ line nets − allowances + charges".
   - ibt-112: "GST-exclusive total + GST" is now "The GST-exclusive total plus the GST".
   - ibt-116: "Tax breakdown: Σ line nets in the category and rate" now ends "…, less allowances and plus charges".
-  - ibt-131 (GST-inclusive lines): "GST-inclusive line: net × 100 / (100 + rate), rounded half-up, cents spread to meet the GST-exclusive total" is now "The total less the GST", with the GST as "The total × r / (1 + r), rounded half away from zero".
-  - New reasons: "The net plus the GST", "The total less the net" and "The total less the GST" (item figures), "The total less the GST-exclusive total" (ibt-110), and "A rate with no printed row: …" (ibt-116, ibt-117).
-  - Gone, with the completions: "No lines: one line holds the GST-exclusive total", "One line for the whole invoice", "The first sentence of the notes, else a plain name", "The GST-exclusive total, less charges, plus allowances", "The printed total less the derived total: Bookkee's own rounding", "A payment label is printed: …", "A previous balance or credit is carried: …" and "paid_receipt_inferred: …".
-
-### Fixes
-
-- A non-decimal or over-precise `total` or `tax.amount`, or a number given instead of a string, is refused at the figure (`not_a_decimal`, `too_many_decimals`), never written or thrown on.
-- A GST-inclusive item at −100% is refused at its rate (`invalid_value`) instead of throwing a division by zero.
+  - ibt-131, for GST-inclusive lines: "GST-inclusive line: net × 100 / (100 + rate), rounded half-up, cents spread to meet the GST-exclusive total" is now "The total less the GST". The GST itself is recorded as "The total × r / (1 + r), rounded half away from zero".
+- New reasons:
+  - for item figures: "The net plus the GST", "The total less the net" and "The total less the GST";
+  - ibt-152, ibt-096 and ibt-103: "Category Z: a rate of 0", and the same for E and G;
+  - ibt-110: "Σ the GST of the lines, less allowances and plus charges", and "The GST of the lines, … at each rate whose lines give only their net";
+  - ibt-116 and ibt-117: "A rate with no printed row: …".
+- Gone, with the completions:
+  - "No lines: one line holds the GST-exclusive total";
+  - "One line for the whole invoice";
+  - "The first sentence of the notes, else a plain name";
+  - "The GST-exclusive total, less charges, plus allowances";
+  - "The printed total less the derived total: Bookkee's own rounding";
+  - "The total is stated to include GST and no GST is printed: GST is 1/11 of the total";
+  - "A payment label is printed: …";
+  - "A previous balance or credit is carried: …";
+  - "paid_receipt_inferred: …".
