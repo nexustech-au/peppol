@@ -876,14 +876,14 @@ export function toUbl(
   }
 
   // --- Lines and document allowances and charges: checks ---------------------------
-  const includesTax = doc.totals?.prices_include_tax === true;
-  // The 0.2.x reading (deprecated): with prices_include_tax, a line with no
-  // total and no GST holds its GST-inclusive amount in net, and its price is
-  // GST-inclusive. For a line that gives its total or GST, the flag is a
-  // record only: its price and the line total are checked as given.
-  const legacyLine = (line: Line) =>
-    includesTax && line.total === undefined && line.tax?.amount === undefined;
-  const legacy = (doc.lines ?? []).some(legacyLine);
+  // Removed in 0.3.0: give each line's total and tax.amount instead.
+  if ((doc.totals as Record<string, unknown> | undefined)?.prices_include_tax !== undefined)
+    refuse(
+      "ibg-22",
+      "invalid_value",
+      ["/totals/prices_include_tax"],
+      "prices_include_tax was removed in 0.3.0: give each line's GST-inclusive total, or its tax.amount",
+    );
   // Z, E and G have a rate of 0 when none is given.
   const zeroRated = (tax: LineTax | undefined, pointer: string, ibt: string) => {
     const code = categoryCode(tax);
@@ -1139,7 +1139,7 @@ export function toUbl(
         return m === null ? [] : [m[1]];
       }),
   );
-  const checkedItems = itemsOf(lines, acs, includesTax);
+  const checkedItems = itemsOf(lines, acs);
   for (const r of checkedItems.refusals) {
     const at = /^\/(?:lines|allowances_charges)\/\d+/.exec(r.pointers[0] ?? "")?.[0];
     if (at === undefined || !malformed.has(at)) refuse(r.rule, r.reason, r.pointers, r.message);
@@ -1415,7 +1415,7 @@ export function toUbl(
           reason: "Amount-only line: the price is the net",
           pointer: `${p}/unit_price`,
         });
-      } else if (qtyD !== undefined && (price === undefined || legacyLine(line))) {
+      } else if (qtyD !== undefined && price === undefined) {
         if (qtyD.units === 0n) {
           if (gross.units !== 0n) {
             refuse(
@@ -1426,21 +1426,15 @@ export function toUbl(
             );
           } else if (price === undefined) price = "0.00";
         } else {
-          const derived = priceFor(gross, qtyD, dec(line.base_quantity) ?? ONE);
-          const printed = dec(price);
-          if (printed === undefined || compare(printed, derived) !== 0) {
-            price = format(derived);
-            derive({
-              ibt: "ibt-146",
-              value: price,
-              reason:
-                (legacyLine(line)
-                  ? "GST-inclusive price: the GST-exclusive net ÷ the quantity"
-                  : "No price: the net ÷ the quantity") +
-                (line.base_quantity === undefined ? "" : " × the base quantity"),
-              pointer: `${p}/unit_price`,
-            });
-          }
+          price = format(priceFor(gross, qtyD, dec(line.base_quantity) ?? ONE));
+          derive({
+            ibt: "ibt-146",
+            value: price,
+            reason:
+              "No price: the net ÷ the quantity" +
+              (line.base_quantity === undefined ? "" : " × the base quantity"),
+            pointer: `${p}/unit_price`,
+          });
         }
       }
       const priceD = dec(price);
@@ -1763,8 +1757,8 @@ export function toUbl(
   }
 
   // --- Totals --------------------------------------------------
-  let linesTotal = legacy ? undefined : dec(t.lines);
-  let linesTotalText = legacy ? undefined : t.lines;
+  let linesTotal = dec(t.lines);
+  let linesTotalText = t.lines;
   if (linesTotalText === undefined && allNets) {
     linesTotal = sum(lineNets as Decimal[]);
     linesTotalText = format(linesTotal);
@@ -1772,7 +1766,7 @@ export function toUbl(
       derive({
         ibt: "ibt-106",
         value: linesTotalText,
-        reason: legacy ? "Σ line nets (GST-exclusive)" : "Σ line nets",
+        reason: "Σ line nets",
         pointer: "/totals/lines",
       });
     }

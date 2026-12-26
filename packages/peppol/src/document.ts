@@ -114,8 +114,7 @@ export interface TaxBreakdown extends Tax {
  * An allowance or charge. At document level it takes the forms a line does
  * (see {@link Line}), with `amount` as its GST-exclusive net (ibt-092,
  * ibt-099): `amount` and the percent (A), `amount` and `tax.amount` (B), or
- * `total` with `tax.amount` or the percent (C). In a 0.2.x document with
- * `totals.prices_include_tax`, `amount` stays GST-exclusive.
+ * `total` with `tax.amount` or the percent (C).
  */
 export interface AllowanceCharge {
   kind: "allowance" | "charge";
@@ -180,14 +179,7 @@ export interface Line {
   base_unit_code?: string;
   allowances_charges?: AllowanceCharge[];
   tax?: LineTax;
-  /**
-   * GST-exclusive (ibt-131).
-   *
-   * A 0.2.x document with `totals.prices_include_tax` held a line's
-   * GST-inclusive amount here. That reading is kept, deprecated, for a line
-   * with no `total` and no `tax.amount`: it is read as form C with this as
-   * `total` (see `Totals.prices_include_tax`).
-   */
+  /** GST-exclusive (ibt-131). */
   net?: DecimalString;
   /** GST-inclusive: `net` + `tax.amount`. */
   total?: DecimalString;
@@ -203,15 +195,6 @@ export interface Totals {
   tax?: DecimalString;
   rounding?: DecimalString;
   total?: DecimalString;
-  /**
-   * Whether the printed prices include GST.
-   *
-   * @deprecated for the line figures: give each line's `total` and
-   * `tax.amount`. In a 0.2.x document a line's `net` was then its
-   * GST-inclusive amount; that reading is kept for lines with no `total` and
-   * no `tax.amount`.
-   */
-  prices_include_tax?: boolean;
   paid?: DecimalString;
   due?: DecimalString;
   converted?: unknown;

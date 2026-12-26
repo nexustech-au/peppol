@@ -2,7 +2,7 @@
   "$comment": "Converter test vector for @nexustech/au-einvoice. CC0-1.0: no rights reserved. Every party, number and address is fictitious; the ABNs are valid check-digit examples.",
   "license": "CC0-1.0",
   "name": "gst-inclusive-rounding",
-  "description": "A 0.2.x GST-inclusive invoice (deprecated reading) whose printed GST-exclusive total (27.28) is a cent above the lines' nets (9.09 each): one line's net moves by a cent, by largest rounding remainder then line order, to meet it. The printed net, GST (2.72) and total are written as given. No rounding amount is made.",
+  "description": "A GST-inclusive invoice (form C) whose printed GST-exclusive total (27.28) is a cent above the lines' nets (9.09 each): one line's net moves by a cent, by largest rounding remainder then line order, to meet it. The printed net, GST (2.72) and total are written as given. No rounding amount is made.",
   "covers": ["ibt-106", "ibt-109", "ibt-116", "ibt-117", "ibt-131", "ibt-146"],
   "document": {
     "$schema": "https://bookkee.dev/schema/invoice/v1",
@@ -53,13 +53,12 @@
         "quantity": "1",
         "unit_code": "EA",
         "unit": "each",
-        "unit_price": "10.00",
         "tax": {
           "category": "GST",
           "rate": "standard",
           "percent": "10"
         },
-        "net": "10.00"
+        "total": "10.00"
       },
       {
         "id": "2",
@@ -70,13 +69,12 @@
         "quantity": "1",
         "unit_code": "EA",
         "unit": "each",
-        "unit_price": "10.00",
         "tax": {
           "category": "GST",
           "rate": "standard",
           "percent": "10"
         },
-        "net": "10.00"
+        "total": "10.00"
       },
       {
         "id": "3",
@@ -87,17 +85,15 @@
         "quantity": "1",
         "unit_code": "EA",
         "unit": "each",
-        "unit_price": "10.00",
         "tax": {
           "category": "GST",
           "rate": "standard",
           "percent": "10"
         },
-        "net": "10.00"
+        "total": "10.00"
       }
     ],
     "totals": {
-      "prices_include_tax": true,
       "net": "27.28",
       "tax": "2.72",
       "total": "30.00",

@@ -107,12 +107,15 @@ function elementPaths(root: XmlElement): Set<string> {
   return out;
 }
 
-/** JSON fields UBL can't carry back: the printed unit label, and the GST-inclusive flag once prices are made exclusive. */
+/**
+ * JSON fields UBL can't carry back: the printed unit label, and a line's
+ * GST-inclusive total and GST, as toJson writes each line as its net and rate.
+ */
 const NOT_IN_UBL = [
   /^\/ext\//,
   /^\/evidence\//,
   /^\/lines\/\d+\/unit$/,
-  /^\/totals\/prices_include_tax$/,
+  /^\/lines\/\d+\/(total|tax\/amount)$/,
 ];
 
 describe("converter vectors (vectors/converter)", () => {

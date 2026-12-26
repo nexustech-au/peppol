@@ -188,9 +188,7 @@ A value outside the types is refused at its pointer with `invalid_value`, under 
 
 A refusal points at the printed figures it came from: a total that wasn't printed is replaced by those it was worked out from.
 
-For a line that gives its `total` or `tax.amount`, `totals.prices_include_tax` is a record only: its unit price and a printed line total (ibt-106) are checked as given.
-
-**Deprecated**: in a 0.2.x document with `totals.prices_include_tax`, a line with no `total` and no `tax.amount` holds its GST-inclusive amount in `net`. It is read as form C with that amount as its `total`, and the net written is recorded in `report.derived`. Its price is GST-inclusive, and is worked out again as its GST-exclusive net ÷ its quantity. Its document allowances and charges stay GST-exclusive (form A). Give `total` instead.
+A given unit price is GST-exclusive, and is checked as given; with none, it is the line's net ÷ its quantity. `totals.prices_include_tax` was removed in 0.3.0 and is refused if given (`invalid_value`): give a GST-inclusive line its `total`.
 
 #### Payment means
 

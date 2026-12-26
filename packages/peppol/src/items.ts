@@ -87,8 +87,6 @@ interface ItemInput {
   tax?: LineTax;
   total?: string;
   netField: "net" | "amount";
-  /** Where the total is: `net` in the deprecated 0.2.x GST-inclusive reading. */
-  totalField?: "net";
   terms: Item["terms"];
 }
 
@@ -105,7 +103,7 @@ function resolve(
   const pointers = {
     net: `${input.at}/${input.netField}`,
     gst: `${input.at}/tax/amount`,
-    total: `${input.at}/${input.totalField ?? "total"}`,
+    total: `${input.at}/total`,
     percent: `${input.at}/tax/percent`,
   };
   const given = dec(input.tax?.percent);
@@ -222,40 +220,30 @@ function resolve(
   return item;
 }
 
-/**
- * Each line's and document allowance or charge's figures. In a 0.2.x
- * document with `prices_include_tax`, a line with no `total` and no
- * `tax.amount` holds its GST-inclusive amount in `net` (deprecated): it is
- * read as form C, with that amount as its total. A document allowance or
- * charge's amount stays GST-exclusive.
- */
+/** Each line's and document allowance or charge's figures. */
 export function itemsOf(
   lines: readonly Line[],
   acs: readonly AllowanceCharge[],
-  pricesIncludeTax: boolean,
 ): { items: (Item | undefined)[]; refusals: ItemRefusal[]; derived: DerivedTerm[] } {
   const refusals: ItemRefusal[] = [];
   const derived: DerivedTerm[] = [];
   const items = [
-    ...lines.map((line, i) => {
-      const inclusive =
-        pricesIncludeTax && line.total === undefined && line.tax?.amount === undefined;
-      return resolve(
+    ...lines.map((line, i) =>
+      resolve(
         {
           kind: "line",
           at: `/lines/${i}`,
           label: `Line ${i + 1}`,
-          net: inclusive ? undefined : line.net,
-          total: inclusive ? line.net : line.total,
-          ...(inclusive ? { totalField: "net" as const } : {}),
+          net: line.net,
+          total: line.total,
           tax: line.tax,
           netField: "net",
           terms: { net: "ibt-131", category: "ibt-151", rate: "ibt-152" },
         },
         refusals,
         derived,
-      );
-    }),
+      ),
+    ),
     ...acs.map((ac, i) =>
       resolve(
         {

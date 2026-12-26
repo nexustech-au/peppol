@@ -59,9 +59,7 @@ Changes since 0.2.1.
   - a credit transfer (code 30 or 58, given or derived from an account) with no account id (`aligned-ibrp-018`, or `-016` when the id is blank), naming ibt-084;
   - a BPAY entry with a blank biller code (`aligned-ibrp-016`), naming ibt-084.
 - **Removed warnings:** `gst_derived_inclusive`, `balance_carried`, `paid_receipt_inferred` and `W_COUNTRY`. Each of these cases is now refused, as listed above.
-- **Deprecated:** `Totals.prices_include_tax`.
-  - A 0.2.x line that sets it and gives no `total` or `tax.amount` is still read as form C, with its `net` as its total and its price as GST-inclusive. Its document allowances and charges stay GST-exclusive.
-  - For a line that gives its `total` or `tax.amount`, the flag is a record only. Its unit price and a printed line total are checked as given.
+- **Removed: `Totals.prices_include_tax` and the GST-inclusive reading of `net`.** In 0.2.1 a document with `prices_include_tax` had each line's GST-inclusive amount in `net`, and its unit price was GST-inclusive. That reading is gone, with the field. A document that gives `prices_include_tax`, whatever its value, is refused at `/totals/prices_include_tax` (`ibg-22`, `invalid_value`). Give a GST-inclusive line its `total` (form C); its unit price, if given, is GST-exclusive.
 
 ### Now converted
 
@@ -110,6 +108,8 @@ Each of these was refused by 0.2.1:
   - "The GST-exclusive total, less charges, plus allowances";
   - "The printed total less the derived total: Bookkee's own rounding";
   - "The total is stated to include GST and no GST is printed: GST is 1/11 of the total";
+  - "GST-inclusive price: the GST-exclusive net ÷ the quantity" (ibt-146), with the GST-inclusive reading;
+  - "Σ line nets (GST-exclusive)" (ibt-106), with the GST-inclusive reading;
   - "A payment label is printed: …";
   - "A previous balance or credit is carried: …";
   - "paid_receipt_inferred: …".

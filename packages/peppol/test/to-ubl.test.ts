@@ -1597,36 +1597,26 @@ describe("derivations", () => {
     ]);
   });
 
-  test("prices_include_tax is a record only for lines that give their total or GST", () => {
+  test("prices_include_tax, removed in 0.3.0, is refused if given, whatever its value", () => {
     const S10 = { category: "GST", rate: "standard", percent: "10" } as const;
-    const r = ok(
-      doc("payment", (d) => {
-        d.lines = [
-          {
-            description: "Item",
-            quantity: "2",
-            unit_price: "50.00",
+    for (const value of [true, false]) {
+      const r = refused(
+        doc("payment", (d) => {
+          d.lines = [{ description: "Item", quantity: "1", total: "110.00", tax: S10 }] as never;
+          delete d.allowances_charges;
+          delete d.taxes;
+          d.totals = {
+            prices_include_tax: value,
             net: "100.00",
-            tax: { ...S10, amount: "10.00" },
-          },
-        ] as never;
-        delete d.allowances_charges;
-        delete d.taxes;
-        d.totals = {
-          prices_include_tax: true,
-          lines: "100.00",
-          net: "100.00",
-          tax: "10.00",
-          total: "110.00",
-          due: "110.00",
-        };
-      }),
-    );
-    // The price and the line total are checked as given, not derived.
-    expect(r.report.derived.filter((x) => x.ibt === "ibt-146" || x.ibt === "ibt-106")).toEqual([]);
-    expect(r.xml).toContain('<cbc:PriceAmount currencyID="AUD">50.00</cbc:PriceAmount>');
+            tax: "10.00",
+            total: "110.00",
+            due: "110.00",
+          } as never;
+        }),
+      );
+      expect(refusalsOf(r)).toEqual([["ibg-22", "invalid_value", ["/totals/prices_include_tax"]]]);
+    }
   });
-
   test("zero-rated items, a rate with no printed row, sources and the 0.01 check", () => {
     const ZERO_NO_PERCENT = { category: "GST", rate: "free" };
     const OUT = { category: "GST", rate: "out_of_scope" };
@@ -1916,35 +1906,6 @@ describe("derivations", () => {
     expect(rules(none)).toEqual(["ibt-099:missing_term"]);
   });
 
-  test("the 0.2.x GST-inclusive reading (deprecated): net as the total, form C", () => {
-    const old = (change: (d: BookkeeDocument) => void = () => {}) =>
-      figuresDoc(
-        [{ net: "10.05" }, { net: "10.05", tax: FREE }],
-        { prices_include_tax: true },
-        change,
-      );
-    const out = ok(old());
-    expect(valuesOf(out, "ibt-131")).toEqual(["9.14", "10.05"]);
-    expect(rowsOf(out)).toEqual(["9.14/0.91", "10.05/0.00"]);
-    // A line with its own total or GST is read as given, not as 0.2.x.
-    const given = ok(
-      old((d) => {
-        d.lines = linesOf([{ net: "9.14", total: "10.05" }]);
-      }),
-    );
-    expect(valuesOf(given, "ibt-131")).toEqual([]);
-    expect(valuesOf(given, "tax.amount")).toEqual(["0.91"]);
-    // Its document allowances and charges stay GST-exclusive (form A).
-    const charge = ok(
-      old((d) => {
-        d.lines = linesOf([{ net: "11.00" }]);
-        d.allowances_charges = [{ kind: "charge", reason: "Freight", amount: "10.00", tax: S10 }];
-        d.totals = { prices_include_tax: true, charges: "10.00", tax: "2.00" };
-      }),
-    );
-    expect(rowsOf(charge)).toEqual(["20.00/2.00"]);
-  });
-
   test("missing totals are exact sums; a printed amount due is never rewritten", () => {
     const out = ok(
       figuresDoc(
@@ -1982,11 +1943,12 @@ describe("derivations", () => {
     expect(out.report.derived.find((x) => x.ibt === "ibt-110")?.value).toBe("10.00");
   });
 
-  test("an exact GST-inclusive price keeps its scale", () => {
+  test("a price worked out from a GST-inclusive line's net keeps the net's scale", () => {
     const out = ok(doc("gst-inclusive"));
     expect(out.report.derived.filter((x) => x.ibt === "ibt-146").map((x) => x.value)).toEqual([
       "100.00",
       "4.55",
+      "5.00",
     ]);
     expect(out.xml).toContain(
       '<cbc:LineExtensionAmount currencyID="AUD">114.09</cbc:LineExtensionAmount>',
@@ -2743,7 +2705,7 @@ describe("base quantity (ibt-149, ibt-150)", () => {
     expect(rules(off)).toEqual(["aligned-ibrp-053:arithmetic"]);
   });
 
-  test("a GST-inclusive price is worked out per base quantity", () => {
+  test("a GST-inclusive line's price is worked out per base quantity", () => {
     const out = ok(
       doc("gst-inclusive", (d) => {
         (d.lines?.[1] as L).base_quantity = "2";
@@ -2754,7 +2716,7 @@ describe("base quantity (ibt-149, ibt-150)", () => {
     ).toEqual(
       expect.objectContaining({
         value: "9.09",
-        reason: "GST-inclusive price: the GST-exclusive net ÷ the quantity × the base quantity",
+        reason: "No price: the net ÷ the quantity × the base quantity",
       }),
     );
   });
