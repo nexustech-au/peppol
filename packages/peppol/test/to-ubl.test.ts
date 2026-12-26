@@ -1217,45 +1217,116 @@ describe("derivations", () => {
       ),
     );
     expect(netsOf(charged)).toEqual(["99.50", "100.00"]);
-    // With no rows, the cents left over are split over the rates by G.
-    const noRows = ok(
-      inclusiveDoc([...inclusiveLines("110.00", 1), ...inclusiveLines("230.00", 1, S15)], {
-        net: "299.50",
-        tax: "40.50",
-        total: "340.00",
+    // Two or more rates and no printed rows (point 12): the rows are derived
+    // only when the GST is the rates' shares within rounding, a cent a rate.
+    // Further than that, the split isn't the library's to guess: ibg-23 at the
+    // given GST, asking for the rows.
+    const splitOf = (r: ToUblResult) =>
+      [...r.xml.matchAll(/<cbc:TaxAmount currencyID="AUD">([^<]+)</g)].slice(1).map((m) => m[1]);
+    const twoRates = [...inclusiveLines("110.00", 1), ...inclusiveLines("230.00", 1, S15)];
+    const noRows = refused(
+      inclusiveDoc(twoRates, { net: "299.50", tax: "40.50", total: "340.00" }),
+    );
+    expect(noRows.refusals.map((x) => [x.rule, x.reason, x.pointers, x.message])).toEqual([
+      [
+        "ibg-23",
+        "gst_split_unknown",
+        ["/totals/tax"],
+        "The GST 40.50 is 0.50 from the sum of the rates' GST shares, 40.00, more than rounding, a cent a rate, explains, so its split over the rates can't be derived: give the tax breakdown rows",
+      ],
+    ]);
+    // Printing the rows gets the same figures written.
+    const withRows = ok(
+      inclusiveDoc(twoRates, { net: "299.50", tax: "40.50", total: "340.00" }, (d) => {
+        d.taxes = [
+          { ...S10, base: "99.50", amount: "10.50" },
+          { ...S15, base: "200.00", amount: "30.00" },
+        ];
       }),
     );
-    // 0.50 split in proportion to G (110.00 and 230.00): 0.16 and 0.34.
-    expect(netsOf(noRows)).toEqual(["99.84", "199.66"]);
-    // With a charge at 15% and no rows, the split still keeps each derived row
-    // within PINT's room, and the charge stays in that row's base.
+    expect(splitOf(withRows)).toEqual(["10.50", "30.00"]);
+    // Shares 10.0045 (10.00) and 30.0065 (30.01): a cent up goes to the share
+    // that rounded down, a cent down to the one that rounded up, a cent each
+    // for two, and three is past rounding.
+    const rounding = (tax: string) =>
+      toUbl(
+        inclusiveDoc(
+          [...inclusiveLines("110.05", 1), ...inclusiveLines("230.05", 1, S15)],
+          { tax, total: "340.10" },
+          (d) => {
+            delete d.totals?.net;
+          },
+        ),
+        TARGET,
+      );
+    for (const [tax, rows] of [
+      ["40.01", ["10.00", "30.01"]],
+      ["40.02", ["10.01", "30.01"]],
+      ["40.00", ["10.00", "30.00"]],
+      ["40.03", ["10.01", "30.02"]],
+      ["39.99", ["9.99", "30.00"]],
+    ] as const) {
+      const out = rounding(tax);
+      if (!out.ok) throw new Error(JSON.stringify(out.refusals));
+      expect(splitOf(out)).toEqual([...rows]);
+    }
+    // Equal remainders (10.00 and 30.00 exactly): the cent goes to the larger G.
+    const tie = ok(
+      inclusiveDoc(twoRates, { tax: "40.01", total: "340.00" }, (d) => {
+        delete d.totals?.net;
+      }),
+    );
+    expect(splitOf(tie)).toEqual(["10.00", "30.01"]);
+    // And on equal G too (253.00 at each, 23.00 and 33.00 exactly), the first rate.
+    const evenTie = ok(
+      inclusiveDoc(
+        [...inclusiveLines("253.00", 1), ...inclusiveLines("253.00", 1, S15)],
+        { tax: "56.01", total: "506.00" },
+        (d) => {
+          delete d.totals?.net;
+        },
+      ),
+    );
+    expect(splitOf(evenTie)).toEqual(["23.01", "33.00"]);
+    for (const tax of ["40.04", "39.98"]) {
+      const out = rounding(tax);
+      expect(out.ok ? [] : out.refusals.map((x) => [x.rule, x.pointers])).toEqual([
+        ["ibg-23", ["/totals/tax"]],
+      ]);
+    }
+    // A charge at 15% stays in that row's base.
     const chargedNoRows = ok(
       inclusiveDoc(
         [...inclusiveLines("110.00", 1), ...inclusiveLines("115.00", 1, S15)],
-        { net: "209.50", tax: "27.00", total: "236.50", charges: "10.00" },
+        { tax: "26.50", total: "236.50", charges: "10.00" },
         (d) => {
+          delete d.totals?.net;
           d.allowances_charges = [{ kind: "charge", reason: "Freight", amount: "10.00", tax: S15 }];
         },
       ),
     );
-    expect(amountOf(chargedNoRows, "TaxExclusiveAmount")).toBe("209.50");
-    // A derived row is never refused: GST 0.90 from the shares, split by G
-    // with no row past what PINT's 1.00 allows (aligned-ibrp-051-aunz).
+    expect(amountOf(chargedNoRows, "TaxExclusiveAmount")).toBe("210.00");
+    expect(splitOf(chargedNoRows)).toEqual(["10.00", "16.50"]);
+    // 0.90, 1.75 and 2.70 from the shares are refused, though some split of
+    // them would pass PINT: no 051 is named for a split the library didn't make.
     const lines2 = [...inclusiveLines("141.91", 1), ...inclusiveLines("263.01", 1, S15)];
-    const split = ok(inclusiveDoc(lines2, { net: "356.81", tax: "48.11", total: "404.92" }));
-    expect(split.xml.match(/<cbc:TaxAmount currencyID="AUD">[^<]+</g)?.slice(1)).toEqual([
-      '<cbc:TaxAmount currencyID="AUD">13.22<',
-      '<cbc:TaxAmount currencyID="AUD">34.89<',
-    ]);
-    // PINT's room is about 1.00 / (1 + r) a rate: 1.75 from the shares fits.
-    const room = ok(
+    for (const totals of [
+      { net: "356.81", tax: "48.11", total: "404.92" },
+      { net: "355.01", tax: "49.91", total: "404.92" },
+    ]) {
+      const out = refused(inclusiveDoc(lines2, totals));
+      expect(out.refusals.map((x) => [x.rule, x.reason, x.pointers])).toEqual([
+        ["ibg-23", "gst_split_unknown", ["/totals/tax"]],
+      ]);
+    }
+    const room = refused(
       inclusiveDoc([...inclusiveLines("110.00", 1), ...inclusiveLines("115.00", 1, S15)], {
         net: "198.25",
         tax: "26.75",
         total: "225.00",
       }),
     );
-    expect(amountOf(room, "TaxExclusiveAmount")).toBe("198.25");
+    expect(rules(room)).toEqual(["ibg-23:gst_split_unknown"]);
     // One rate, no printed row: a GST past PINT's room is refused at the given
     // figure, never at the derived row.
     const oneRate = refused(
@@ -1277,45 +1348,36 @@ describe("derivations", () => {
     expect(fromNet.refusals.map((x) => [x.rule, x.pointers])).toEqual([
       ["aligned-ibrp-051-aunz", ["/totals/net", "/totals/total"]],
     ]);
-    // A derived row's GST keeps its lines' sign: 0.05 at 10% beside 1,000.00
-    // at 15%, GST 1.80 under the shares, would need a 10% row of 0.99 and
-    // -0.93 (a 0.99 net for the 0.05 line). PINT would pass that, but the
-    // library can't derive the breakdown: ibg-23, not a 051 that wouldn't fire.
+    // One rate, a GST of the other sign that the nets can't meet: only the
+    // rules that fire on the document as written. 1.40 / -1.11 / 0.29 passes
+    // 051 (1.11 is within 1.00 of 0.14), so only ibr-co-13 is named; with
+    // -1.40 / 1.69 it fails 051 too.
+    const otherSign = (net: string, tax: string) =>
+      rules(refused(inclusiveDoc(inclusiveLines("0.29", 1), { net, tax, total: "0.29" })));
+    expect(otherSign("1.40", "-1.11")).toEqual(["ibr-co-13:arithmetic"]);
+    expect(otherSign("-1.40", "1.69")).toEqual([
+      "ibr-co-13:arithmetic",
+      "aligned-ibrp-051-aunz:arithmetic",
+    ]);
+    // A cent that would take a rate's GST to the other sign from its lines
+    // isn't rounding: 0.02 at 10% (share 0.00) beside 128.05 at 15% (16.70),
+    // GST 16.68.
     const sign = refused(
       inclusiveDoc(
-        [...inclusiveLines("0.05", 1), ...inclusiveLines("1000.00", 1, S15)],
-        {
-          tax: "128.63",
-          total: "1000.05",
-        },
+        [...inclusiveLines("0.02", 1), ...inclusiveLines("128.05", 1, S15)],
+        { tax: "16.68", total: "128.07" },
         (d) => {
           delete d.totals?.net;
         },
       ),
     );
-    expect(sign.refusals.map((x) => [x.rule, x.reason, x.pointers])).toEqual([
-      ["ibg-23", "gst_split_unknown", ["/totals/tax", "/lines"]],
-    ]);
-    expect(sign.refusals[0]?.message).toBe(
-      "The GST 128.63 is 1.80 from the sum of the rates' GST shares, 130.43: no split over the rows keeps each derived row within PINT's 1.00 of its taxable amount × rate with GST of its lines' sign and its rate's nets moved no more than 1.00, so the breakdown can't be derived",
-    );
-    // Many lines, so a cent a line meets the net: the rows are split as the
-    // breakdown is derived, with the same two outcomes.
-    const many = (tax: string) =>
-      refused(
-        inclusiveDoc(
-          [...inclusiveLines("0.05", 1), ...inclusiveLines("11.50", 300, S15)],
-          { tax, total: "3450.05" },
-          (d) => {
-            delete d.totals?.net;
-          },
-        ),
-      );
-    expect(many("448.50").refusals.map((x) => [x.rule, x.reason, x.pointers])).toEqual([
-      ["ibg-23", "gst_split_unknown", ["/totals/tax", "/lines"]],
-    ]);
-    expect(many("448.15").refusals.map((x) => [x.rule, x.reason, x.pointers])).toEqual([
-      ["aligned-ibrp-051-aunz", "arithmetic", ["/totals/tax"]],
+    expect(sign.refusals.map((x) => [x.rule, x.reason, x.pointers, x.message])).toEqual([
+      [
+        "ibg-23",
+        "gst_split_unknown",
+        ["/totals/tax"],
+        "The GST 16.68 is 0.02 from the sum of the rates' GST shares, 16.70, and a cent a rate would take a rate's GST to the other sign from its lines, so its split over the rates can't be derived: give the tax breakdown rows",
+      ],
     ]);
     // Printed rows are written as given, of either sign: a 10% row of 3.22 and
     // -1.22 beside a 15% one.
@@ -1335,22 +1397,29 @@ describe("derivations", () => {
         },
       ),
     );
-    expect(netsOf(printedSign)).toEqual(["2.36", "1675.78", "698.49"]);
+    // The 10% nets move 0.40 toward the row, the 15% ones 1.00 (s-08 allows 1.00 to each row).
+    expect(netsOf(printedSign)).toEqual(["2.23", "1675.87", "698.53"]);
     // No derived net past its GST-inclusive amount where the cents can go
-    // elsewhere: at the other rate (0.02 beside 128.05 at 15%) or at its own.
-    const acrossRates = ok(
-      inclusiveDoc(
-        [...inclusiveLines("0.02", 1), ...inclusiveLines("128.05", 1, S15)],
-        {
-          tax: "16.68",
-          total: "128.07",
-        },
-        (d) => {
-          delete d.totals?.net;
-        },
-      ),
-    );
-    expect(netsOf(acrossRates)).toEqual(["0.02", "111.37"]);
+    // elsewhere: at the other rate (0.02 beside 123.45 at 15%, printed rows),
+    // where one cent over all the lines would take the 0.02 line to 0.03.
+    const acrossRates = (a10: string, b10: string, a15: string, b15: string) =>
+      ok(
+        inclusiveDoc(
+          [...inclusiveLines("0.02", 1), ...inclusiveLines("123.45", 1, S15)],
+          { tax: "16.08", total: "123.47" },
+          (d) => {
+            delete d.totals?.net;
+            d.taxes = [
+              { ...S10, base: b10, amount: a10 },
+              { ...S15, base: b15, amount: a15 },
+            ];
+          },
+        ),
+      );
+    expect(netsOf(acrossRates("0.00", "0.02", "16.08", "107.37"))).toEqual(["0.02", "107.37"]);
+    // When the rates' rows leave no other way, the spread over the lines stands.
+    expect(netsOf(acrossRates("0.10", "-0.08", "15.98", "107.47"))).toEqual(["0.03", "107.36"]);
+    // Or at its own rate.
     const withinRate = ok(
       inclusiveDoc(
         [
@@ -1363,7 +1432,8 @@ describe("derivations", () => {
       ),
     );
     expect(netsOf(withinRate)).toEqual(["0.02", "2.64", "0.88", "217.54"]);
-    // An ibg-23 refusal names each pointer once, with only a net printed.
+    // With only a net printed, the GST is the total (from the lines) less the
+    // net: the refusal points at them, each once.
     const once = refused(
       inclusiveDoc(
         [...inclusiveLines("0.05", 1), ...inclusiveLines("1000.00", 1, S15)],
@@ -1390,21 +1460,6 @@ describe("derivations", () => {
       }),
     );
     expect(netsOf(noZero)).toEqual(["0.01", "99.98"]);
-    // When no split can keep both rows within 1.00, the given GST is refused.
-    const over = refused(inclusiveDoc(lines2, { net: "355.01", tax: "49.91", total: "404.92" }));
-    expect(over.refusals.map((x) => [x.rule, x.pointers[0]])).toContainEqual([
-      "aligned-ibrp-051-aunz",
-      "/totals/tax",
-    ]);
-    // No split fits PINT's room, whatever its signs: every split fails 051.
-    expect(over.refusals.map((x) => [x.rule, x.reason])).toEqual([
-      ["aligned-ibrp-051-aunz", "arithmetic"],
-    ]);
-    expect(over.refusals[0]?.message).toMatch(
-      /: no split over the rows keeps each within PINT's 1\.00 of its taxable amount × rate$/,
-    );
-    // The library's own rows are not refused again (no ibr-co-14).
-    expect(rules(over)).not.toContain("ibr-co-14:arithmetic");
     // Past PINT's 1.00 at a rate: refused, as the same figures exclusive are.
     const far = refused(
       inclusiveDoc(inclusiveLines("10.00", 3), { net: "500.00", tax: "50.00", total: "550.00" }),
@@ -1628,11 +1683,18 @@ describe("derivations", () => {
       expect(rules(out)).toContain("ibr-co-15:arithmetic");
       expect(out.refusals.find((x) => x.rule === "ibr-co-15")?.message).toContain(sumOf);
       expect(out.refusals.find((x) => x.rule === "ibr-co-15")?.message).toContain("10.05");
+      // The total wasn't printed: the refusal points at the lines it came from.
+      expect(out.refusals.find((x) => x.rule === "ibr-co-15")?.pointers).toEqual([
+        "/lines",
+        "/totals/net",
+        "/totals/tax",
+      ]);
     }
     // A printed amount due is never rewritten: one that isn't the derived total
     // is refused (ibr-co-16); one that is, is written as given.
     const dueOff = refused(inclusiveDoc(three, { net: "9.14", tax: "0.91", due: "10.04" }));
     expect(rules(dueOff)).toEqual(["ibr-co-16:arithmetic"]);
+    expect(dueOff.refusals[0]?.pointers).toEqual(["/totals/due", "/lines"]);
     expect(dueOff.refusals[0]?.message).toContain("10.04");
     expect(dueOff.refusals[0]?.message).toContain("10.05");
     const dueOk = ok(inclusiveDoc(three, { net: "9.14", tax: "0.91", due: "10.05" }));
