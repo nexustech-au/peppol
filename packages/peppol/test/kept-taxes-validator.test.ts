@@ -403,6 +403,22 @@ describe.skipIf(!READY)(
       }
     });
 
+    test("an amount in another xs:decimal form round-trips as given, and passes on both targets", () => {
+      const xml = edit(
+        edit(PAYMENT, /(<cbc:PriceAmount currencyID="AUD">)([0-9.]+)</, "$1+$2<"),
+        /(<cbc:PayableAmount currencyID="AUD">)([0-9.]+)</,
+        "$10$2<",
+      );
+      const { document, report } = toJson(xml);
+      expect(report.warnings).toEqual([]);
+      const back = toUbl(document, { target: "pint-aunz@1.1.4" });
+      if (!back.ok) throw new Error(JSON.stringify(back.refusals));
+      expect(back.xml).toMatch(/<cbc:PriceAmount currencyID="AUD">\+[0-9]/);
+      expect(back.xml).toMatch(/<cbc:PayableAmount currencyID="AUD">0[0-9]/);
+      for (const target of TARGETS)
+        expect({ target, ok: validate(back.xml, target).ok }).toEqual({ target, ok: true });
+    });
+
     test("an ABN or GLN that fails its check reads alike in both countries, warned under the rule that fires", () => {
       const sellerId = (icd: string, value: string) =>
         edit(

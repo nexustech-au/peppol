@@ -23,10 +23,23 @@ import {
 const d = (s: string): Decimal => parseDecimal(s) as Decimal;
 
 describe("decimal strings", () => {
-  test("isDecimalString accepts plain decimals only", () => {
-    for (const ok of ["0", "10", "-3", "0.00", "123.4567", "-0.5"])
+  test("isDecimalString accepts every xs:decimal form, as written", () => {
+    for (const ok of [
+      "0",
+      "10",
+      "-3",
+      "0.00",
+      "123.4567",
+      "-0.5",
+      "01",
+      "1.",
+      ".5",
+      "+1",
+      "+.5",
+      "-0.",
+    ])
       expect(isDecimalString(ok)).toBe(true);
-    for (const bad of ["", "01", "1.", ".5", "+1", "1e3", "1,000", " 1", "NaN", "-"])
+    for (const bad of ["", "1e3", "1,000", " 1", "1 ", "NaN", "-", "+", ".", "1.2.3", "1\u00a0"])
       expect(isDecimalString(bad)).toBe(false);
   });
 

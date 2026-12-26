@@ -626,7 +626,7 @@ describe("toJson maps the document", () => {
     ]);
   });
 
-  test("an amount valid in UBL but not a plain decimal is written plainly, with a warning", () => {
+  test("an amount in any xs:decimal form is copied as printed, and written back as given", () => {
     const xml = edit(
       edit(
         INVOICE,
@@ -637,31 +637,21 @@ describe("toJson maps the document", () => {
       '<cbc:PrepaidAmount currencyID="AUD">0.</cbc:PrepaidAmount><cbc:PayableAmount currencyID="AUD">0197.89</cbc:PayableAmount>',
     );
     const { document, report } = toJson(xml);
-    expect(document.lines?.[0]?.unit_price).toBe("89.95");
-    expect(document.totals?.paid).toBe("0");
-    expect(document.totals?.due).toBe("197.89");
-    // In reading order: the lines come first.
-    expect(report.warnings).toEqual([
-      {
-        code: "W_AMOUNT_FORM",
-        detail: 'The amount "+89.95" is not a plain decimal: written as 89.95',
-        path: "/Invoice/cac:InvoiceLine[1]/cac:Price[1]/cbc:PriceAmount[1]",
-      },
-      {
-        code: "W_AMOUNT_FORM",
-        detail: 'The amount "0." is not a plain decimal: written as 0',
-        path: "/Invoice/cac:LegalMonetaryTotal[1]/cbc:PrepaidAmount[1]",
-      },
-      {
-        code: "W_AMOUNT_FORM",
-        detail: 'The amount "0197.89" is not a plain decimal: written as 197.89',
-        path: "/Invoice/cac:LegalMonetaryTotal[1]/cbc:PayableAmount[1]",
-      },
-    ]);
+    expect(document.lines?.[0]?.unit_price).toBe("+89.95");
+    expect(document.totals?.paid).toBe("0.");
+    expect(document.totals?.due).toBe("0197.89");
+    expect(report.warnings).toEqual([]);
+    const back = toUbl(document, { target: "pint-aunz@1.1.4" });
+    if (!back.ok) throw new Error(JSON.stringify(back.refusals));
+    for (const printed of [">+89.95<", ">0.<", ">0197.89<"]) expect(back.xml).toContain(printed);
+    // Outer XML whitespace aside only: a no-break space isn't one, and is kept for toUbl.
+    const nbsp = edit(INVOICE, ">89.95</cbc:PriceAmount>", ">89.95\u00a0</cbc:PriceAmount>");
+    expect(toJson(nbsp).document.lines?.[0]?.unit_price).toBe("89.95\u00a0");
+    const spaced = edit(INVOICE, ">89.95</cbc:PriceAmount>", ">\n 89.95\t</cbc:PriceAmount>");
+    expect(toJson(spaced).document.lines?.[0]?.unit_price).toBe("89.95");
     // What isn't a decimal at all is still copied as printed.
     const bad = edit(INVOICE, ">89.95</cbc:PriceAmount>", ">about 90</cbc:PriceAmount>");
     expect(toJson(bad).document.lines?.[0]?.unit_price).toBe("about 90");
-    expect(codes(bad)).not.toContain("W_AMOUNT_FORM");
   });
 
   test('payment terms of "n/a" are kept as given, with no warning', () => {
@@ -913,13 +903,14 @@ describe("toJson maps the document", () => {
     // A warning that comes from no PINT rule has none.
     const plain = toJson(
       edit(
-        INVOICE,
-        '<cbc:PayableAmount currencyID="AUD">197.89</cbc:PayableAmount>',
-        '<cbc:PayableAmount currencyID="AUD">0197.89</cbc:PayableAmount>',
+        ubl("allowances-charges"),
+        "<cbc:ChargeIndicator>false</cbc:ChargeIndicator>",
+        "<cbc:ChargeIndicator>no</cbc:ChargeIndicator>",
       ),
     );
-    expect(plain.report.warnings.map((w) => w.code)).toEqual(["W_AMOUNT_FORM"]);
-    expect(plain.report.warnings[0]).not.toHaveProperty("rule");
+    const indicator = plain.report.warnings.find((w) => w.code === "W_CHARGE_INDICATOR");
+    expect(indicator).toBeDefined();
+    expect(indicator).not.toHaveProperty("rule");
   });
 
   test("is pure: the same input gives the same output", () => {

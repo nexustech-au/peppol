@@ -13,16 +13,13 @@ export interface Decimal {
 }
 
 /**
- * The strict decimal pattern of Bookkee JSON: an optional minus, no leading
- * zeros, an optional fraction. "1", "-0.50" and "10.00" match; "+1", ".5",
- * "01" and "1." don't.
+ * The decimal pattern of Bookkee JSON: the lexical space of xs:decimal, as
+ * UBL and PINT A-NZ accept it. "1", "-0.50", "+1", ".5", "007" and "10." match;
+ * "1e2", "1,5", " 1" and "" don't.
  */
-export const DECIMAL_PATTERN = /^-?(0|[1-9][0-9]*)(\.[0-9]+)?$/;
+export const DECIMAL_PATTERN = /^[+-]?([0-9]+(\.[0-9]*)?|\.[0-9]+)$/;
 
-/** The lexical space of xs:decimal: "+1", ".5" and "007" are allowed. */
-const XS_DECIMAL = /^[+-]?([0-9]+(\.[0-9]*)?|\.[0-9]+)$/;
-
-/** True when the string matches the strict Bookkee JSON decimal pattern. */
+/** True when the string is a Bookkee JSON decimal: any xs:decimal form, as written. */
 export function isDecimalString(value: string): boolean {
   return DECIMAL_PATTERN.test(value);
 }
@@ -30,7 +27,7 @@ export function isDecimalString(value: string): boolean {
 /** Parse an xs:decimal string. Returns `null` when it isn't one. */
 export function parseDecimal(value: string): Decimal | null {
   const text = value.trim();
-  if (!XS_DECIMAL.test(text)) return null;
+  if (!DECIMAL_PATTERN.test(text)) return null;
   const negative = text.startsWith("-");
   const unsigned = text.replace(/^[+-]/, "");
   const [whole = "", fraction = ""] = unsigned.split(".");

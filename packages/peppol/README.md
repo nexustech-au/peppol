@@ -358,7 +358,6 @@ It is tolerant. It warns instead of failing. A warning that comes from a PINT ru
 - `W_PAYMENT_ID_VARIES`: payment means that quote different payment references; the first is mapped.
 - `W_ATTACHMENT_NOT_BASE64`: an embedded attachment that isn't valid base64, kept as printed.
 - `W_BASE_QUANTITY`: a base quantity in a unit other than the quantity's (ibr-088), or one that isn't a decimal above zero (ibr-087). The second is kept as received in `unmapped`.
-- `W_AMOUNT_FORM`: an amount UBL allows but that isn't a plain decimal, such as `+110.00`, `0110.00` or `110.`. It's written plainly (`110.00`, `110`), and the detail gives it as printed.
 
 A party's GST id is kept as received (`"ABN 51 100 000 170"` stays as it is), for the seller and the buyer. An ABN with a GST branch number (14 digits, spaced or not, the first 11 a valid ABN) is kept whole, as an `AU:ABN` id.
 

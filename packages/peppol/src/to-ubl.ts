@@ -3987,7 +3987,12 @@ export function toUbl(
       [
         b.leaf("cbc:ID", id, `${p}/id`),
         b.leaf(quantityStep, lineQty[i], `${p}/quantity`, { unitCode }),
-        money("cbc:LineExtensionAmount", net === undefined ? line.net : format(net), `${p}/net`),
+        // A given net is written as given (any xs:decimal form); a derived one plainly.
+        money(
+          "cbc:LineExtensionAmount",
+          typeof line.net === "string" || net === undefined ? line.net : format(net),
+          `${p}/net`,
+        ),
         b.group("cac:InvoicePeriod", [
           b.leaf("cbc:StartDate", line.period?.start, `${p}/period/start`),
           b.leaf("cbc:EndDate", line.period?.end, `${p}/period/end`),

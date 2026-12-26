@@ -17,7 +17,6 @@ import {
   compare,
   type Decimal,
   format,
-  isDecimalString,
   multiply,
   parseDecimal,
   round,
@@ -133,10 +132,14 @@ class Reader {
   }
 
   /** The trimmed text of a leaf, marking it mapped; `undefined` when absent or empty. */
-  value(el: XmlElement | undefined): string | undefined {
+  /**
+   * An element's text, trimmed, and consumed; `undefined` for none or an element with
+   * children. `xml` trims XML whitespace only (space, tab, CR, LF), as the schema does.
+   */
+  value(el: XmlElement | undefined, trim: "js" | "xml" = "js"): string | undefined {
     if (el === undefined) return undefined;
     if (el.children.some((c) => c.kind === "element")) return undefined;
-    const text = textOf(el).trim();
+    const text = trim === "xml" ? xmlTrim(textOf(el)) : textOf(el).trim();
     if (text === "") return undefined;
     this.consume(el);
     this.mapped++;
@@ -192,8 +195,8 @@ function accountScheme(branch: string | undefined, id: string): string | undefin
  *
  * Always converts when the XML parses and the root is `Invoice` or
  * `CreditNote`, whatever the rules say. Values are copied as printed
- * (trimmed), but an amount that isn't a plain decimal is written plainly
- * (`W_AMOUNT_FORM`). Nothing is recomputed; when the document's own totals
+ * (trimmed); an amount with outer XML whitespace aside only, in any form
+ * xs:decimal allows ("+110.00", "110."). Nothing is recomputed; when the document's own totals
  * don't add up exactly, the report says so (`W_ARITH_TOTAL`). Each tax
  * category and percent becomes a `tax_codes` entry the items and rows refer
  * to. UBL carries no item GST, so each item's `tax.amount` is derived (see
@@ -257,11 +260,11 @@ export function toJson(xml: string | Uint8Array, options: ToJsonOptions = {}): T
     .filter((n) => n !== undefined);
   const currency = r.get(root, cbc("DocumentCurrencyCode"));
   // Amounts: a currencyID equal to the document currency is mapped; another is kept.
-  // A valid xs:decimal that isn't a plain decimal ("+110.00", "110.") is written plainly.
-  const reformatted: { el: XmlElement; printed: string; value: string }[] = [];
+  // As printed, outer XML whitespace aside: any xs:decimal form ("+110.00", "110.") is
+  // one, and anything else is kept for toUbl to refuse, as the schema does.
   const money = (parent: XmlElement | undefined, step: Step): string | undefined => {
     const el = r.one(parent, step);
-    const printed = r.value(el);
+    const printed = r.value(el, "xml");
     if (printed === undefined || el === undefined) return printed;
     const cur = r.peekAttr(el, "currencyID");
     if (cur === undefined || cur === currency) r.useAttr(el, "currencyID");
@@ -273,12 +276,7 @@ export function toJson(xml: string | Uint8Array, options: ToJsonOptions = {}): T
         detail: `[ibr-126] ${el.local} ${printed} is in ${cur}, not the document currency ${currency ?? "(none given)"}: its currency is kept as received`,
         path: pathOf(r, el),
       });
-    if (isDecimalString(printed)) return printed;
-    const parsed = parseDecimal(printed);
-    if (parsed === null) return printed;
-    const value = format(parsed);
-    reformatted.push({ el, printed, value });
-    return value;
+    return printed;
   };
 
   // References
@@ -824,14 +822,6 @@ export function toJson(xml: string | Uint8Array, options: ToJsonOptions = {}): T
       rule: "ibr-087",
       detail: `[ibr-087] The base quantity "${printed}" is not a decimal above zero: kept as received`,
       pointer: `/lines/${index}`,
-      path: pathOf(r, el),
-    });
-  }
-
-  for (const { el, printed, value } of reformatted) {
-    report.warnings.push({
-      code: "W_AMOUNT_FORM",
-      detail: `The amount "${printed}" is not a plain decimal: written as ${value}`,
       path: pathOf(r, el),
     });
   }
