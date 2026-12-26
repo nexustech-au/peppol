@@ -191,6 +191,15 @@ const FAULTS: [string, (d: Doc) => void][] = [
     },
   ],
   [
+    "two unused zero-rated codes, a row each (z-01)",
+    (d) => {
+      d.tax_codes.push({ id: "ZA", category: "GST", rate: "free" });
+      d.tax_codes.push({ id: "ZB", category: "GST", rate: "free" });
+      d.taxes.push({ code: "ZA", base: "0.00", amount: "0.00" });
+      d.taxes.push({ code: "ZB", base: "0.00", amount: "0.00" });
+    },
+  ],
+  [
     "two Z codes, a row each (one Z row, no z-01)",
     (d) => {
       d.tax_codes.push({ id: "Z2", category: "GST", rate: "free" });

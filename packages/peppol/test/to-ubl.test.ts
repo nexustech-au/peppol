@@ -1905,7 +1905,7 @@ describe("values outside the types, and bad values", () => {
     ).toEqual([["type", "missing_term", ["/ext/org.peppol/unmapped/0/xml"]]]);
     // An item's code, and a row's.
     expect(at((d) => (line(d).tax = { amount: "10.00" }))).toEqual([
-      ["ibt-151", "missing_term", ["/lines/0/tax/code"]],
+      ["aligned-ibrp-050-aunz", "missing_term", ["/lines/0/tax/code"]],
     ]);
     expect(at((d) => (d.taxes = [{ base: "100.00", amount: "10.00" }]))).toEqual([
       ["ibt-118", "missing_term", ["/taxes/0/code"]],
@@ -3184,7 +3184,7 @@ describe("the rule that fires: renamed rules, row sums, blank strings and remove
       refusalsOf(
         refused(doc("payment", (d) => (((d.lines as Line[])[0] as Line).tax.code = blank))),
       ),
-    ).toEqual([["ibt-151", "missing_term", ["/lines/0/tax/code"]]]);
+    ).toEqual([["aligned-ibrp-050-aunz", "missing_term", ["/lines/0/tax/code"]]]);
     const acs = refused(
       doc("allowances-charges", (d) => {
         for (const ac of d.allowances_charges ?? []) if (ac.tax) ac.tax.code = blank;
@@ -3918,7 +3918,7 @@ describe("one rate's codes merged; the rules that fire", () => {
     );
   });
 
-  test("an NZ buyer's NZBN: refused as its tax id, and written as its 13 digits", () => {
+  test("an NZ buyer's NZBN: refused as its tax id; in identifiers, its address is built from it", () => {
     // The tax id is the GST registration: an NZBN there is refused, and gives
     // no address or legal id.
     const fromTaxId = refused(
@@ -3937,20 +3937,32 @@ describe("one rate's codes merged; the rules that fire", () => {
     expect(fromTaxId.refusals[0]?.message).toBe(
       "The buyer's tax id (ibt-048) is its GST registration: an NZBN belongs in identifiers",
     );
-    const spaced = ok(
+    const given = ok(
       doc("payment", (d) => {
         d.buyer = {
           name: "Totara Supplies Limited",
-          identifiers: [{ scheme: "NZ:NZBN", value: " 9429 0412 34563 " }],
+          identifiers: [{ scheme: "NZ:NZBN", value: "9429041234563" }],
         };
       }),
     );
-    expect(derivedOf(spaced, "ibt-049")).toEqual(["/buyer/endpoint=0088:9429041234563"]);
-    expect(spaced.xml).toContain('<cbc:EndpointID schemeID="0088">9429041234563</cbc:EndpointID>');
-    expect(spaced.xml).toMatch(
+    expect(derivedOf(given, "ibt-049")).toEqual(["/buyer/endpoint=0088:9429041234563"]);
+    expect(given.xml).toContain('<cbc:EndpointID schemeID="0088">9429041234563</cbc:EndpointID>');
+    expect(given.xml).toMatch(
       /<cac:PartyIdentification>\s*<cbc:ID schemeID="0088">9429041234563<\/cbc:ID>/,
     );
-    expect(spaced.xml).not.toContain("9429 0412");
+    // Given with spaces, it is refused, not normalised.
+    expect(
+      refusalsOf(
+        refused(
+          doc("payment", (d) => {
+            d.buyer = {
+              name: "Totara Supplies Limited",
+              identifiers: [{ scheme: "NZ:NZBN", value: " 9429 0412 34563 " }],
+            };
+          }),
+        ),
+      ),
+    ).toEqual([["ibr-068", "invalid_value", ["/buyer/identifiers/0/value"]]]);
   });
 
   test("a wallet's blank text or payment reference is read as absent", () => {
@@ -4061,7 +4073,7 @@ describe("one rate's codes merged; the rules that fire", () => {
       }),
     );
     expect(blank.refusals.map((x) => [x.rule, x.reason, x.pointers])).toEqual([
-      ["ibt-151", "missing_term", ["/lines/0/tax/code"]],
+      ["aligned-ibrp-050-aunz", "missing_term", ["/lines/0/tax/code"]],
       ["aligned-ibrp-032-aunz", "missing_term", ["/allowances_charges/0/tax/code"]],
       ["aligned-ibrp-037-aunz", "missing_term", ["/allowances_charges/1/tax/code"]],
       ["ibt-118", "missing_term", ["/taxes/0/code"]],
@@ -4223,8 +4235,8 @@ describe("the term named where the XSD fails first; ABNs and NZBNs as their digi
     );
   });
 
-  test("an ABN or NZBN address or identifier is written as its digits, recorded", () => {
-    const out = ok(
+  test("a given ABN or NZBN that isn't its digits is refused, never normalised (ibr-120, ibr-068)", () => {
+    const r = refused(
       doc("payment", (d) => {
         (d.supplier as Party).identifiers = [
           { scheme: "AU:ABN", value: "51 824 753 556" },
@@ -4245,41 +4257,50 @@ describe("the term named where the XSD fails first; ABNs and NZBNs as their digi
         };
       }),
     );
-    const of = (ibt: string, value: string, abn: boolean, at: string) => ({
-      ibt,
-      value,
-      reason: abn ? "The ABN as its 11 digits" : "The NZBN as its 13 digits",
-      pointer: at,
-      from: [at],
-    });
     const ABN = "51824753556";
     const NZBN = "9429041234563";
-    expect(out.report.derived.filter((x) => /^The (ABN|NZBN) as/.test(x.reason))).toEqual([
-      of("ibt-034", ABN, true, "/supplier/endpoint/value"),
-      of("ibt-029", ABN, true, "/supplier/identifiers/0/value"),
-      of("ibt-030", ABN, true, "/supplier/identifiers/1/value"),
-      of("ibt-049", NZBN, false, "/buyer/endpoint/value"),
-      of("ibt-046", NZBN, false, "/buyer/identifiers/0/value"),
-      of("ibt-047", NZBN, false, "/buyer/identifiers/1/value"),
+    const at = (rule: string, pointer: string, value: string, ibt: string) => [
+      rule,
+      "invalid_value",
+      [pointer],
+      `${value} (${ibt}) is written as given: give the ${rule === "ibr-120" ? `ABN as its 11 digits, ${ABN}` : `NZBN as its 13 digits, ${NZBN}`}`,
+    ];
+    expect(r.refusals.map((x) => [x.rule, x.reason, x.pointers, x.message])).toEqual([
+      at("ibr-120", "/supplier/endpoint/value", " 51 824 753 556 ", "ibt-034"),
+      at("ibr-120", "/supplier/identifiers/0/value", "51 824 753 556", "ibt-029"),
+      at("ibr-120", "/supplier/identifiers/1/value", "51-824-753-556", "ibt-030"),
+      at("ibr-068", "/buyer/endpoint/value", "9429-0412-34563", "ibt-049"),
+      at("ibr-068", "/buyer/identifiers/0/value", "9429 0412 34563", "ibt-046"),
+      at("ibr-068", "/buyer/identifiers/1/value", " 9429041234563 ", "ibt-047"),
     ]);
-    expect(out.xml).toContain(`<cbc:EndpointID schemeID="0151">${ABN}</cbc:EndpointID>`);
-    expect(out.xml).toContain(`<cbc:EndpointID schemeID="0088">${NZBN}</cbc:EndpointID>`);
-    expect(out.xml).toContain(`<cbc:ID schemeID="0151">${ABN}</cbc:ID>`);
-    expect(out.xml).toContain(`<cbc:ID schemeID="0088">${NZBN}</cbc:ID>`);
-    expect(out.xml).toContain(`<cbc:CompanyID schemeID="0151">${ABN}</cbc:CompanyID>`);
-    expect(out.xml).toContain(`<cbc:CompanyID schemeID="0088">${NZBN}</cbc:CompanyID>`);
-    expect(out.xml).not.toMatch(/51[ -]824|9429[ -]0412/);
-    // Given as its digits: nothing recorded.
+    // Given as its digits: written as given, and nothing recorded.
     const digits = ok(
       doc("payment", (d) => {
         (d.supplier as Party).identifiers = [{ scheme: "AU:ABN", value: ABN, legal: true }];
         (d.supplier as { endpoint: unknown }).endpoint = { scheme: "AU:ABN", value: ABN };
       }),
     );
+    expect(digits.xml).toContain(`<cbc:EndpointID schemeID="0151">${ABN}</cbc:EndpointID>`);
     expect(digits.report.derived.filter((x) => /^The (ABN|NZBN) as/.test(x.reason))).toEqual([]);
   });
 
-  test("an ABN or NZBN that isn't valid once normalised: ibr-120 or ibr-068 at it", () => {
+  test("an address the library builds from a spaced ABN in the tax id is its digits, recorded with its source", () => {
+    const out = ok(
+      doc("payment", (d) => {
+        (d.buyer as Party).tax_id = { scheme: "AU:ABN", value: "99 000 000 032" };
+      }),
+    );
+    expect(out.xml).toContain('<cbc:EndpointID schemeID="0151">99000000032</cbc:EndpointID>');
+    expect(out.report.derived.find((x) => x.ibt === "ibt-049")).toEqual({
+      ibt: "ibt-049",
+      value: "0151:99000000032",
+      reason: "Buyer electronic address from the buyer's ABN",
+      pointer: "/buyer/endpoint",
+      from: ["/buyer/tax_id/value"],
+    });
+  });
+
+  test("an ABN or NZBN that isn't valid: ibr-120 or ibr-068 at it", () => {
     const r = refused(
       doc("payment", (d) => {
         (d.supplier as { endpoint: unknown }).endpoint = { scheme: "NZ:NZBN", value: "1" };
@@ -4366,6 +4387,40 @@ describe("the term named where the XSD fails first; ABNs and NZBNs as their digi
       "Legal registration from the party's NZBN",
     );
   });
+});
+
+describe("rows for distinct codes of a zero category no item uses: not merged, -01", () => {
+  for (const [rate, rule] of [
+    ["free", "aligned-ibrp-z-01-aunz"],
+    ["input_taxed", "aligned-ibrp-e-01-aunz"],
+    ["export", "aligned-ibrp-g-01-aunz"],
+  ] as const)
+    test(`${rate}: ${rule}`, () => {
+      for (const ids of [
+        ["A", "B"],
+        ["A", "B", "C"],
+      ]) {
+        const r = refused(
+          doc("payment", (d) => {
+            d.tax_codes = [
+              { id: "S10", category: "GST", rate: "standard", percent: "10" },
+              ...ids.map((id) => ({ id, category: "GST" as const, rate })),
+            ] as never;
+            d.lines = [
+              { name: "Desk", net: "100.00", tax: { code: "S10", amount: "10.00" } },
+            ] as never;
+            d.taxes = [
+              { code: "S10", base: "100.00", amount: "10.00" },
+              ...ids.map((code) => ({ code, base: "0.00", amount: "0.00" })),
+            ] as never;
+            d.totals = { net: "100.00", tax: "10.00", total: "110.00", due: "110.00" } as never;
+          }),
+        );
+        expect(refusalsOf(r)).toEqual([
+          [rule, "invalid_value", ids.map((_, k) => `/taxes/${k + 1}`)],
+        ]);
+      }
+    });
 });
 
 describe("two free codes, a row each: one Z row, whatever can't be read", () => {

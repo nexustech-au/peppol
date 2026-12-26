@@ -1005,16 +1005,32 @@ describe("written documents the validator passes, at both targets", () => {
     expectPasses(xml);
   });
 
-  test("an NZ buyer whose NZBN is given with spaces: its 13 digits, in its id and address", () => {
+  test("an NZ buyer's NZBN given with spaces is refused (ibr-068): written as given, it fails", () => {
     const d = invoice([line("100.00")], [], totalsOf("100.00", "10.00", "110.00"));
     d.buyer = {
       name: "Totara Supplies Limited",
-      identifiers: [{ scheme: "NZ:NZBN", value: " 9429 0412 34563 " }],
+      identifiers: [{ scheme: "NZ:NZBN", value: "9429041234563" }],
     };
     const xml = written(d);
+    // The address the library builds from it is its digits.
     expect(xml).toContain('<cbc:EndpointID schemeID="0088">9429041234563</cbc:EndpointID>');
-    expect(xml).toMatch(/<cac:PartyIdentification>\s*<cbc:ID schemeID="0088">9429041234563</);
     expectPasses(xml);
+    const spaced = structuredClone(d);
+    ((spaced.buyer as Party).identifiers as { value: string }[])[0] = {
+      scheme: "NZ:NZBN",
+      value: " 9429 0412 34563 ",
+    } as never;
+    expect(refusals(spaced)).toEqual([
+      ["ibr-068", "invalid_value", ["/buyer/identifiers/0/value"]],
+    ]);
+    expectFires(
+      edit(
+        xml,
+        /(<cac:PartyIdentification>\s*<cbc:ID schemeID="0088">)9429041234563</,
+        "$1 9429 0412 34563 <",
+      ),
+      ["ibr-068"],
+    );
   });
 
   test("an S row within 1.00 of its rate's charges passes s-08 there too", () => {
@@ -1042,36 +1058,40 @@ describe("written documents the validator passes, at both targets", () => {
   });
 });
 
-describe("an ABN or NZBN that isn't valid: refused under the rule the validator fires", () => {
+describe("an ABN or NZBN that isn't valid, or isn't its digits: refused under the rule the validator fires", () => {
   test("an ABN: ibr-120, at the address, identifier or legal id", () => {
     const d = invoice([line("100.00")], [], totalsOf("100.00", "10.00", "110.00"));
     (d.supplier as Party).identifiers = [
-      { scheme: "AU:ABN", value: "51 824 753 556" },
+      { scheme: "AU:ABN", value: "51824753556" },
       { scheme: "AU:ABN", value: "51824753556", legal: true },
     ];
     (d.supplier as { endpoint: unknown }).endpoint = { scheme: "AU:ABN", value: "51824753556" };
     const xml = written(d);
     expectPasses(xml);
     const BAD = "51824753557";
+    const SPACED = "51 824 753 556";
     for (const [at, change] of [
       [
         "/supplier/endpoint/value",
-        (x: BookkeeDocument) => (((x.supplier as Party).endpoint as { value: string }).value = BAD),
+        (x: BookkeeDocument, v: string) =>
+          (((x.supplier as Party).endpoint as { value: string }).value = v),
       ],
       [
         "/supplier/identifiers/0/value",
-        (x: BookkeeDocument) =>
-          ((((x.supplier as Party).identifiers ?? [])[0] as { value: string }).value = BAD),
+        (x: BookkeeDocument, v: string) =>
+          ((((x.supplier as Party).identifiers ?? [])[0] as { value: string }).value = v),
       ],
       [
         "/supplier/identifiers/1/value",
-        (x: BookkeeDocument) =>
-          ((((x.supplier as Party).identifiers ?? [])[1] as { value: string }).value = BAD),
+        (x: BookkeeDocument, v: string) =>
+          ((((x.supplier as Party).identifiers ?? [])[1] as { value: string }).value = v),
       ],
     ] as const) {
-      const bad = structuredClone(d);
-      change(bad);
-      expect(refusals(bad)).toEqual([["ibr-120", "invalid_value", [at]]]);
+      for (const value of [BAD, SPACED]) {
+        const bad = structuredClone(d);
+        change(bad, value);
+        expect(refusals(bad)).toEqual([["ibr-120", "invalid_value", [at]]]);
+      }
     }
     expectFires(edit(xml, /(<cbc:EndpointID schemeID="0151">)51824753556</, `$1${BAD}<`), [
       "ibr-120",
@@ -1089,7 +1109,7 @@ describe("an ABN or NZBN that isn't valid: refused under the rule the validator 
     const d = invoice([line("100.00")], [], totalsOf("100.00", "10.00", "110.00"));
     d.buyer = {
       name: "Totara Supplies Limited",
-      endpoint: { scheme: "NZ:NZBN", value: "9429 0412 34563" },
+      endpoint: { scheme: "NZ:NZBN", value: "9429041234563" },
       identifiers: [
         { scheme: "NZ:NZBN", value: "9429041234563" },
         { scheme: "NZ:NZBN", value: "9429041234563", legal: true },
@@ -1099,25 +1119,29 @@ describe("an ABN or NZBN that isn't valid: refused under the rule the validator 
     const xml = written(d);
     expectPasses(xml);
     const BAD = "9429041234564";
+    const SPACED = "9429 0412 34563";
     for (const [at, change] of [
       [
         "/buyer/endpoint/value",
-        (x: BookkeeDocument) => (((x.buyer as Party).endpoint as { value: string }).value = BAD),
+        (x: BookkeeDocument, v: string) =>
+          (((x.buyer as Party).endpoint as { value: string }).value = v),
       ],
       [
         "/buyer/identifiers/0/value",
-        (x: BookkeeDocument) =>
-          ((((x.buyer as Party).identifiers ?? [])[0] as { value: string }).value = BAD),
+        (x: BookkeeDocument, v: string) =>
+          ((((x.buyer as Party).identifiers ?? [])[0] as { value: string }).value = v),
       ],
       [
         "/buyer/identifiers/1/value",
-        (x: BookkeeDocument) =>
-          ((((x.buyer as Party).identifiers ?? [])[1] as { value: string }).value = BAD),
+        (x: BookkeeDocument, v: string) =>
+          ((((x.buyer as Party).identifiers ?? [])[1] as { value: string }).value = v),
       ],
     ] as const) {
-      const bad = structuredClone(d);
-      change(bad);
-      expect(refusals(bad)).toEqual([["ibr-068", "invalid_value", [at]]]);
+      for (const value of [BAD, SPACED]) {
+        const bad = structuredClone(d);
+        change(bad, value);
+        expect(refusals(bad)).toEqual([["ibr-068", "invalid_value", [at]]]);
+      }
     }
     expectFires(edit(xml, /(<cbc:EndpointID schemeID="0088">)9429041234563</, `$1${BAD}<`), [
       "ibr-068",

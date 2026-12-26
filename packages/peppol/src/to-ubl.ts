@@ -1255,9 +1255,9 @@ export function toUbl(
   // Rows read as empty: no GST of theirs is summed.
   const absentRows = new Set<number>();
   // The PINT rule that fires for a value left out or blank, where one does: a
-  // document allowance or charge with no code has no tax category (032,
-  // 037), and an electronic address with no value is no address (ibr-080,
-  // ibr-081). Elsewhere, the term.
+  // line, or a document allowance or charge, with no code has no tax category
+  // (050, 032, 037), and an electronic address with no value is no address
+  // (ibr-080, ibr-081). Elsewhere, the term.
   const firedFor = (pointer: string, term: string): string => {
     const ac = /^\/allowances_charges\/(\d+)\/tax\/code$/.exec(pointer)?.[1];
     if (ac !== undefined) {
@@ -1265,6 +1265,7 @@ export function toUbl(
         .allowances_charges?.[Number(ac)]?.kind;
       return acKind === "charge" ? "aligned-ibrp-037-aunz" : "aligned-ibrp-032-aunz";
     }
+    if (/^\/lines\/\d+\/tax\/code$/.test(pointer)) return "aligned-ibrp-050-aunz";
     if (pointer === "/buyer/endpoint/value") return "ibr-080";
     if (pointer === "/supplier/endpoint/value") return "ibr-081";
     return term;
@@ -2275,10 +2276,14 @@ export function toUbl(
     );
     for (const code of codes) {
       const rows = printedRows.flatMap((row, k) => (categoryCode(row) === code ? [k] : []));
-      // Rows for distinct codes of a category are one rate, merged into one
-      // row, whether or not their figures can be read.
+      // Rows for distinct codes of a category its items use are one rate,
+      // merged into one row, whether or not their figures can be read. Rows
+      // for a category no item uses aren't merged: there is no rate to merge
+      // them into, so they are written as given, and -01 fires.
       const ids = rows.map((k) => printedRows[k]?.id);
-      const merged = ids.every((id) => id !== undefined) && new Set(ids).size === ids.length;
+      const used = allItems ? groups.some((g) => g.code === code) : itemCodes.has(code);
+      const merged =
+        used && ids.every((id) => id !== undefined) && new Set(ids).size === ids.length;
       if (code === "S" && !itemCodes.has("S")) {
         refuse(
           "aligned-ibrp-s-01-aunz",
@@ -2497,8 +2502,6 @@ export function toUbl(
     });
   // The rows each PINT row rule fired for: their base (-08) or GST (051, -09).
   const rowRuleFired = { base: new Set<number>(), gst: new Set<number>() };
-  // Each ABN or NZBN written as its digits, at its pointer.
-  const writtenIds = new Map<string, string>();
   // Nor, with an item that can't be read, which rows were merged.
   const rowsUnknown =
     printedRows.length > 1 &&
@@ -2603,11 +2606,11 @@ export function toUbl(
     if (!rows.some((k) => mayFire(k, part, group))) refusals.push(refusal);
 
   // --- Electronic addresses, legal ids and countries -------
-  // An ABN or NZBN given as an address or identifier is written as its
-  // digits, recorded where that changes it. One that isn't valid once
-  // normalised is refused under the rule that fires: ibr-120 (ABN) or
-  // ibr-068 (an NZBN, written as a GLN). A tax id is the GST registration:
-  // an NZBN there is refused.
+  // An ABN or NZBN given as an address or identifier is written as given:
+  // one that isn't its digits, or isn't valid, is refused under the rule
+  // that fires, ibr-120 (ABN) or ibr-068 (an NZBN, written as a GLN). Only
+  // what the library builds from them is normalised. A tax id is the GST
+  // registration: an NZBN there is refused.
   const partyIds = [
     [
       doc.supplier,
@@ -2637,24 +2640,16 @@ export function toUbl(
       const abn = id.scheme === "AU:ABN";
       if (!abn && id.scheme !== "NZ:NZBN") continue;
       const digits = abn ? normaliseAbn(id.value) : normaliseNzbn(id.value);
-      if (digits === null || !(abn ? isValidAbn(digits) : isValidNzbn(digits))) {
-        refuse(
-          abn ? "ibr-120" : "ibr-068",
-          "invalid_value",
-          [at],
-          `${id.value} (${ibt}) isn't a valid ${abn ? "ABN" : "NZBN"}`,
-        );
-        continue;
-      }
-      if (digits === id.value) continue;
-      writtenIds.set(at, digits);
-      derive({
-        ibt,
-        value: digits,
-        reason: `The ${abn ? "ABN as its 11" : "NZBN as its 13"} digits`,
-        pointer: at,
-        from: [at],
-      });
+      const valid = digits !== null && (abn ? isValidAbn(digits) : isValidNzbn(digits));
+      if (valid && digits === id.value) continue;
+      refuse(
+        abn ? "ibr-120" : "ibr-068",
+        "invalid_value",
+        [at],
+        valid
+          ? `${id.value} (${ibt}) is written as given: give the ${abn ? "ABN as its 11" : "NZBN as its 13"} digits, ${digits}`
+          : `${id.value} (${ibt}) isn't a valid ${abn ? "ABN" : "NZBN"}`,
+      );
     }
   }
   const sellerEndpoint = endpointFor(doc.supplier, "/supplier");
@@ -2763,7 +2758,7 @@ export function toUbl(
       return undefined;
     }
     const at = `${pointer}/endpoint/value`;
-    return { scheme, value: writtenIds.get(at) ?? ep.value, pointer: at };
+    return { scheme, value: ep.value, pointer: at };
   }
 
   /** The legal registration (ibt-030, ibt-047): a legal identifier, else the ABN, else the NZBN. */
@@ -2773,7 +2768,7 @@ export function toUbl(
       const id = party?.identifiers?.[index] as SchemedId;
       const scheme = icdFor(id.scheme);
       const at = `${ptr}/identifiers/${index}/value`;
-      if (scheme !== null) return { scheme, value: writtenIds.get(at) ?? id.value, pointer: at };
+      if (scheme !== null) return { scheme, value: id.value, pointer: at };
       warn(
         "W_NOT_WRITTEN",
         `Legal identifier scheme ${id.scheme} has no ISO 6523 code`,
@@ -3155,7 +3150,7 @@ export function toUbl(
       const at = `${ptr}/identifiers/${i}/value`;
       ids.push(
         b.group("cac:PartyIdentification", [
-          b.leaf("cbc:ID", writtenIds.get(at) ?? id.value, at, {
+          b.leaf("cbc:ID", id.value, at, {
             schemeID: scheme,
           }),
         ]),
