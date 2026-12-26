@@ -3382,14 +3382,16 @@ export function toUbl(
       // An account makes it a credit transfer, 30, which needs the id.
       noAccountId(j);
     } else {
-      warn(
-        "W_NOT_WRITTEN",
-        "A payment means with no code, no account and no BPAY details is not written",
-        `/payment/means/${j}`,
-      );
+      // Nothing to write: a means needs its code (ibt-081), given or derived
+      // from an account, BPAY or wallet details.
+      missing("ibt-081", `/payment/means/${j}`, `Payment means ${j + 1}'s code`);
     }
   });
   const means = writtenMeans;
+  // A payment reference (ibt-083) is written in a payment means: with none
+  // given, it has nowhere to go.
+  if (doc.payment?.reference !== undefined && (doc.payment.means ?? []).length === 0)
+    missing("ibt-081", "/payment/means", "The payment means for the payment reference");
   // Payment terms: an Invoice with an amount due gives a due date or terms (aligned-ibrp-061).
   const paymentTerms = doc.payment?.terms;
   const dueD = dec(dueText);
@@ -3684,9 +3686,6 @@ export function toUbl(
     });
     return b.leaf("cbc:Note", joined, "/notes");
   };
-  if (doc.payment?.reference !== undefined && means.length === 0) {
-    warn("W_NOT_WRITTEN", "A payment reference needs a payment means in UBL", "/payment/reference");
-  }
   if (isCreditNote && doc.due_date !== undefined && means.length === 0) {
     warn(
       "W_NOT_WRITTEN",

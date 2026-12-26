@@ -1793,10 +1793,15 @@ describe("derivations", () => {
         }),
       ),
     ).toThrow(/ibr-cl-16/);
-    // An entry with no code, no account and no BPAY details is not written.
-    const bare = ok(doc("payment", (d) => (d.payment = { terms: "7 days", means: [{}] })));
-    expect(bare.report.warnings.map((w) => w.code)).toContain("W_NOT_WRITTEN");
-    expect(bare.xml).not.toContain("PaymentMeans");
+    // A means with nothing to write has no code (ibt-081): refused at it.
+    const bare = refused(doc("payment", (d) => (d.payment = { terms: "7 days", means: [{}] })));
+    expect(refusalsOf(bare)).toEqual([["ibt-081", "missing_term", ["/payment/means/0"]]]);
+    // A payment reference with no means has nowhere to be written.
+    const reference = refused(doc("payment", (d) => (d.payment = { reference: "INV-1" })));
+    expect(refusalsOf(reference)).toEqual([["ibt-081", "missing_term", ["/payment/means"]]]);
+    expect(reference.refusals[0]?.message).toBe(
+      "The payment means for the payment reference (ibt-081) is missing and can't be derived",
+    );
     // A credit transfer, code given (30, 58) or derived from an account, with no
     // account identifier (ibt-084) is refused: with a code given, with the rule
     // the validator fires on it, aligned-ibrp-018; with no code, as the term.
@@ -2708,7 +2713,6 @@ describe("what toUbl writes", () => {
         delete d.references.purchase_order;
         d.references.buyer_reference = "n/a";
         d.attachments = [{ role: "source", media_type: "application/pdf", sha256: "0".repeat(64) }];
-        d.payment = { reference: "CN-2001" };
         d.due_date = "2027-01-12";
         d.supplier = {
           ...d.supplier,
@@ -2727,7 +2731,6 @@ describe("what toUbl writes", () => {
       "A sales order reference needs a purchase order reference in UBL",
       "Other references have no PINT term",
       "Attachments are references by hash; their bytes are not in the document",
-      "A payment reference needs a payment means in UBL",
       "A credit note's due date is written in its payment means; there are none",
       "Identifier scheme AU:ACN has no ISO 6523 code",
       "Only the first legal identifier is written (ibr-100)",

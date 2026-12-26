@@ -69,6 +69,7 @@ Changes since 0.2.1.
   - a party in AU whose legal registration isn't its ABN (scheme 0151), or in NZ whose isn't its NZBN (0088): `aligned-ibr-001-aunz` and `-002` for the seller, `-004` and `-005` for the buyer, including a buyer given an electronic address and no ABN;
   - a buyer that would have more than one identifier, its customer account counted (`ibr-sr-16`);
   - a delivery address with no country (`ibr-057`, naming ibt-080);
+  - a payment means with nothing to write (no code, account, BPAY or wallet details), at `/payment/means/N`, and a payment reference with no payment means, at `/payment/means` (`missing_term`, ibt-081). 0.2.1 left both out with a `W_NOT_WRITTEN` warning;
   - a negative unit price (`ibr-027`): a given one at `/lines/N/unit_price`, and one worked out from the net and a given quantity at the net and the quantity. 0.2.1 moved the sign to the quantity; a given quantity is now never rewritten.
 - **Refused, though 0.2.1 wrote UBL that passed:**
   - a party identifier, an item's standard id or a delivery location id with no `value` (`missing_term`, under its business term). 0.2.1 wrote it without one;
