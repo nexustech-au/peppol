@@ -1999,7 +1999,13 @@ describe("values outside the types, and bad values", () => {
       ],
       [(d) => (codes(d)[0] = { ...codes(d)[0], name: 5 }), ["tax_codes", "/tax_codes/0/name"]],
       [
-        (d) => (codes(d)[0] = { id: "S10", category: "other", pint_category: "K", percent: "10" }),
+        (d) =>
+          (codes(d)[0] = {
+            id: "S10",
+            category: "other",
+            pint_category: 7 as never,
+            percent: "10",
+          }),
         ["tax_codes", "/tax_codes/0/pint_category"],
       ],
       [(d) => codes(d).push(5 as never), ["tax_codes", "/tax_codes/6"]],

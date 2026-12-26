@@ -1,7 +1,8 @@
 /**
  * The base quantity as `{value, unit, unit_code}` on both sides, toUbl's
  * refusal of a kept base quantity PINT can't hold (ibr-087), and of a kept
- * tax scheme other than GST (tax_not_gst).
+ * tax scheme other than GST (tax_not_gst), and of a tax category PINT A-NZ
+ * doesn't use (aligned-ibrp-cl-01-aunz).
  */
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
@@ -488,5 +489,67 @@ describe("taxes other than GST are refused (tax_not_gst)", () => {
     );
     if (!broken.ok) throw new Error(JSON.stringify(broken.refusals));
     expect(broken.report.warnings.map((w) => w.code)).toEqual(["W_UNMAPPED_NOT_PLACED"]);
+  });
+});
+
+describe("a tax category PINT A-NZ doesn't use is refused (aligned-ibrp-cl-01-aunz)", () => {
+  const withCode = (pint: unknown) => {
+    const doc = toJson(INVOICE).document;
+    const codes = doc.tax_codes ?? [];
+    const index = codes.findIndex((c) => c.id === doc.lines?.[0]?.tax?.code);
+    codes[index] = {
+      id: codes[index]?.id as string,
+      category: "other",
+      pint_category: pint as string,
+      percent: "10",
+    };
+    return { doc, index };
+  };
+
+  test("an off-list category is refused at its code, and its items' refusals follow from it", () => {
+    for (const pint of ["K", "AE", "s", "S S"]) {
+      const { doc, index } = withCode(pint);
+      expect([pint, refused(doc).refusals]).toEqual([
+        pint,
+        [
+          {
+            rule: "aligned-ibrp-cl-01-aunz",
+            reason: "invalid_value",
+            kind: "structural",
+            pointers: [`/tax_codes/${index}/pint_category`],
+            message: `Tax code ${index + 1}'s PINT category ${pint} is not one PINT A-NZ uses (S, Z, E, G or O)`,
+          },
+        ],
+      ]);
+    }
+  });
+
+  test("outer XML whitespace passes PINT, so the category is written as given", () => {
+    const plain = toUbl(withCode("S").doc, TARGET) as ToUblResult;
+    expect(plain.ok).toBe(true);
+    for (const pint of [" S", "S ", "\tS\n"]) {
+      const out = toUbl(withCode(pint).doc, TARGET) as ToUblResult;
+      expect([pint, out.ok]).toEqual([pint, true]);
+      expect(out.xml).toContain(`<cbc:ID>${pint}</cbc:ID>`);
+      // Only the category differs.
+      expect(out.xml.replaceAll(`<cbc:ID>${pint}</cbc:ID>`, "<cbc:ID>S</cbc:ID>")).toBe(plain.xml);
+    }
+    // A no-break space isn't XML whitespace.
+    expect(refused(withCode("S\u00a0").doc).refusals.map((r) => r.rule)).toEqual([
+      "aligned-ibrp-cl-01-aunz",
+    ]);
+  });
+
+  test("a blank category is missing, and one that isn't a string is refused by type", () => {
+    for (const pint of ["", "  "]) {
+      const { doc, index } = withCode(pint);
+      expect(refused(doc).refusals.map((r) => [r.rule, r.reason, r.pointers])).toEqual([
+        ["tax_codes", "missing_term", [`/tax_codes/${index}/pint_category`]],
+      ]);
+    }
+    const { doc, index } = withCode(7);
+    expect(refused(doc).refusals.map((r) => [r.rule, r.reason, r.pointers])).toEqual([
+      ["tax_codes", "invalid_value", [`/tax_codes/${index}/pint_category`]],
+    ]);
   });
 });

@@ -80,7 +80,9 @@ const EXACT_CATEGORIES: ReadonlySet<string> = new Set(["Z", "E", "G", "O"]);
 /** The PINT category code of a tax, or `undefined`. */
 export function categoryCode(tax: Partial<ResolvedTax> | undefined): string | undefined {
   if (tax === undefined) return undefined;
-  if (tax.rate === "other" || tax.rate === undefined) return tax.code;
+  // A PINT category is read as the validator reads it: outer XML whitespace aside.
+  if (tax.rate === "other" || tax.rate === undefined)
+    return tax.code?.replace(/^[ \t\n\r]+|[ \t\n\r]+$/g, "") || undefined;
   return TAX_CATEGORY_BY_RATE[tax.rate as TaxRate];
 }
 

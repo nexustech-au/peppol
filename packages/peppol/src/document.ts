@@ -107,8 +107,12 @@ export interface TaxCode {
    * `out_of_scope`.
    */
   percent?: DecimalString;
-  /** The PINT category. For category `other` only. */
-  pint_category?: TaxCategoryCode;
+  /**
+   * The PINT category, S, Z, E, G or O (aligned-ibrp-cl-01-aunz). For category
+   * `other` only. Outer XML whitespace is allowed, as PINT A-NZ allows it, and
+   * written as given.
+   */
+  pint_category?: TaxCategoryCode | (string & {});
 }
 
 /** An item's tax: its code, and its GST when printed. */

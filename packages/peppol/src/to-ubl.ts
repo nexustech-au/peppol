@@ -755,6 +755,14 @@ export interface Field {
   filled?: boolean;
 }
 const field = (term: string, shape: Shape): Field => ({ term, shape });
+/** The PINT A-NZ tax categories (aligned-ibrp-cl-01-aunz). */
+const PINT_CATEGORIES: ReadonlySet<string> = new Set(["S", "Z", "E", "G", "O"]);
+
+/** A string with outer XML whitespace (space, tab, CR, LF) trimmed, as XPath's normalize-space does at the ends. */
+function xmlTrim(value: string): string {
+  return value.replace(/^[ \t\n\r]+|[ \t\n\r]+$/g, "");
+}
+
 const text = (term: string) => field(term, "string");
 const needed = (term: string): Field => ({ term, shape: "string", required: true });
 const always = (term: string): Field => ({ ...needed(term), present: true, filled: true });
@@ -984,7 +992,8 @@ export const DOCUMENT_SHAPE: Field = field("type", {
             oneOf: ["standard", "free", "input_taxed", "export", "out_of_scope"],
           }),
           percent: figure("tax_codes"),
-          pint_category: field("tax_codes", { oneOf: ["S", "Z", "E", "G", "O"] }),
+          // Checked against the list below, under the rule the validator fires.
+          pint_category: text("tax_codes"),
         },
       }),
     }),
@@ -1381,8 +1390,19 @@ export function toUbl(
         );
         ok = false;
       }
-    } else if (c.pint_category === undefined) {
+    } else if (c.pint_category === undefined || xmlTrim(c.pint_category) === "") {
       codeRefuse("missing_term", [`${at}/pint_category`], `${what} is other with no pint_category`);
+      ok = false;
+    } else if (!PINT_CATEGORIES.has(xmlTrim(c.pint_category))) {
+      // Outer XML whitespace aside, as the validator reads it: " S" passes, and is written as given.
+      refuse(
+        "aligned-ibrp-cl-01-aunz",
+        "invalid_value",
+        [`${at}/pint_category`],
+        `${what}'s PINT category ${c.pint_category} is not one PINT A-NZ uses (S, Z, E, G or O)`,
+      );
+      // Its items' and rows' refusals follow from it.
+      asSource();
       ok = false;
     }
     const tax = taxOfCode(taxCodes, c.id);
@@ -3123,8 +3143,10 @@ export function toUbl(
 
   const taxCategory = (step: string, tax: IRow | undefined, pointer: string): Built => {
     const code = categoryCode(tax);
+    // A PINT category is written as given: outer XML whitespace is the validator's to trim.
+    const given = tax?.rate === "other" || tax?.rate === undefined ? tax?.code : code;
     return b.group(step, [
-      b.leaf("cbc:ID", code, `${pointer}/rate`),
+      b.leaf("cbc:ID", given, `${pointer}/rate`),
       code === "O" ? undefined : b.leaf("cbc:Percent", tax?.percent, `${pointer}/percent`),
       b.group("cac:TaxScheme", [b.leaf("cbc:ID", tax?.category ?? "GST", `${pointer}/category`)]),
     ]);
