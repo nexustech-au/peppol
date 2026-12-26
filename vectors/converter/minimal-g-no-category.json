@@ -56,7 +56,7 @@
     "ok": false,
     "refusals": [
       {
-        "rule": "ibt-151",
+        "rule": "aligned-ibrp-050-aunz",
         "reason": "missing_tax_category",
         "kind": "structural"
       }

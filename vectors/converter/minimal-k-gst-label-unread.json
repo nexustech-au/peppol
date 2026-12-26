@@ -2,7 +2,7 @@
   "$comment": "Converter test vector for @nexustech/au-einvoice. CC0-1.0: no rights reserved. Every party, number and address is fictitious; the ABNs are valid check-digit examples.",
   "license": "CC0-1.0",
   "name": "minimal-k-gst-label-unread",
-  "description": "A GST label is on the page but no amount was read beside it: refused as a layout fault, gst_amount_unread.",
+  "description": "A GST label is on the page but no amount was read beside it: refused as a layout fault, gst_amount_unread. It has no lines either, refused too (ibg-25): one refusal never hides another.",
   "covers": ["ibt-110"],
   "document": {
     "$schema": "https://bookkee.dev/schema/invoice/v1",
@@ -54,6 +54,11 @@
   "expect": {
     "ok": false,
     "refusals": [
+      {
+        "rule": "ibg-25",
+        "reason": "missing_term",
+        "kind": "structural"
+      },
       {
         "rule": "ibt-110",
         "reason": "gst_amount_unread",

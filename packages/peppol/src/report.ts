@@ -2,7 +2,10 @@ import type { Target } from "./targets";
 
 /** A term the converter wrote that the source didn't state. */
 export interface DerivedTerm {
-  /** The business term, such as "ibt-034". */
+  /**
+   * The business term, such as "ibt-034"; or, for an item figure that has
+   * none, "tax.amount" (its GST) or "total" (its GST-inclusive amount).
+   */
   ibt: string;
   /** The value written, or "" when the term was left out. */
   value: string;

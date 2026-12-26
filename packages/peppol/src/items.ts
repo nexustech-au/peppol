@@ -40,7 +40,7 @@ export type Form = "A" | "B" | "C";
 /** A refusal found at an item. */
 export interface ItemRefusal {
   rule: string;
-  reason: "arithmetic";
+  reason: "arithmetic" | "invalid_value";
   pointers: string[];
   message: string;
 }
@@ -160,6 +160,15 @@ function resolve(
     item.gst = subtract(total, net);
     item.gstFrom = [pointers.net, pointers.total];
     derive("tax.amount", item.gst, "The total less the net", pointers.gst);
+  } else if (total !== undefined && add(HUNDRED, rate).units === 0n) {
+    // At −100% a GST-inclusive amount has no net: total × r / (1 + r) is undefined.
+    refusals.push({
+      rule: input.terms.rate,
+      reason: "invalid_value",
+      pointers: [pointers.percent],
+      message: `${input.label}'s rate of ${format(rate)}% leaves its GST-inclusive amount ${format(total)} with no net: give its net or GST`,
+    });
+    return undefined;
   } else if (total !== undefined && rate !== undefined) {
     item.form = "C";
     item.total = total;
@@ -168,7 +177,18 @@ function resolve(
     item.net = subtract(total, item.gst);
     item.movable = code === "S" && rate.units !== 0n;
     item.exactNet = subtract(total, share);
-    item.gstFrom = [pointers.total, pointers.percent];
+    // Z, E, G and O imply their rate: the GST comes from the category.
+    item.gstFrom = [pointers.total, ZERO_RATED.has(code) ? `${input.at}/tax` : pointers.percent];
+    // A movable item's figures are recorded once its net has moved.
+    if (!item.movable) {
+      derive(
+        "tax.amount",
+        item.gst,
+        "The total × r / (1 + r), rounded half away from zero",
+        pointers.gst,
+      );
+      derive(input.terms.net, item.net, "The total less the GST", pointers.net);
+    }
   } else if (net !== undefined) {
     item.net = net;
     if (ZERO_RATED.has(code)) {
@@ -179,18 +199,24 @@ function resolve(
     // No net and no total: refused by the caller.
     return undefined;
   }
-  // A given GST is within 0.01 of net × rate, and 0.00 in Z, E, G and O.
-  if (item.gst !== undefined && rate !== undefined && !item.movable && gst !== undefined) {
-    const zero = ZERO_RATED.has(code);
+  // A given GST is within 0.01 of net × rate, and 0.00 in Z, E, G and O,
+  // as is one that is the difference of a given net and total. Only a GST
+  // worked out from the percent alone, or moved by a cent, is exempt.
+  const zero = ZERO_RATED.has(code);
+  const fromNetAndTotal = gst === undefined && net !== undefined && total !== undefined;
+  if (item.gst !== undefined && (gst !== undefined || fromNetAndTotal)) {
     const expected = round(divide(multiply(item.net as Decimal, rate), HUNDRED, 10), 2);
+    const shown = fromNetAndTotal
+      ? `its net ${format(item.net as Decimal)} and total ${format(item.total as Decimal)} differ by ${format(item.gst)}`
+      : `its GST is ${format(item.gst)}`;
     if (!within(item.gst, zero ? ZERO : expected, zero ? ZERO : CENT))
       refusals.push({
         rule: zero ? input.terms.category : input.terms.rate,
         reason: "arithmetic",
-        pointers: [pointers.gst],
+        pointers: fromNetAndTotal ? [pointers.net, pointers.total] : [pointers.gst],
         message: zero
-          ? `${input.label} is in category ${code}, with no GST; its GST is ${format(item.gst)}`
-          : `${input.label}'s GST is ${format(item.gst)}; its net ${format(item.net as Decimal)} × ${format(rate)}% is ${format(expected)}, more than 0.01 away`,
+          ? `${input.label} is in category ${code}, with no GST; ${shown}`
+          : `${input.label}'s GST is ${format(item.gst)}${fromNetAndTotal ? ", its total less its net" : ""}; its net ${format(item.net as Decimal)} × ${format(rate)}% is ${format(expected)}, more than 0.01 away`,
       });
   }
   return item;
@@ -339,12 +365,11 @@ export function groupsOf(items: readonly Item[]): RateGroup[] {
   const groups: RateGroup[] = [];
   for (const item of items) {
     const rate = item.code === "O" ? undefined : item.rate;
+    // Z, E, G and O: one row a category, as PINT sums them (z-08 and the rest).
     let group = groups.find(
       (g) =>
         g.code === item.code &&
-        (g.rate === undefined
-          ? rate === undefined
-          : rate !== undefined && compare(g.rate, rate) === 0),
+        (ZERO_RATED.has(item.code) || compare(g.rate as Decimal, rate as Decimal) === 0),
     );
     if (group === undefined) {
       group = { code: item.code, rate, items: [], base: ZERO };

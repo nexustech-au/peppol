@@ -169,7 +169,8 @@ export function checkArithmetic(
     const pointer = `/taxes/${index}`;
     if (code !== undefined && rowBase !== undefined && allNets) {
       const inCategory = (tax: Tax | undefined) =>
-        categoryCode(tax) === code && (code === "O" || samePercent(tax?.percent, row.percent));
+        // z-, e-, g- and o-08 sum the category's items whatever their rate.
+        categoryCode(tax) === code && (exact || samePercent(tax?.percent, row.percent));
       const lines = (doc.lines ?? [])
         .map((line, i) => (inCategory(line.tax) ? lineNets[i] : undefined))
         .filter((d): d is Decimal => d !== undefined);
@@ -179,7 +180,9 @@ export function checkArithmetic(
         sumOf(docAcs, "charge"),
       );
       // Only aligned-ibrp-s-08 allows 1.00; z-, e-, g- and o-08 are exact.
-      if (!within(rowBase, expected, exact ? ZERO : ONE)) {
+      // An S row must also have a line, allowance or charge at its rate.
+      const unused = code === "S" && lines.length === 0 && docAcs.length === 0;
+      if (unused || !within(rowBase, expected, exact ? ZERO : ONE)) {
         fail(
           exact ? `aligned-ibrp-${code.toLowerCase()}-08-aunz` : "aligned-ibrp-s-08-aunz",
           [`${pointer}/base`, "/lines"],
@@ -198,7 +201,13 @@ export function checkArithmetic(
           { units: 0n, scale: 2 },
           row.amount as string,
         );
-    } else if (amount !== undefined && rowBase !== undefined) {
+    }
+    // aligned-ibrp-051-aunz tests every row with a rate, Z, E and G included.
+    if (
+      amount !== undefined &&
+      rowBase !== undefined &&
+      (!exact || dec(row.percent) !== undefined)
+    ) {
       const percent = dec(row.percent);
       const rate = percent ?? ZERO;
       const expected = round(
