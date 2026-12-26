@@ -853,7 +853,31 @@ export function toJson(xml: string | Uint8Array, options: ToJsonOptions = {}): T
     for (const c of el.children) if (c.kind === "element") checkIds(c, el);
   };
   checkIds(root, undefined);
-  const unmapped = collectUnmapped(r);
+  // A kept tax category PINT A-NZ doesn't use: toUbl refuses the fragment under cl-01.
+  const offList = (el: XmlElement, index: number) => {
+    const scan = (node: XmlElement) => {
+      if (
+        node.ns === NS.cac &&
+        (node.local === "TaxCategory" || node.local === "ClassifiedTaxCategory")
+      ) {
+        const idEl = node.children.find(
+          (c): c is XmlElement => c.kind === "element" && c.ns === NS.cbc && c.local === "ID",
+        );
+        const id = idEl === undefined ? "" : xmlTrim(textOf(idEl));
+        if (!GST_CATEGORIES.has(id))
+          report.warnings.push({
+            code: "W_TAX_CATEGORY",
+            rule: "aligned-ibrp-cl-01-aunz",
+            detail: `[aligned-ibrp-cl-01-aunz] The kept tax category "${id}" isn't one PINT A-NZ uses (S, Z, E, G or O): it is kept as received, and toUbl refuses it`,
+            pointer: `/ext/org.peppol/unmapped/${index}`,
+            path: pathOf(r, node),
+          });
+      }
+      for (const c of node.children) if (c.kind === "element") scan(c);
+    };
+    scan(el);
+  };
+  const unmapped = collectUnmapped(r, offList);
   if (unmapped.length > 0) ext.unmapped = unmapped;
   const peppol = tidy(ext);
   if (peppol !== undefined) document.ext = { "org.peppol": peppol };
@@ -1426,7 +1450,10 @@ function pathOf(r: Reader, el: XmlElement): string {
   return `/${r.root.local}${steps.length === 0 ? "" : `/${steps.join("/")}`}`;
 }
 
-function collectUnmapped(r: Reader): UnmappedFragment[] {
+function collectUnmapped(
+  r: Reader,
+  onKept?: (el: XmlElement, index: number) => void,
+): UnmappedFragment[] {
   const out: UnmappedFragment[] = [];
   const walk = (el: XmlElement) => {
     const used = r.consumedAttrs.get(el);
@@ -1439,7 +1466,10 @@ function collectUnmapped(r: Reader): UnmappedFragment[] {
     for (const child of el.children) {
       if (child.kind !== "element") continue;
       if (r.consumed.has(child)) walk(child);
-      else out.push({ path: pathOf(r, child), xml: canonicalXml(child) });
+      else {
+        onKept?.(child, out.length);
+        out.push({ path: pathOf(r, child), xml: canonicalXml(child) });
+      }
     }
   };
   walk(r.root);

@@ -1421,10 +1421,12 @@ describe("toJson: line GST, allocated to the breakdown", () => {
         "<cac:ClassifiedTaxCategory><cbc:ID> </cbc:ID>",
       ),
     );
-    // The S row then has no item: W_ARITH_TOTAL too.
-    expect(noId.report.warnings.map((w) => [w.code, w.pointer])).toEqual([
-      ["W_TAX_CATEGORY", "/lines/0/tax"],
-      ["W_ARITH_TOTAL", "/taxes/0/base"],
+    // The S row then has no item: W_ARITH_TOTAL too. The kept category's blank id is
+    // one toUbl refuses under cl-01, which the last warning says.
+    expect(noId.report.warnings.map((w) => [w.code, w.pointer, w.rule])).toEqual([
+      ["W_TAX_CATEGORY", "/lines/0/tax", undefined],
+      ["W_ARITH_TOTAL", "/taxes/0/base", "aligned-ibrp-s-08-aunz"],
+      ["W_TAX_CATEGORY", "/ext/org.peppol/unmapped/0", "aligned-ibrp-cl-01-aunz"],
     ]);
   });
 

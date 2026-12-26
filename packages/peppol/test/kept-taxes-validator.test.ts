@@ -446,6 +446,34 @@ describe.skipIf(!READY)(
       expect(toJson(typed).document.ext?.["org.peppol"]?.typeCode).toBe(`380${NBSP}`);
     });
 
+    test("a kept category PINT A-NZ doesn't use is warned, refused back, and fires cl-01 in the source", () => {
+      for (const id of ["AE", " ", "S\u00a0"]) {
+        const xml = edit(
+          PAYMENT,
+          /(<\/cac:ClassifiedTaxCategory>)/,
+          `$1<cac:ClassifiedTaxCategory><cbc:ID>${id}</cbc:ID><cac:TaxScheme><cbc:ID>VAT</cbc:ID></cac:TaxScheme></cac:ClassifiedTaxCategory>`,
+        );
+        for (const target of TARGETS)
+          expect({
+            id,
+            target,
+            cl01: validate(xml, target).fired.includes("aligned-ibrp-cl-01-aunz"),
+          }).toEqual({
+            id,
+            target,
+            cl01: true,
+          });
+        const { document, report } = toJson(xml);
+        const warned = report.warnings.filter((w) => w.rule === "aligned-ibrp-cl-01-aunz");
+        expect(warned.map((w) => w.pointer)).toEqual(["/ext/org.peppol/unmapped/0"]);
+        const back = toUbl(document, { target: "pint-aunz@1.1.4" });
+        const cl01 = back.ok
+          ? []
+          : back.refusals.filter((f) => f.rule === "aligned-ibrp-cl-01-aunz");
+        expect(cl01.map((f) => f.pointers)).toEqual([["/ext/org.peppol/unmapped/0"]]);
+      }
+    });
+
     test("an amount in another xs:decimal form round-trips as given, and passes on both targets", () => {
       const xml = edit(
         edit(PAYMENT, /(<cbc:PriceAmount currencyID="AUD">)([0-9.]+)</, "$1+$2<"),
