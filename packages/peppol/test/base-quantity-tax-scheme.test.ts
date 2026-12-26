@@ -1,6 +1,7 @@
 /**
- * The base quantity as `{value, unit, unit_code}` on both sides, and toUbl's
- * refusal of a kept base quantity PINT can't hold (ibr-087).
+ * The base quantity as `{value, unit, unit_code}` on both sides, toUbl's
+ * refusal of a kept base quantity PINT can't hold (ibr-087), and of a kept
+ * tax scheme other than GST (tax_not_gst).
  */
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
@@ -164,5 +165,243 @@ describe("base quantity as {value, unit, unit_code}", () => {
     const out = toUbl(doc, TARGET);
     if (!out.ok) throw new Error(JSON.stringify(out.refusals));
     expect(out.report.warnings.map((w) => w.code)).toEqual(["W_UNMAPPED_NOT_PLACED"]);
+  });
+});
+
+const NS_ATTRS =
+  'xmlns:cac="urn:oasis:names:specification:ubl:schema:xsd:CommonAggregateComponents-2" ' +
+  'xmlns:cbc="urn:oasis:names:specification:ubl:schema:xsd:CommonBasicComponents-2"';
+
+describe("taxes other than GST are refused (tax_not_gst)", () => {
+  const WET =
+    '<cac:TaxSubtotal><cbc:TaxableAmount currencyID="AUD">179.90</cbc:TaxableAmount>' +
+    '<cbc:TaxAmount currencyID="AUD">29.00</cbc:TaxAmount><cac:TaxCategory><cbc:ID>S</cbc:ID>' +
+    "<cbc:Percent>29</cbc:Percent><cac:TaxScheme><cbc:ID>WET</cbc:ID></cac:TaxScheme></cac:TaxCategory></cac:TaxSubtotal>";
+  const lineScheme = (scheme: string) =>
+    edit(
+      INVOICE,
+      /(<cac:ClassifiedTaxCategory>[\s\S]*?<cac:TaxScheme>\s*<cbc:ID>)GST</,
+      `$1${scheme}<`,
+    );
+  const ac = (indicator: string, scheme: string) =>
+    edit(
+      INVOICE,
+      "<cac:TaxTotal>",
+      `<cac:AllowanceCharge><cbc:ChargeIndicator>${indicator}</cbc:ChargeIndicator><cbc:AllowanceChargeReason>Freight</cbc:AllowanceChargeReason>` +
+        '<cbc:Amount currencyID="AUD">0.00</cbc:Amount><cac:TaxCategory><cbc:ID>S</cbc:ID><cbc:Percent>10</cbc:Percent>' +
+        `<cac:TaxScheme><cbc:ID>${scheme}</cbc:ID></cac:TaxScheme></cac:TaxCategory></cac:AllowanceCharge><cac:TaxTotal>`,
+    );
+
+  test("a WET subtotal toJson kept is refused, not written back", () => {
+    const xml = edit(
+      INVOICE,
+      "<cac:TaxTotal>",
+      `<cac:TaxTotal><cbc:TaxAmount currencyID="AUD">29.00</cbc:TaxAmount>${WET}</cac:TaxTotal><cac:TaxTotal>`,
+    );
+    const { document: doc } = toJson(xml);
+    expect(refused(doc).refusals).toEqual([
+      {
+        rule: "aligned-ibrp-047-aunz",
+        reason: "tax_not_gst",
+        kind: "structural",
+        pointers: ["/ext/org.peppol/unmapped/0"],
+        message: "A kept tax subtotal is WET, not GST: PINT A-NZ invoices carry GST only",
+      },
+    ]);
+    // A kept tax total in the tax currency, with no scheme, is still written back.
+    const taxCurrency = edit(
+      INVOICE,
+      "<cac:LegalMonetaryTotal>",
+      '<cac:TaxTotal><cbc:TaxAmount currencyID="NZD">19.50</cbc:TaxAmount></cac:TaxTotal><cac:LegalMonetaryTotal>',
+    );
+    expect(toUbl(toJson(taxCurrency).document, TARGET).ok).toBe(true);
+  });
+
+  test("a WET subtotal inside the GST tax total is refused as not GST", () => {
+    const xml = edit(
+      edit(
+        edit(
+          INVOICE,
+          '<cbc:TaxAmount currencyID="AUD">17.99</cbc:TaxAmount>',
+          '<cbc:TaxAmount currencyID="AUD">46.99</cbc:TaxAmount>',
+        ),
+        "</cac:TaxSubtotal>",
+        `</cac:TaxSubtotal>${WET}`,
+      ),
+      ">197.89</cbc:TaxInclusiveAmount>",
+      ">226.89</cbc:TaxInclusiveAmount>",
+    ).replace(">197.89</cbc:PayableAmount>", ">226.89</cbc:PayableAmount>");
+    const { document: doc, report } = toJson(xml);
+    expect(report.warnings.map((w) => w.code)).toEqual(["W_TAX_NOT_GST"]);
+    expect(refused(doc).refusals).toContainEqual(
+      expect.objectContaining({
+        rule: "aligned-ibrp-047-aunz",
+        reason: "tax_not_gst",
+        pointers: ["/ext/org.peppol/unmapped/0"],
+      }),
+    );
+  });
+
+  test("toJson keeps a line's, document charge's or allowance's scheme that isn't GST, and warns", () => {
+    const { document: doc, report } = toJson(lineScheme("WET"));
+    // The line keeps its category and rate; it still counts in the S row's base, as
+    // aligned-ibrp-s-08-aunz matches lines on category and percent, whatever their scheme.
+    expect(doc.lines?.[0]?.tax?.code).toBe("S10");
+    expect(report.warnings).toEqual([
+      {
+        code: "W_TAX_NOT_GST",
+        rule: "aligned-ibrp-050-aunz",
+        detail:
+          "Line 1's tax is WET, not GST: kept as received, as PINT A-NZ invoices carry GST only",
+        pointer: "/lines/0/tax",
+        path: "/Invoice/cac:InvoiceLine[1]/cac:Item[1]/cac:ClassifiedTaxCategory[1]/cac:TaxScheme[1]",
+      },
+    ]);
+    expect(doc.ext?.["org.peppol"]?.unmapped).toEqual([
+      {
+        path: "/Invoice/cac:InvoiceLine[1]/cac:Item[1]/cac:ClassifiedTaxCategory[1]/cac:TaxScheme[1]",
+        xml: `<cac:TaxScheme ${NS_ATTRS}><cbc:ID>WET</cbc:ID></cac:TaxScheme>`,
+      },
+    ]);
+    expect(refused(doc).refusals).toEqual([
+      {
+        rule: "aligned-ibrp-050-aunz",
+        reason: "tax_not_gst",
+        kind: "structural",
+        pointers: ["/ext/org.peppol/unmapped/0", "/lines/0/tax"],
+        message: "Line 1's kept tax scheme is WET, not GST: PINT A-NZ invoices carry GST only",
+      },
+    ]);
+    // A GST line is unchanged.
+    expect(toJson(INVOICE).report.warnings).toEqual([]);
+
+    const charge = toJson(ac("true", "LCT"));
+    expect(charge.report.warnings.map((w) => [w.code, w.rule, w.detail, w.pointer])).toEqual([
+      [
+        "W_TAX_NOT_GST",
+        "aligned-ibrp-037-aunz",
+        "Document charge 1's tax is LCT, not GST: kept as received, as PINT A-NZ invoices carry GST only",
+        "/allowances_charges/0/tax",
+      ],
+    ]);
+    expect(refused(charge.document).refusals.map((r) => [r.rule, r.reason, r.pointers])).toEqual([
+      [
+        "aligned-ibrp-037-aunz",
+        "tax_not_gst",
+        ["/ext/org.peppol/unmapped/0", "/allowances_charges/0/tax"],
+      ],
+    ]);
+    const allowance = toJson(ac("false", "WET"));
+    expect(allowance.report.warnings.map((w) => [w.rule, w.detail])).toEqual([
+      [
+        "aligned-ibrp-032-aunz",
+        "Document allowance 1's tax is WET, not GST: kept as received, as PINT A-NZ invoices carry GST only",
+      ],
+    ]);
+    expect(refused(allowance.document).refusals.map((r) => r.rule)).toEqual([
+      "aligned-ibrp-032-aunz",
+    ]);
+  });
+
+  test("GST is read as the validator reads it: outer XML whitespace and case aside", () => {
+    for (const scheme of ["gst", " Gst ", "\tGST\n"]) {
+      const { document: doc, report } = toJson(lineScheme(scheme));
+      expect([scheme, report.warnings]).toEqual([scheme, []]);
+      expect(doc.ext?.["org.peppol"]?.unmapped).toBeUndefined();
+      const out = toUbl(doc, TARGET) as ToUblResult;
+      expect(out.xml).toBe((toUbl(toJson(INVOICE).document, TARGET) as ToUblResult).xml);
+    }
+    expect(toJson(ac("true", "gst")).report.warnings).toEqual([]);
+    // A no-break space isn't XML whitespace: the validator fires aligned-ibrp-050-aunz.
+    expect(toJson(lineScheme("GST\u00a0")).report.warnings.map((w) => w.code)).toEqual([
+      "W_TAX_NOT_GST",
+    ]);
+  });
+
+  test("a kept non-GST scheme is refused where it is written, and only there", () => {
+    const subtotal = (scheme: string) =>
+      WET.replace("<cac:TaxSubtotal>", `<cac:TaxSubtotal ${NS_ATTRS}>`).replace(
+        ">WET<",
+        `>${scheme}<`,
+      );
+    const category = (scheme: string) =>
+      `<cac:TaxCategory ${NS_ATTRS}><cbc:ID>S</cbc:ID><cbc:Percent>10</cbc:Percent><cac:TaxScheme><cbc:ID>${scheme}</cbc:ID></cac:TaxScheme></cac:TaxCategory>`;
+    const scheme = (id: string) =>
+      `<cac:TaxScheme ${NS_ATTRS}><cbc:ID>${id}</cbc:ID></cac:TaxScheme>`;
+    const total = (id: string) =>
+      `<cac:TaxTotal ${NS_ATTRS}><cbc:TaxAmount currencyID="AUD">0.00</cbc:TaxAmount>${subtotal(id).replace(` ${NS_ATTRS}`, "")}</cac:TaxTotal>`;
+    const base = toJson(
+      (toUbl(document("allowances-charges"), TARGET) as ToUblResult).xml,
+    ).document;
+    const withFragment = (path: string, xml: string) => {
+      const doc = structuredClone(base);
+      doc.ext = { "org.peppol": { unmapped: [{ path, xml }] } };
+      return toUbl(doc, TARGET);
+    };
+    const rows = (base.taxes ?? []).length;
+    const cases: { path: string; xml: (id: string) => string; rule?: string; at?: string }[] = [
+      // Never written: the output has one TaxTotal, its rows, and no line TaxTotal.
+      { path: "/Invoice/cac:TaxTotal[2]/cac:TaxSubtotal[1]", xml: subtotal },
+      { path: "/Invoice/cac:TaxTotal[1]/cac:TaxSubtotal[9]/cac:TaxCategory[1]", xml: category },
+      { path: "/Invoice/cac:InvoiceLine[9]/cac:TaxTotal[1]", xml: total },
+      { path: "/Invoice/cac:InvoiceLine[1]/cac:TaxTotal[1]/cac:TaxSubtotal[1]", xml: subtotal },
+      { path: "/CreditNote/cac:TaxTotal[1]/cac:TaxSubtotal[2]", xml: subtotal },
+      { path: "/Invoice/cac:TaxTotal[1]/cac:Foo[1]/cac:TaxSubtotal[1]", xml: subtotal },
+      { path: "/Invoice/cac:InvoiceLine[9]/cac:Item[1]/cac:ClassifiedTaxCategory[1]", xml: scheme },
+      // Written: refused, under the rule the validator fires there.
+      { path: "/Invoice/cac:TaxTotal[1]/cac:TaxSubtotal[9]", xml: subtotal, rule: "047" },
+      {
+        path: "/Invoice/cac:TaxTotal[1]/cac:TaxSubtotal[1]/cac:TaxCategory[1]",
+        xml: scheme,
+        rule: "047",
+        at: "/taxes/0",
+      },
+      { path: "/Invoice/cac:TaxTotal[2]", xml: total, rule: "047" },
+      { path: "/Invoice/cac:InvoiceLine[1]/cac:TaxTotal[1]", xml: total, rule: "047" },
+      { path: "/Invoice/cac:AllowanceCharge[1]/cac:TaxTotal[1]", xml: total, rule: "047" },
+      {
+        path: "/Invoice/cac:InvoiceLine[2]/cac:Item[1]/cac:ClassifiedTaxCategory[1]",
+        xml: scheme,
+        rule: "050",
+        at: "/lines/1/tax",
+      },
+      {
+        path: "/Invoice/cac:AllowanceCharge[1]/cac:TaxCategory[1]",
+        xml: scheme,
+        rule: base.allowances_charges?.[0]?.kind === "charge" ? "037" : "032",
+        at: "/allowances_charges/0/tax",
+      },
+    ];
+    expect(rows).toBeLessThan(9);
+    for (const { path, xml, rule, at } of cases) {
+      // With GST, the fragment is placed exactly when it's written.
+      const gst = withFragment(path, xml("GST"));
+      if (!gst.ok) throw new Error(`${path}: ${JSON.stringify(gst.refusals)}`);
+      const notPlaced = gst.report.warnings.some((w) => w.code === "W_UNMAPPED_NOT_PLACED");
+      expect([path, notPlaced]).toEqual([path, rule === undefined]);
+      // With WET: refused exactly when written; otherwise it converts, with the not-placed warning.
+      const wet = withFragment(path, xml("WET"));
+      expect([path, wet.ok ? [] : wet.refusals.map((r) => [r.rule, r.reason, r.pointers])]).toEqual(
+        [
+          path,
+          rule === undefined
+            ? []
+            : [
+                [
+                  `aligned-ibrp-${rule}-aunz`,
+                  "tax_not_gst",
+                  ["/ext/org.peppol/unmapped/0", ...(at === undefined ? [] : [at])],
+                ],
+              ],
+        ],
+      );
+    }
+    // A written path whose XML can't be read isn't refused for its scheme: placing it warns.
+    const broken = withFragment(
+      "/Invoice/cac:TaxTotal[1]/cac:TaxSubtotal[2]",
+      "<cac:TaxSubtotal>WET <",
+    );
+    if (!broken.ok) throw new Error(JSON.stringify(broken.refusals));
+    expect(broken.report.warnings.map((w) => w.code)).toEqual(["W_UNMAPPED_NOT_PLACED"]);
   });
 });

@@ -114,6 +114,8 @@ export type RefusalReason =
   | "missing_tax_category"
   /** A required term is missing and can't be derived. */
   | "missing_term"
+  /** A kept tax scheme isn't GST: PINT A-NZ invoices carry GST only. */
+  | "tax_not_gst"
   /** No buyer name (ibt-044). */
   | "buyer_name_missing"
   /** No ABN or NZBN for the seller's electronic address (ibt-034). */
@@ -3064,6 +3066,13 @@ export function toUbl(
       }
     }
   }
+  // A kept tax scheme that isn't GST, whose parent is always in the output; the rest
+  // once placed, below.
+  refusals.push(
+    ...keptNotGst(doc, peppol?.unmapped ?? [], isCreditNote ? "CreditNote" : "Invoice", (path) =>
+      keptAlwaysWritten(doc, path, isCreditNote ? "CreditNote" : "Invoice"),
+    ),
+  );
   if (!secondPass) {
     const sources = refusals.filter(isSource);
     if (sources.length > 0) {
@@ -3608,7 +3617,22 @@ export function toUbl(
     children: children.filter((c): c is XmlElement => c !== undefined),
   };
 
-  placeFragments(root, fragments, warn);
+  const placed = placeFragments(root, fragments, warn);
+  const placedNotGst = keptNotGst(
+    doc,
+    fragments,
+    rootName,
+    (path, i) => placed.has(i) && !keptAlwaysWritten(doc, path, rootName),
+  );
+  if (placedNotGst.length > 0) {
+    return {
+      ok: false,
+      code: "PEPPOL_RULES_FAILED",
+      target,
+      refusals: placedNotGst,
+      warnings: externalWarnings(),
+    };
+  }
   sortTree(root, isCreditNote ? "CreditNoteType" : "InvoiceType");
   const paths: Record<string, string> = {};
   walkPaths(root, `/${rootName}`, rootNs, (el, path) => {
@@ -3662,11 +3686,135 @@ function walkPaths(
   }
 }
 
+/**
+ * Whether a kept element at `path` is always written: its parent is one the
+ * output always has, the document's root, its TaxTotal[1], one of its lines,
+ * a line's item or its tax category, or a document allowance's or charge's tax
+ * category. Any other kept element is written only if its parent turns out to
+ * be in the output, which placeFragments decides.
+ */
+function keptAlwaysWritten(doc: IDoc, path: string, root: string): boolean {
+  const parent = path.slice(0, path.lastIndexOf("/"));
+  if (parent === `/${root}` || parent === `/${root}/cac:TaxTotal[1]`) return true;
+  const line = new RegExp(
+    `^/${root}/cac:${root}Line\\[(\\d+)\\](?:/cac:Item\\[1\\](?:/cac:ClassifiedTaxCategory\\[1\\])?)?$`,
+  ).exec(parent);
+  if (line !== null) return Number(line[1]) <= (doc.lines ?? []).length;
+  const ac = new RegExp(`^/${root}/cac:AllowanceCharge\\[(\\d+)\\]/cac:TaxCategory\\[1\\]$`).exec(
+    parent,
+  );
+  return ac !== null && Number(ac[1]) <= (doc.allowances_charges ?? []).length;
+}
+
+/**
+ * `tax_not_gst` for each kept TaxScheme, of a tax category or under a tax
+ * total, that `written` selects and whose ID isn't GST as PINT A-NZ reads it
+ * (outer XML whitespace and case aside). The rule is the one the validator
+ * fires where it sits: aligned-ibrp-050-aunz on a line, -037-aunz or
+ * -032-aunz on a document charge or allowance, -047-aunz under a tax total.
+ */
+function keptNotGst(
+  doc: IDoc,
+  fragments: readonly UnmappedFragment[],
+  root: string,
+  written: (path: string, index: number) => boolean,
+): RefusalEntry[] {
+  const out: RefusalEntry[] = [];
+  fragments.forEach((fragment, i) => {
+    // One of another shape is refused by type already.
+    if (typeof fragment?.path !== "string" || typeof fragment.xml !== "string") return;
+    if (fragment.path.includes("/@") || !written(fragment.path, i)) return;
+    let el: XmlElement;
+    try {
+      el = parseXml(fragment.xml);
+    } catch {
+      return; // Placing it warns.
+    }
+    const inTaxTotal = /\/cac:(?:Withholding)?TaxTotal\[\d+\]/.test(fragment.path);
+    const isCategory = (node: XmlElement) =>
+      node.ns === NS.cac &&
+      (node.local === "TaxCategory" || node.local === "ClassifiedTaxCategory");
+    const schemes: string[] = [];
+    const visit = (node: XmlElement, inCategory: boolean) => {
+      if (node.ns === NS.cac && node.local === "TaxScheme") {
+        if (!inCategory && !inTaxTotal) return;
+        for (const id of node.children)
+          if (id.kind === "element" && id.ns === NS.cbc && id.local === "ID")
+            schemes.push(textOf(id));
+        return;
+      }
+      for (const c of node.children)
+        if (c.kind === "element") visit(c, inCategory || isCategory(node));
+    };
+    // A fragment at or under a tax category, or one holding one.
+    visit(el, /\/cac:(?:Classified)?TaxCategory\[\d+\](?:\/|$)/.test(fragment.path));
+    const pointer = `/ext/org.peppol/unmapped/${i}`;
+    const row = new RegExp(`^/${root}/cac:TaxTotal\\[1\\]/cac:TaxSubtotal\\[(\\d+)\\]/`).exec(
+      fragment.path,
+    );
+    const line = new RegExp(`^/${root}/cac:${root}Line\\[(\\d+)\\]`).exec(fragment.path);
+    const ac = new RegExp(`^/${root}/cac:AllowanceCharge\\[(\\d+)\\](/)?`).exec(fragment.path);
+    for (const id of schemes) {
+      const scheme = id.replace(/^[ \t\n\r]+|[ \t\n\r]+$/g, "");
+      if (scheme.toUpperCase() === "GST") continue;
+      const tail = `is ${scheme === "" ? "blank" : scheme}, not GST: PINT A-NZ invoices carry GST only`;
+      if (row !== null && Number(row[1]) <= (doc.taxes ?? []).length) {
+        // In a printed row's tax category.
+        const n = Number(row[1]);
+        out.push(
+          notGstEntry(
+            "aligned-ibrp-047-aunz",
+            [pointer, `/taxes/${n - 1}`],
+            `Tax breakdown ${n}'s kept tax scheme ${tail}`,
+          ),
+        );
+      } else if (inTaxTotal) {
+        out.push(notGstEntry("aligned-ibrp-047-aunz", [pointer], `A kept tax subtotal ${tail}`));
+      } else if (line !== null) {
+        const n = Number(line[1]);
+        out.push(
+          notGstEntry(
+            "aligned-ibrp-050-aunz",
+            [pointer, `/lines/${n - 1}/tax`],
+            `Line ${n}'s kept tax scheme ${tail}`,
+          ),
+        );
+      } else if (ac !== null) {
+        // Inside a document allowance or charge given, or a whole one kept.
+        const n = Number(ac[1]);
+        const given = ac[2] === undefined ? undefined : doc.allowances_charges?.[n - 1]?.kind;
+        const indicator = el.children.find(
+          (c): c is XmlElement =>
+            c.kind === "element" && c.ns === NS.cbc && c.local === "ChargeIndicator",
+        );
+        const charge =
+          given !== undefined
+            ? given === "charge"
+            : indicator !== undefined && textOf(indicator).trim() === "true";
+        out.push(
+          notGstEntry(
+            charge ? "aligned-ibrp-037-aunz" : "aligned-ibrp-032-aunz",
+            given === undefined ? [pointer] : [pointer, `/allowances_charges/${n - 1}/tax`],
+            `Document ${charge ? "charge" : "allowance"} ${n}'s kept tax scheme ${tail}`,
+          ),
+        );
+      }
+    }
+  });
+  return out;
+}
+
+function notGstEntry(rule: string, pointers: string[], message: string): RefusalEntry {
+  return { rule, reason: "tax_not_gst", kind: "structural", pointers, message };
+}
+
+/** Place each kept fragment under the parent its path names; returns the indexes placed. */
 function placeFragments(
   root: XmlElement,
   fragments: readonly UnmappedFragment[],
   warn: (code: string, detail: string, pointer?: string) => void,
-): void {
+): Set<number> {
+  const placed = new Set<number>();
   const byPath = new Map<string, XmlElement>();
   walkPaths(root, `/${root.local}`, root.ns, (el, path) => byPath.set(path, el));
   fragments.forEach((fragment, i) => {
@@ -3722,6 +3870,7 @@ function placeFragments(
     }
     try {
       parent.children.push(parseXml(fragment.xml));
+      placed.add(i);
     } catch (error) {
       if (!(error instanceof PeppolXmlError)) throw error;
       warn(
@@ -3731,6 +3880,7 @@ function placeFragments(
       );
     }
   });
+  return placed;
 }
 
 /** Put children in UBL schema order; elements the order doesn't know go last, in their order. */

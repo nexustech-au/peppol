@@ -440,6 +440,17 @@ export function toJson(xml: string | Uint8Array, options: ToJsonOptions = {}): T
   });
 
   const codes = new TaxCodes();
+  // An item whose tax scheme isn't GST: its scheme is kept as received. PINT's row
+  // rules (s-08 and the rest) count it by its category, whatever its scheme, so the
+  // arithmetic does too.
+  const notGstWarn = (what: string, pointer: string, rule: string, kept: XmlElement) =>
+    report.warnings.push({
+      code: "W_TAX_NOT_GST",
+      rule,
+      detail: `${what}, not GST: kept as received, as PINT A-NZ invoices carry GST only`,
+      pointer,
+      path: pathOf(r, kept),
+    });
 
   // Lines first, so tax codes are numbered in the order lines, document
   // allowances and charges, then breakdown rows use them.
@@ -497,7 +508,20 @@ export function toJson(xml: string | Uint8Array, options: ToJsonOptions = {}): T
       // A line with no tax category has no tax (W_TAX_CATEGORY).
       tax: itemTaxOf(
         codes,
-        readTax(r, r.one(item, cac("ClassifiedTaxCategory")), `/lines/${index}/tax`, warn),
+        readTax(
+          r,
+          r.one(item, cac("ClassifiedTaxCategory")),
+          `/lines/${index}/tax`,
+          warn,
+          (scheme, kept) => {
+            notGstWarn(
+              `Line ${index + 1}'s tax is ${scheme}`,
+              `/lines/${index}/tax`,
+              "aligned-ibrp-050-aunz",
+              kept,
+            );
+          },
+        ),
       ) as ItemTax,
       net: money(el, cbc("LineExtensionAmount")),
       period: periodOf(r, r.one(el, cac("InvoicePeriod"))),
@@ -513,6 +537,14 @@ export function toJson(xml: string | Uint8Array, options: ToJsonOptions = {}): T
         r.one(el, cac("TaxCategory")),
         `/allowances_charges/${index}/tax`,
         warn,
+        (scheme, kept) => {
+          notGstWarn(
+            `Document ${base.kind} ${index + 1}'s tax is ${scheme}`,
+            `/allowances_charges/${index}/tax`,
+            base.kind === "charge" ? "aligned-ibrp-037-aunz" : "aligned-ibrp-032-aunz",
+            kept,
+          );
+        },
       );
       return tidy<AllowanceCharge>({ ...base, tax: itemTaxOf(codes, raw) }) as AllowanceCharge;
     });
@@ -548,11 +580,8 @@ export function toJson(xml: string | Uint8Array, options: ToJsonOptions = {}): T
     .map((st, index) => {
       const notGst = !isGstSubtotal(st);
       if (notGst) notGstRows.push({ el: st, index });
-      // A row read as GST though it isn't is warned once, as W_TAX_NOT_GST, below.
-      const rowWarn: Warn = (code, detail, pointer) => {
-        if (!(notGst && code === "W_TAX_SCHEME")) warn(code, detail, pointer);
-      };
-      const raw = readTax(r, r.one(st, cac("TaxCategory")), `/taxes/${index}`, rowWarn);
+      // A row's scheme that isn't GST is kept, and warned once, as W_TAX_NOT_GST, below.
+      const raw = readTax(r, r.one(st, cac("TaxCategory")), `/taxes/${index}`, warn);
       const base = money(st, cbc("TaxableAmount"));
       const amount = money(st, cbc("TaxAmount"));
       return tidy({ code: itemTaxOf(codes, raw)?.code, base, amount }) as TaxBreakdown;
@@ -966,16 +995,24 @@ interface RawTax {
 
 type Warn = (code: string, detail: string, pointer?: string) => void;
 
+/** Whether a TaxScheme ID is GST as PINT A-NZ reads it: outer XML whitespace and case aside. */
+function isGstScheme(text: string): boolean {
+  return text.replace(/^[ \t\n\r]+|[ \t\n\r]+$/g, "").toUpperCase() === "GST";
+}
+
 /**
  * Read a TaxCategory or ClassifiedTaxCategory. One with no category id is
  * left unmapped (kept under `ext."org.peppol".unmapped`), and so is the
- * percent of an O, which a tax code never carries.
+ * percent of an O, which a tax code never carries. A scheme that isn't GST
+ * is kept as received too, never read as GST: `notGst` says how to warn of
+ * it, and is called with the kept TaxScheme.
  */
 function readTax(
   r: Reader,
   el: XmlElement | undefined,
   pointer: string,
   warn: Warn,
+  notGst?: (scheme: string, kept: XmlElement) => void,
 ): RawTax | undefined {
   if (el === undefined) return undefined;
   const idEl = r.one(el, cbc("ID"));
@@ -985,9 +1022,13 @@ function readTax(
   }
   const category = r.value(idEl) as string;
   const percent = category === "O" ? undefined : r.get(el, cbc("Percent"));
-  const scheme = r.get(el, cac("TaxScheme"), cbc("ID"));
-  if (scheme !== undefined && scheme !== "GST") {
-    warn("W_TAX_SCHEME", `Tax scheme ${scheme} is read as GST`, pointer);
+  const schemeEl = r.one(el, cac("TaxScheme"));
+  const schemeId = r.one(schemeEl, cbc("ID"));
+  if (schemeEl !== undefined && schemeId !== undefined) {
+    // Trimmed of XML whitespace only, as the validator reads it.
+    const scheme = textOf(schemeId).replace(/^[ \t\n\r]+|[ \t\n\r]+$/g, "");
+    if (scheme === "" || isGstScheme(scheme)) r.value(schemeId);
+    else notGst?.(scheme, schemeEl);
   }
   return percent === undefined ? { category } : { category, percent };
 }

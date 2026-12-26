@@ -4,7 +4,7 @@
  */
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
-import { BOOKKEE_VERSION, type BookkeeDocument, type TaxBreakdown } from "../src/document";
+import { BOOKKEE_VERSION, type TaxBreakdown } from "../src/document";
 import { PeppolXmlError } from "../src/errors";
 import { toJson } from "../src/to-json";
 import { type ToUblResult, toUbl } from "../src/to-ubl";
@@ -671,9 +671,9 @@ describe("toJson maps the document", () => {
     });
 
     test("with no GST breakdown at all, the breakdown is read as before, with a warning", () => {
-      // All category K; a VAT scheme; WET only. Each converts as it did before. toUbl refuses
-      // the K code, which the document types don't allow; the others are written with one
-      // tax total, inventing no GST one.
+      // All category K; a VAT scheme; WET only. Each is read into the breakdown, with its
+      // scheme kept as received when it isn't GST. toUbl refuses the K code, which the
+      // document types don't allow, and the kept VAT and WET schemes (aligned-ibrp-047-aunz).
       const cases = [
         {
           xml: INVOICE.replace(/<cbc:ID>S<\/cbc:ID>/g, "<cbc:ID>K</cbc:ID>"),
@@ -686,7 +686,7 @@ describe("toJson maps the document", () => {
             /(<cac:TaxSubtotal>[\s\S]*?<cac:TaxScheme>\s*<cbc:ID>)GST</,
             "$1VAT<",
           ),
-          // JSON 0.3 has no tax scheme: the row is read as GST.
+          // JSON 0.3 has no tax scheme: the row's is kept.
           row: { code: "S10" },
           detail: "A VAT subtotal in category S of 17.99 is not GST",
           rule: "aligned-ibrp-047-aunz",
@@ -707,7 +707,11 @@ describe("toJson maps the document", () => {
         expect(document.taxes).toEqual([
           { ...c.row, base: "179.90", amount: "17.99" } as TaxBreakdown,
         ]);
-        expect(document.ext?.["org.peppol"]?.unmapped).toBeUndefined();
+        expect(document.ext?.["org.peppol"]?.unmapped?.map((f) => f.path)).toEqual(
+          c.rule === undefined
+            ? undefined
+            : ["/Invoice/cac:TaxTotal[1]/cac:TaxSubtotal[1]/cac:TaxCategory[1]/cac:TaxScheme[1]"],
+        );
         expect(report.warnings.filter((w) => w.code === "W_TAX_NOT_GST")).toEqual([
           {
             code: "W_TAX_NOT_GST",
@@ -722,9 +726,15 @@ describe("toJson maps the document", () => {
           expect(back.refusals.map((x) => x.pointers)).toEqual([["/tax_codes/0/pint_category"]]);
           continue;
         }
-        if (!back.ok) throw new Error(JSON.stringify(back.refusals));
-        expect(back.xml.match(/<cac:TaxTotal>/g)?.length).toBe(1);
-        expect(back.xml.match(/<cac:TaxSubtotal>/g)?.length).toBe(1);
+        if (back.ok) throw new Error("expected the kept scheme to be refused");
+        expect(back.refusals.map((x) => [x.rule, x.reason, x.pointers, x.message])).toEqual([
+          [
+            "aligned-ibrp-047-aunz",
+            "tax_not_gst",
+            ["/ext/org.peppol/unmapped/0", "/taxes/0"],
+            `Tax breakdown 1's kept tax scheme is ${c.detail.split(" ")[1]}, not GST: PINT A-NZ invoices carry GST only`,
+          ],
+        ]);
       }
       // A tax total with no breakdown, in the document currency, is still the one read.
       const bare = INVOICE.replace(/<cac:TaxSubtotal>[\s\S]*<\/cac:TaxSubtotal>/, "");
@@ -1236,7 +1246,7 @@ describe("toJson: line GST, allocated to the breakdown", () => {
     ]);
   });
 
-  test("a tax scheme other than GST is read as GST, and a category with no id is kept as printed", () => {
+  test("a tax scheme other than GST is kept as received, and a category with no id is kept as printed", () => {
     const vat = toJson(
       edit(
         invoice({
@@ -1247,10 +1257,23 @@ describe("toJson: line GST, allocated to the breakdown", () => {
         "$1VAT",
       ),
     );
-    expect(vat.report.warnings.map((w) => [w.code, w.pointer])).toEqual([
-      ["W_TAX_SCHEME", "/lines/0/tax"],
+    expect(vat.report.warnings).toEqual([
+      {
+        code: "W_TAX_NOT_GST",
+        rule: "aligned-ibrp-050-aunz",
+        detail:
+          "Line 1's tax is VAT, not GST: kept as received, as PINT A-NZ invoices carry GST only",
+        pointer: "/lines/0/tax",
+        path: "/Invoice/cac:InvoiceLine[1]/cac:Item[1]/cac:ClassifiedTaxCategory[1]/cac:TaxScheme[1]",
+      },
     ]);
     expect(vat.document.lines?.[0]?.tax).toEqual({ code: "S10", amount: "1.00" });
+    expect(vat.document.ext?.["org.peppol"]?.unmapped).toEqual([
+      {
+        path: "/Invoice/cac:InvoiceLine[1]/cac:Item[1]/cac:ClassifiedTaxCategory[1]/cac:TaxScheme[1]",
+        xml: expect.stringContaining("<cbc:ID>VAT</cbc:ID></cac:TaxScheme>"),
+      },
+    ]);
     const noId = toJson(
       edit(
         invoice({
