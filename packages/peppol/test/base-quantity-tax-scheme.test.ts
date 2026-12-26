@@ -746,6 +746,54 @@ describe("a tax category PINT A-NZ doesn't use is refused (aligned-ibrp-cl-01-au
     expect(out.ok).toBe(true);
     expect(out.xml).toBe(INVOICE);
   });
+
+  test("spaces around a code are ignored, as the validator ignores them; it's written as given", () => {
+    for (const code of [" S", "S "]) {
+      const doc = toJson(INVOICE).document;
+      const line = doc.lines?.[0] as Line;
+      line.tax = { ...other, code };
+      const out = toUbl(doc, TARGET) as ToUblResult;
+      expect(out.ok).toBe(true);
+      expect(out.xml).toContain(`<cbc:ID>${code}</cbc:ID>`);
+      // The line and a breakdown row spaced differently are the same category (s-08).
+      const row = code === " S" ? "S " : "\tS\n";
+      doc.taxes = doc.taxes?.map((r) => ({ ...r, rate: "other", code: row }));
+      const both = toUbl(doc, TARGET) as ToUblResult;
+      expect(both.ok).toBe(true);
+      expect(both.xml).toContain(`<cbc:ID>${code}</cbc:ID>`);
+      expect(both.xml).toContain(`<cbc:ID>${row}</cbc:ID>`);
+    }
+  });
+
+  test("a blank code is no category, as the validator reads it, never cl-01", () => {
+    for (const code of ["", "  ", "\t"]) {
+      // On a charge and a breakdown row: refused as missing (aligned-ibrp-037, -047).
+      const doc = toJson(INVOICE).document;
+      const line = doc.lines?.[0] as Line;
+      line.tax = { ...other, code };
+      doc.taxes = doc.taxes?.map((row) => ({ ...row, rate: "other", code }));
+      doc.allowances_charges = [
+        { kind: "charge", amount: "0.00", reason: "Freight", tax: { ...other, code } },
+      ];
+      const out = refused(doc).refusals;
+      expect(out.filter((r) => r.rule === "aligned-ibrp-cl-01-aunz")).toEqual([]);
+      expect(
+        out.filter((r) => r.reason === "missing_tax_category").map((r) => [r.rule, r.pointers]),
+      ).toEqual([
+        ["aligned-ibrp-037-aunz", ["/allowances_charges/0/tax"]],
+        ["aligned-ibrp-047-aunz", ["/taxes/0"]],
+      ]);
+      // On a line alone: derived from the document, as a line with no code is.
+      const one = toJson(INVOICE).document;
+      (one.lines?.[0] as Line).tax = { ...other, code };
+      const back = toUbl(one, TARGET) as ToUblResult;
+      expect(back.ok).toBe(true);
+      expect(back.xml).toBe(INVOICE);
+      expect(back.report.derived.filter((d) => d.ibt === "ibt-151")).toMatchObject([
+        { value: "S", pointer: "/lines/0/tax" },
+      ]);
+    }
+  });
 });
 
 test("toUbl's warnings from a PINT rule name it in rule", () => {

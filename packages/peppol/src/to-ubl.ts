@@ -2185,8 +2185,10 @@ export function toUbl(
 
   const taxCategory = (step: string, tax: Tax | undefined, pointer: string): Built => {
     const code = categoryCode(tax);
+    // Written as given: the validator ignores spaces around it, as categoryCode does.
+    const given = tax?.rate === "other" || tax?.rate === undefined ? tax?.code : code;
     return b.group(step, [
-      b.leaf("cbc:ID", code, `${pointer}/rate`),
+      b.leaf("cbc:ID", given, `${pointer}/rate`),
       code === "O" ? undefined : b.leaf("cbc:Percent", tax?.percent, `${pointer}/percent`),
       b.group("cac:TaxScheme", [b.leaf("cbc:ID", tax?.category ?? "GST", `${pointer}/category`)]),
     ]);

@@ -33,10 +33,15 @@ const CENTS_2: Decimal = { units: 2n, scale: 2 };
 const ONE: Decimal = { units: 1n, scale: 0 };
 const HUNDRED: Decimal = { units: 100n, scale: 0 };
 
-/** The PINT category code of a tax, or `undefined`. */
+/**
+ * The PINT category code of a tax, or `undefined`. A given code is read as
+ * the validator reads it (normalize-space): XML whitespace around it is
+ * ignored, and a blank one is no category.
+ */
 export function categoryCode(tax: Tax | undefined): string | undefined {
   if (tax === undefined) return undefined;
-  if (tax.rate === "other" || tax.rate === undefined) return tax.code;
+  if (tax.rate === "other" || tax.rate === undefined)
+    return tax.code?.replace(/^[ \t\n\r]+|[ \t\n\r]+$/g, "") || undefined;
   return TAX_CATEGORY_BY_RATE[tax.rate as TaxRate];
 }
 
