@@ -2,7 +2,7 @@
   "$comment": "Converter test vector for @nexustech/au-einvoice. CC0-1.0: no rights reserved. Every party, number and address is fictitious; the ABNs are valid check-digit examples.",
   "license": "CC0-1.0",
   "name": "gst-inclusive",
-  "description": "Prices printed including GST: line nets and prices are derived GST-exclusive (S at 10%: × 100 / 110, half-up).",
+  "description": "A GST-inclusive invoice: each line gives its GST-inclusive total and its rate (form C), so its GST is total × r / (1 + r) rounded half away from zero and its net is total − GST (S at 10%). The unit price is the net ÷ the quantity.",
   "covers": ["ibt-106", "ibt-131", "ibt-146"],
   "document": {
     "$schema": "https://bookkee.dev/schema/invoice/v1",
@@ -53,13 +53,12 @@
         "quantity": "1",
         "unit_code": "EA",
         "unit": "each",
-        "unit_price": "110.00",
         "tax": {
           "category": "GST",
           "rate": "standard",
           "percent": "10"
         },
-        "net": "110.00"
+        "total": "110.00"
       },
       {
         "id": "2",
@@ -70,13 +69,12 @@
         "quantity": "2",
         "unit_code": "EA",
         "unit": "each",
-        "unit_price": "5.00",
         "tax": {
           "category": "GST",
           "rate": "standard",
           "percent": "10"
         },
-        "net": "10.00"
+        "total": "10.00"
       },
       {
         "id": "3",
@@ -87,13 +85,12 @@
         "quantity": "1",
         "unit_code": "EA",
         "unit": "each",
-        "unit_price": "5.00",
         "tax": {
           "category": "GST",
           "rate": "free",
           "percent": "0"
         },
-        "net": "5.00"
+        "total": "5.00"
       }
     ],
     "taxes": [
@@ -116,24 +113,27 @@
       "net": "114.09",
       "tax": "10.91",
       "total": "125.00",
-      "due": "125.00",
-      "prices_include_tax": true
+      "due": "125.00"
     }
   },
   "expect": {
     "ok": true,
     "derived": [
-      "ibt-034",
-      "ibt-049",
       "ibt-030",
+      "ibt-034",
       "ibt-047",
+      "ibt-049",
+      "ibt-106",
+      "ibt-131",
+      "ibt-131",
       "ibt-131",
       "ibt-146",
-      "ibt-131",
       "ibt-146",
-      "ibt-106"
-    ],
-    "warnings": []
+      "ibt-146",
+      "tax.amount",
+      "tax.amount",
+      "tax.amount"
+    ]
   },
   "options": {
     "target": "pint-aunz@1.1.4"

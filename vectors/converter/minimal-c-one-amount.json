@@ -2,7 +2,7 @@
   "$comment": "Converter test vector for @nexustech/au-einvoice. CC0-1.0: no rights reserved. Every party, number and address is fictitious; the ABNs are valid check-digit examples.",
   "license": "CC0-1.0",
   "name": "minimal-c-one-amount",
-  "description": "One line holding only an amount, with the total stated to include GST and no GST printed: the line is taxable, GST-inclusive, and its GST-exclusive net and price are derived.",
+  "description": "One line holding only an amount, with the total stated to include GST and no GST printed. Refused: the line has no category, and no GST amount is printed (ibt-110). toUbl doesn't infer a category or work out GST.",
   "covers": ["ibt-109", "ibt-110", "ibt-129", "ibt-131", "ibt-146", "ibt-151"],
   "document": {
     "$schema": "https://bookkee.dev/schema/invoice/v1",
@@ -63,31 +63,19 @@
     }
   },
   "expect": {
-    "ok": true,
-    "derived": [
-      "ibg-23",
-      "ibt-010",
-      "ibt-022",
-      "ibt-030",
-      "ibt-034",
-      "ibt-047",
-      "ibt-049",
-      "ibt-055",
-      "ibt-106",
-      "ibt-109",
-      "ibt-110",
-      "ibt-115",
-      "ibt-116",
-      "ibt-117",
-      "ibt-126",
-      "ibt-129",
-      "ibt-130",
-      "ibt-131",
-      "ibt-146",
-      "ibt-151",
-      "ibt-153"
-    ],
-    "warnings": ["gst_derived_inclusive"]
+    "ok": false,
+    "refusals": [
+      {
+        "rule": "aligned-ibrp-050-aunz",
+        "reason": "missing_tax_category",
+        "kind": "structural"
+      },
+      {
+        "rule": "ibt-110",
+        "reason": "missing_term",
+        "kind": "structural"
+      }
+    ]
   },
   "options": {
     "target": "pint-aunz@1.1.4"

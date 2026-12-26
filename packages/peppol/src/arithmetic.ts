@@ -14,7 +14,6 @@ import {
   format,
   multiply,
   parseDecimal,
-  round,
   subtract,
   sum,
   within,
@@ -33,6 +32,8 @@ const CENTS_2: Decimal = { units: 2n, scale: 2 };
 const ONE: Decimal = { units: 1n, scale: 0 };
 const HUNDRED: Decimal = { units: 100n, scale: 0 };
 
+const EXACT_CATEGORIES: ReadonlySet<string> = new Set(["Z", "E", "G", "O"]);
+
 /** The PINT category code of a tax, or `undefined`. */
 export function categoryCode(tax: Tax | undefined): string | undefined {
   if (tax === undefined) return undefined;
@@ -41,7 +42,16 @@ export function categoryCode(tax: Tax | undefined): string | undefined {
 }
 
 function dec(value: string | undefined): Decimal | undefined {
-  return value === undefined ? undefined : (parseDecimal(value) ?? undefined);
+  return typeof value !== "string" ? undefined : (parseDecimal(value) ?? undefined);
+}
+
+/** XPath's round(): to the nearest whole number, halves toward +∞. */
+function xpathRound(d: Decimal): Decimal {
+  const unit = 10n ** BigInt(d.scale);
+  const twice = d.units * 2n + unit;
+  const denominator = unit * 2n;
+  const floor = twice >= 0n ? twice / denominator : -((-twice + denominator - 1n) / denominator);
+  return { units: floor, scale: 0 };
 }
 
 function samePercent(a: string | undefined, b: string | undefined): boolean {
@@ -49,20 +59,6 @@ function samePercent(a: string | undefined, b: string | undefined): boolean {
   const y = dec(b);
   if (x === undefined || y === undefined) return x === y;
   return compare(x, y) === 0;
-}
-
-/**
- * The GST-exclusive value of a GST-inclusive amount, unrounded (10
- * decimals): category S at p% gives amount × 100 / (100 + p); Z, E, G and O
- * give the amount. `undefined` when it can't be worked out.
- */
-export function exactExclusiveOf(amount: Decimal, tax: Tax | undefined): Decimal | undefined {
-  const code = categoryCode(tax);
-  if (code !== "S") return code === undefined ? undefined : amount;
-  const percent = dec(tax?.percent);
-  return percent === undefined
-    ? undefined
-    : divide(multiply(amount, HUNDRED), add(HUNDRED, percent), 10);
 }
 
 function sumOf(items: AllowanceCharge[], kind: AllowanceCharge["kind"]): Decimal {
@@ -77,12 +73,15 @@ function sumOf(items: AllowanceCharge[], kind: AllowanceCharge["kind"]): Decimal
 /**
  * Check the totals formulas of a document. `lineNets` are the line nets to
  * use (toUbl passes GST-exclusive nets it derived); `lines` is the ibt-106 to
- * use. Only formulas whose terms are all present are checked.
+ * use. Only formulas whose terms are all present are checked. `slack` is the
+ * gap allowed in ibr-co-13, ibr-co-15 and ibr-co-16, 0.02 when not given. The
+ * validator tests them exactly, so toUbl passes zero.
  */
 export function checkArithmetic(
   doc: BookkeeDocument,
   lineNets: readonly (Decimal | undefined)[],
   linesTotal: Decimal | undefined,
+  slack: Decimal = CENTS_2,
 ): ArithmeticFailure[] {
   const failures: ArithmeticFailure[] = [];
   const t = doc.totals ?? {};
@@ -124,7 +123,7 @@ export function checkArithmetic(
   const base = linesTotal ?? (allNets ? sumNets : undefined);
   if (net !== undefined && base !== undefined) {
     const expected = add(subtract(base, allowances), charges);
-    if (!within(net, expected, CENTS_2))
+    if (!within(net, expected, slack))
       fail("ibr-co-13", ["/totals/net", "/totals/lines"], expected, t.net as string);
   }
   const tax = dec(t.tax);
@@ -138,7 +137,7 @@ export function checkArithmetic(
   const total = dec(t.total);
   if (total !== undefined && net !== undefined && tax !== undefined) {
     const expected = add(net, tax);
-    if (!within(total, expected, CENTS_2))
+    if (!within(total, expected, slack))
       fail(
         "ibr-co-15",
         ["/totals/total", "/totals/net", "/totals/tax"],
@@ -149,17 +148,26 @@ export function checkArithmetic(
   const due = dec(t.due);
   if (due !== undefined && total !== undefined) {
     const expected = add(subtract(total, dec(t.paid) ?? ZERO), dec(t.rounding) ?? ZERO);
-    if (!within(due, expected, CENTS_2))
+    if (!within(due, expected, slack))
       fail("ibr-co-16", ["/totals/due", "/totals/total"], expected, t.due as string);
   }
 
   taxes.forEach((row, index) => {
     const code = categoryCode(row);
+    // PINT A-NZ's exact categories: z-, e-, g- and o-08 and -09; S has 1.00.
+    // A code outside the five (such as K) fails only the code list
+    // (aligned-ibrp-cl-01-aunz), so no row rule is tested for it.
+    const exact = code !== undefined && EXACT_CATEGORIES.has(code);
+    if (code !== undefined && code !== "S" && !exact) return;
     const rowBase = dec(row.base);
     const pointer = `/taxes/${index}`;
-    if (code !== undefined && rowBase !== undefined && allNets) {
+    // A row with no rate fails aligned-ibrp-048-aunz, unless it is O; PINT's
+    // s-08 then tests no rate, so the S row isn't tested against its lines.
+    const unrated = code !== "O" && dec(row.percent) === undefined;
+    if (code !== undefined && rowBase !== undefined && allNets && !(code === "S" && unrated)) {
       const inCategory = (tax: Tax | undefined) =>
-        categoryCode(tax) === code && (code === "O" || samePercent(tax?.percent, row.percent));
+        // z-, e-, g- and o-08 sum the category's items whatever their rate.
+        categoryCode(tax) === code && (exact || samePercent(tax?.percent, row.percent));
       const lines = (doc.lines ?? [])
         .map((line, i) => (inCategory(line.tax) ? lineNets[i] : undefined))
         .filter((d): d is Decimal => d !== undefined);
@@ -168,9 +176,12 @@ export function checkArithmetic(
         subtract(sum(lines), sumOf(docAcs, "allowance")),
         sumOf(docAcs, "charge"),
       );
-      if (!within(rowBase, expected, ONE)) {
+      // Only aligned-ibrp-s-08 allows 1.00; z-, e-, g- and o-08 are exact.
+      // An S row must also have a line, allowance or charge at its rate.
+      const unused = code === "S" && lines.length === 0 && docAcs.length === 0;
+      if (unused || !within(rowBase, expected, exact ? ZERO : ONE)) {
         fail(
-          `aligned-ibrp-${code.toLowerCase()}-08-aunz`,
+          exact ? `aligned-ibrp-${code.toLowerCase()}-08-aunz` : "aligned-ibrp-s-08-aunz",
           [`${pointer}/base`, "/lines"],
           expected,
           row.base as string,
@@ -178,22 +189,50 @@ export function checkArithmetic(
       }
     }
     const amount = dec(row.amount);
+    // Z, E, G and O: the GST must be zero exactly (aligned-ibrp-{z,e,g,o}-09-aunz).
+    if (amount !== undefined && exact && code !== undefined) {
+      if (compare(amount, ZERO) !== 0)
+        fail(
+          `aligned-ibrp-${code.toLowerCase()}-09-aunz`,
+          [`${pointer}/amount`],
+          { units: 0n, scale: 2 },
+          row.amount as string,
+        );
+    }
+    // aligned-ibrp-051-aunz, as the validator runs it, on every row: with no
+    // rate written (O's is never written) or one that rounds to 0, the GST
+    // rounds to 0; otherwise it is within 1.00 of round(base × rate) / 100.
+    // XPath's round takes halves up, toward +∞.
     if (amount !== undefined && rowBase !== undefined) {
-      const percent = dec(row.percent);
+      const percent = code === "O" ? undefined : dec(row.percent);
+      const roundedRate = percent === undefined ? undefined : xpathRound(percent);
       const expected =
-        percent === undefined || compare(round(percent, 0), ZERO) === 0
-          ? ZERO
-          : round(
-              divide(multiply(abs(rowBase), percent), HUNDRED, rowBase.scale + percent.scale + 2),
-              2,
-            );
-      if (!within(abs(amount), expected, ONE)) {
+        roundedRate === undefined || roundedRate.units === 0n
+          ? undefined
+          : divide(xpathRound(multiply(abs(rowBase), percent as Decimal)), HUNDRED, 2);
+      const holds =
+        expected === undefined
+          ? xpathRound(amount).units === 0n
+          : within(abs(amount), expected, ONE);
+      if (!holds) {
         fail(
           "aligned-ibrp-051-aunz",
           [`${pointer}/amount`, `${pointer}/base`],
-          expected,
+          expected ?? { units: 0n, scale: 2 },
           row.amount as string,
         );
+      }
+      // aligned-ibrp-s-09-aunz: a standard-rated row's GST within 1.00 of
+      // round(base × rate) / 100, with no exception for a rate under 0.5%.
+      if (code === "S" && percent !== undefined) {
+        const s09 = divide(xpathRound(multiply(abs(rowBase), percent)), HUNDRED, 2);
+        if (!within(abs(amount), s09, ONE))
+          fail(
+            "aligned-ibrp-s-09-aunz",
+            [`${pointer}/amount`, `${pointer}/base`],
+            s09,
+            row.amount as string,
+          );
       }
     }
   });

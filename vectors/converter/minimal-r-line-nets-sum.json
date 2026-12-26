@@ -2,7 +2,7 @@
   "$comment": "Converter test vector for @nexustech/au-einvoice. CC0-1.0: no rights reserved. Every party, number and address is fictitious; the ABNs are valid check-digit examples.",
   "license": "CC0-1.0",
   "name": "minimal-r-line-nets-sum",
-  "description": "Itemised GST-exclusive lines with no category, a printed total and no GST figure or GST evidence: the GST-exclusive total is the sum of the line nets, GST = total − net, and the standard-rate rule gives S at 10%.",
+  "description": "Itemised GST-exclusive lines at 10%, a printed total and no GST figure or GST evidence: the GST-exclusive total is the sum of the line nets, and GST = total − net.",
   "covers": ["ibt-109", "ibt-110", "ibt-151"],
   "document": {
     "$schema": "https://bookkee.dev/schema/invoice/v1",
@@ -40,11 +40,21 @@
     "lines": [
       {
         "description": "Clear blocked stormwater drain with electric eel",
-        "net": "180.00"
+        "net": "180.00",
+        "tax": {
+          "category": "GST",
+          "rate": "standard",
+          "percent": "10"
+        }
       },
       {
         "description": "CCTV camera inspection of the line",
-        "net": "120.00"
+        "net": "120.00",
+        "tax": {
+          "category": "GST",
+          "rate": "standard",
+          "percent": "10"
+        }
       }
     ],
     "totals": {
@@ -76,8 +86,6 @@
       "ibt-130",
       "ibt-146",
       "ibt-146",
-      "ibt-151",
-      "ibt-151",
       "ibt-153",
       "ibt-153"
     ]

@@ -40,13 +40,25 @@
       "net": "450.00",
       "tax": "45.00",
       "total": "495.00"
-    }
+    },
+    "lines": [
+      {
+        "description": "Labour and materials",
+        "quantity": "1",
+        "unit_price": "450.00",
+        "net": "450.00",
+        "tax": {
+          "category": "GST",
+          "rate": "standard",
+          "percent": "10"
+        }
+      }
+    ]
   },
   "expect": {
     "ok": true,
     "derived": [
       "ibg-23",
-      "ibg-25",
       "ibt-001",
       "ibt-010",
       "ibt-022",
@@ -60,14 +72,9 @@
       "ibt-116",
       "ibt-117",
       "ibt-126",
-      "ibt-129",
       "ibt-130",
-      "ibt-131",
-      "ibt-146",
-      "ibt-151",
       "ibt-153"
-    ],
-    "warnings": []
+    ]
   },
   "options": {
     "target": "pint-aunz@1.1.4",

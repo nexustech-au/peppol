@@ -2,7 +2,7 @@
   "$comment": "Converter test vector for @nexustech/au-einvoice. CC0-1.0: no rights reserved. Every party, number and address is fictitious; the ABNs are valid check-digit examples.",
   "license": "CC0-1.0",
   "name": "minimal-o-balance-carried",
-  "description": "The amount due includes a previous balance (a label with no amount read): the amount due written is this invoice's total, the printed amount due is kept as a note, and the warning balance_carried is raised.",
+  "description": "The amount due includes a previous balance (a label with no amount read). The printed amount due is never rewritten (issue #41): it disagrees with the total, and is refused (ibr-co-16).",
   "covers": ["ibt-115", "ibt-022"],
   "document": {
     "$schema": "https://bookkee.dev/schema/invoice/v1",
@@ -57,33 +57,30 @@
           }
         }
       }
-    }
+    },
+    "lines": [
+      {
+        "description": "Labour and materials",
+        "quantity": "1",
+        "unit_price": "450.00",
+        "net": "450.00",
+        "tax": {
+          "category": "GST",
+          "rate": "standard",
+          "percent": "10"
+        }
+      }
+    ]
   },
   "expect": {
-    "ok": true,
-    "derived": [
-      "ibg-23",
-      "ibg-25",
-      "ibt-010",
-      "ibt-022",
-      "ibt-030",
-      "ibt-034",
-      "ibt-047",
-      "ibt-049",
-      "ibt-055",
-      "ibt-106",
-      "ibt-115",
-      "ibt-116",
-      "ibt-117",
-      "ibt-126",
-      "ibt-129",
-      "ibt-130",
-      "ibt-131",
-      "ibt-146",
-      "ibt-151",
-      "ibt-153"
-    ],
-    "warnings": ["balance_carried"]
+    "ok": false,
+    "refusals": [
+      {
+        "rule": "ibr-co-16",
+        "reason": "arithmetic",
+        "kind": "invoice_invalid"
+      }
+    ]
   },
   "options": {
     "target": "pint-aunz@1.1.4"

@@ -2,7 +2,7 @@
   "$comment": "Converter test vector for @nexustech/au-einvoice. CC0-1.0: no rights reserved. Every party, number and address is fictitious; the ABNs are valid check-digit examples.",
   "license": "CC0-1.0",
   "name": "minimal-s-lines-equal-total",
-  "description": "Itemised lines that add up to the printed total, no GST printed and no evidence: GST is unknown, not none, so it is refused totals_incomplete. Only the layout's not_found says the page shows no GST.",
+  "description": "Itemised lines at 10% that add up to the printed total, no GST printed and no evidence: GST is unknown, not none, so it is refused totals_incomplete.",
   "covers": ["ibt-109", "ibt-110"],
   "document": {
     "$schema": "https://bookkee.dev/schema/invoice/v1",
@@ -40,11 +40,21 @@
     "lines": [
       {
         "description": "Clear blocked stormwater drain with electric eel",
-        "net": "180.00"
+        "net": "180.00",
+        "tax": {
+          "category": "GST",
+          "rate": "standard",
+          "percent": "10"
+        }
       },
       {
         "description": "CCTV camera inspection of the line",
-        "net": "120.00"
+        "net": "120.00",
+        "tax": {
+          "category": "GST",
+          "rate": "standard",
+          "percent": "10"
+        }
       }
     ],
     "totals": {

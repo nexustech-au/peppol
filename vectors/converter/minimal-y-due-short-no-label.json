@@ -42,7 +42,20 @@
       "tax": "45.00",
       "total": "495.00",
       "due": "295.00"
-    }
+    },
+    "lines": [
+      {
+        "description": "Labour and materials",
+        "quantity": "1",
+        "unit_price": "450.00",
+        "net": "450.00",
+        "tax": {
+          "category": "GST",
+          "rate": "standard",
+          "percent": "10"
+        }
+      }
+    ]
   },
   "expect": {
     "ok": false,

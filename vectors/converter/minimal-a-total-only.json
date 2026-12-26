@@ -2,7 +2,7 @@
   "$comment": "Converter test vector for @nexustech/au-einvoice. CC0-1.0: no rights reserved. Every party, number and address is fictitious; the ABNs are valid check-digit examples.",
   "license": "CC0-1.0",
   "name": "minimal-a-total-only",
-  "description": "A plumber's invoice: a long description of the work, one price and an ABN. No lines, no GST amount; the total is stated to include GST (layout evidence: label_only on /totals/tax), so GST is 1/11 of it and one line holds the GST-exclusive total.",
+  "description": "A plumber's invoice: a long description of the work, one price and an ABN, no lines, no GST amount, and the total stated to include GST. Refused: no line (ibg-25) and no GST amount (ibt-110). toUbl doesn't work out GST or make a line.",
   "covers": ["ibg-25", "ibt-109", "ibt-110", "ibt-129", "ibt-131", "ibt-146", "ibt-151", "ibt-153"],
   "document": {
     "$schema": "https://bookkee.dev/schema/invoice/v1",
@@ -57,32 +57,19 @@
     }
   },
   "expect": {
-    "ok": true,
-    "derived": [
-      "ibg-23",
-      "ibg-25",
-      "ibt-010",
-      "ibt-022",
-      "ibt-030",
-      "ibt-034",
-      "ibt-047",
-      "ibt-049",
-      "ibt-055",
-      "ibt-106",
-      "ibt-109",
-      "ibt-110",
-      "ibt-115",
-      "ibt-116",
-      "ibt-117",
-      "ibt-126",
-      "ibt-129",
-      "ibt-130",
-      "ibt-131",
-      "ibt-146",
-      "ibt-151",
-      "ibt-153"
-    ],
-    "warnings": ["gst_derived_inclusive"]
+    "ok": false,
+    "refusals": [
+      {
+        "rule": "ibg-25",
+        "reason": "missing_term",
+        "kind": "structural"
+      },
+      {
+        "rule": "ibt-110",
+        "reason": "missing_term",
+        "kind": "structural"
+      }
+    ]
   },
   "options": {
     "target": "pint-aunz@1.1.4"

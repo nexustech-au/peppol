@@ -2,7 +2,7 @@
   "$comment": "Converter test vector for @nexustech/au-einvoice. CC0-1.0: no rights reserved. Every party, number and address is fictitious; the ABNs are valid check-digit examples.",
   "license": "CC0-1.0",
   "name": "minimal-j-no-gst-one-amount",
-  "description": "The page shows no GST and has one line holding only an amount: the line is O, quantity 1 at that amount.",
+  "description": "The page shows no GST and has one line holding only an amount, with no category. Refused: the line has no category. toUbl doesn't make it out of scope.",
   "covers": ["ibt-109", "ibt-110", "ibt-129", "ibt-146", "ibt-151"],
   "document": {
     "$schema": "https://bookkee.dev/schema/invoice/v1",
@@ -56,29 +56,14 @@
     ]
   },
   "expect": {
-    "ok": true,
-    "derived": [
-      "ibg-23",
-      "ibt-010",
-      "ibt-030",
-      "ibt-034",
-      "ibt-047",
-      "ibt-049",
-      "ibt-055",
-      "ibt-106",
-      "ibt-109",
-      "ibt-110",
-      "ibt-115",
-      "ibt-116",
-      "ibt-117",
-      "ibt-126",
-      "ibt-129",
-      "ibt-130",
-      "ibt-146",
-      "ibt-151",
-      "ibt-153"
-    ],
-    "warnings": ["W_NOT_WRITTEN"]
+    "ok": false,
+    "refusals": [
+      {
+        "rule": "aligned-ibrp-050-aunz",
+        "reason": "missing_tax_category",
+        "kind": "structural"
+      }
+    ]
   },
   "options": {
     "target": "pint-aunz@1.1.4"

@@ -39,7 +39,8 @@
   },
   "files": [
     "dist",
-    "vectors"
+    "vectors",
+    "CHANGELOG.md"
   ],
   "sideEffects": false,
   "engines": {

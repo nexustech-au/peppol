@@ -4,7 +4,7 @@ PINT A-NZ e-invoices and credit notes for Australia and New Zealand. It turns Bo
 
 - **`toUbl`**: writes UBL from a Bookkee document. It is strict. It refuses a document it can't write correctly, and says why.
 - **`toJson`**: reads any PINT A-NZ invoice or credit note. It is tolerant. It keeps what it can't map, so nothing is lost.
-- **A report every time**: what was mapped, what was derived and why, and warnings. Each derived term names its business term (ibt) and JSON Pointer.
+- **A report every time**: what was mapped, what was derived and why, and warnings. Each derived term names its business term (ibt), or `tax.amount` or `total` for an item's GST or GST-inclusive amount, and its JSON Pointer.
 - **Path map**: each UBL element `toUbl` writes, mapped to the JSON Pointer it came from.
 - **Code lists**: document types, tax categories, currencies, electronic address schemes, payment means, allowance and charge reasons, and units.
 - **Participant ids**: build and check `0151:<ABN>` and `0088:<NZBN>` ids, with the check digits from [`@nexustech/au-business`](https://www.npmjs.com/package/@nexustech/au-business).

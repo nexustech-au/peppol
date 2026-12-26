@@ -95,22 +95,39 @@ export interface Tax {
   percent?: DecimalString;
 }
 
+/** A line's tax: its category and rate, and the line's GST when given. */
+export interface LineTax extends Tax {
+  /**
+   * The line's GST. With `net` it is form B; with `total` it is form C (see
+   * `Line`).
+   */
+  amount?: DecimalString;
+}
+
 /** A tax breakdown row (one per category and percent). */
 export interface TaxBreakdown extends Tax {
   base?: DecimalString;
   amount?: DecimalString;
 }
 
-/** An allowance or charge, on the document or a line. */
+/**
+ * An allowance or charge. At document level it takes the forms a line does
+ * (see {@link Line}), with `amount` as its GST-exclusive net (ibt-092,
+ * ibt-099): `amount` and the percent (A), `amount` and `tax.amount` (B), or
+ * `total` with `tax.amount` or the percent (C).
+ */
 export interface AllowanceCharge {
   kind: "allowance" | "charge";
   reason?: string;
   reason_code?: string;
+  /** GST-exclusive. */
   amount?: DecimalString;
   base?: DecimalString;
   percent?: DecimalString;
   /** Document level only. */
-  tax?: Tax;
+  tax?: LineTax;
+  /** Document level only: GST-inclusive, `amount` + `tax.amount`. */
+  total?: DecimalString;
 }
 
 /** The item on a line. */
@@ -128,7 +145,20 @@ export interface Period {
   end?: IsoDate;
 }
 
-/** An invoice line. */
+/**
+ * An invoice line. Its figures are `net` (GST-exclusive, ibt-131),
+ * `tax.amount` (the line's GST) and `total` (GST-inclusive), and a line gives
+ * one of three complete forms:
+ *
+ * - A: `net` and `tax.percent`. A Z, E, G or O rate implies 0, so a line at
+ *   those rates needs no percent and its GST is 0.00. A standard-rated line
+ *   needs an explicit percent.
+ * - B: `net` and `tax.amount`.
+ * - C: `total`, with `tax.amount` or `tax.percent`.
+ *
+ * The figures a form leaves out follow by one fixed calculation per line,
+ * and every figure given is checked.
+ */
 export interface Line {
   id?: string;
   description?: string;
@@ -148,8 +178,11 @@ export interface Line {
   /** The unit of the base quantity (ibt-150): the same as `unit_code`. */
   base_unit_code?: string;
   allowances_charges?: AllowanceCharge[];
-  tax?: Tax;
+  tax?: LineTax;
+  /** GST-exclusive (ibt-131). */
   net?: DecimalString;
+  /** GST-inclusive: `net` + `tax.amount`. */
+  total?: DecimalString;
   period?: Period;
 }
 
@@ -162,7 +195,6 @@ export interface Totals {
   tax?: DecimalString;
   rounding?: DecimalString;
   total?: DecimalString;
-  prices_include_tax?: boolean;
   paid?: DecimalString;
   due?: DecimalString;
   converted?: unknown;
@@ -182,13 +214,15 @@ export interface PaymentMeans {
   /**
    * UNCL4461 code, or `BPAY` (Bookkee's marker, with `bpay`). With an account
    * and no code, toUbl writes 30 (credit transfer); a credit transfer (30, 58)
-   * with no account id is refused (ibt-084). BPAY is written as A-NZ
+   * with no account id (ibt-084) is refused (aligned-ibrp-018 when the code
+   * is given). BPAY is written as A-NZ
    * Guidance Note 02 shows: code 30, the biller code as the account, branch
-   * `BPAY` and the CRN as the payment id; both must be non-blank.
+   * `BPAY` and the CRN as the payment id. The biller code must be non-blank;
+   * a missing or blank CRN is left out (PINT does not require it).
    */
   code?: string;
   account?: PaymentAccount;
-  bpay?: { biller_code: string; crn: string };
+  bpay?: { biller_code: string; crn?: string };
 }
 
 /** Payment terms and instructions. */
