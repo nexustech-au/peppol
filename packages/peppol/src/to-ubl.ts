@@ -1357,6 +1357,18 @@ export function toUbl(
   };
   const codeIndex = new Map<string, number>();
   const usable = new Map<string, ITax>();
+  // The ids an item or row refers to.
+  const codeRef = (ref: unknown) =>
+    typeof ref === "object" && ref !== null ? (ref as { code?: unknown }).code : undefined;
+  const usedCodes = new Set<unknown>([
+    ...(Array.isArray(given.lines) ? given.lines : []).map((l: unknown) =>
+      codeRef(typeof l === "object" && l !== null ? (l as { tax?: unknown }).tax : undefined),
+    ),
+    ...(Array.isArray(given.allowances_charges) ? given.allowances_charges : []).map((a: unknown) =>
+      codeRef(typeof a === "object" && a !== null ? (a as { tax?: unknown }).tax : undefined),
+    ),
+    ...(Array.isArray(given.taxes) ? given.taxes : []).map((t: unknown) => codeRef(t)),
+  ]);
   taxCodes.forEach((c, k) => {
     const at = `/tax_codes/${k}`;
     const what = `Tax code ${k + 1}`;
@@ -1395,8 +1407,9 @@ export function toUbl(
       ok = false;
     } else if (!PINT_CATEGORIES.has(xmlTrim(c.pint_category))) {
       // Outer XML whitespace aside, as the validator reads it: " S" passes, and is written as given.
+      // A code no item or row uses is never written, so cl-01 can't fire on it.
       refuse(
-        "aligned-ibrp-cl-01-aunz",
+        usedCodes.has(c.id) ? "aligned-ibrp-cl-01-aunz" : "tax_codes",
         "invalid_value",
         [`${at}/pint_category`],
         `${what}'s PINT category ${c.pint_category} is not one PINT A-NZ uses (S, Z, E, G or O)`,
@@ -1636,6 +1649,8 @@ export function toUbl(
   }
 
   // --- Kept fragments PINT A-NZ can't hold ------------------------------------------
+  // The lines whose base quantity is kept as received: their price and net aren't checked.
+  const keptBaseLines = new Set<number>();
   (peppol?.unmapped ?? []).forEach((fragment, i) => {
     const pointer = `/ext/org.peppol/unmapped/${i}`;
     let el: XmlElement;
@@ -1644,22 +1659,30 @@ export function toUbl(
     } catch {
       return; // Placing it warns.
     }
-    // ibr-087: a base quantity toJson kept because it isn't a decimal above zero.
+    // A base quantity toJson kept because it isn't a decimal above zero, on a line given.
+    // Not a decimal fails the schema first (ibt-149); zero or below, ibr-087.
     const line =
-      /^\/(?:Invoice|CreditNote)\/cac:(?:Invoice|CreditNote)Line\[(\d+)\]\/cac:Price\[\d+\]\/cbc:BaseQuantity\[\d+\]$/.exec(
+      /^\/(?:Invoice|CreditNote)\/cac:(?:Invoice|CreditNote)Line\[(\d+)\]\/cac:Price\[1\]\/cbc:BaseQuantity\[\d+\]$/.exec(
         fragment.path,
       );
-    if (line !== null) {
-      const printed = textOf(el).trim();
+    if (line !== null && inRange(Number(line[1]), (doc.lines ?? []).length)) {
+      keptBaseLines.add(Number(line[1]) - 1);
+      const printed = xmlTrim(textOf(el));
       const value = parseDecimal(printed);
-      if (value === null || value.units <= 0n) {
+      if (value === null)
+        refuse(
+          "ibt-149",
+          "invalid_value",
+          [`/lines/${Number(line[1]) - 1}`, pointer],
+          `Line ${line[1]}'s kept base quantity (ibt-149) is "${printed}"; it must be a decimal`,
+        );
+      else if (value.units <= 0n)
         refuse(
           "ibr-087",
           "invalid_value",
           [`/lines/${Number(line[1]) - 1}`, pointer],
-          `Line ${line[1]}'s kept base quantity (ibt-149) is "${printed}"; it must be a decimal above zero`,
+          `Line ${line[1]}'s kept base quantity (ibt-149) is "${printed}"; it must be above zero`,
         );
-      }
     }
   });
 
@@ -2403,7 +2426,12 @@ export function toUbl(
     let qty = line.quantity;
     let price = line.unit_price;
     const net = lineNets[i];
-    if (net !== undefined && decimalsOk) {
+    // A base quantity given that can't be read (refused at it already) leaves the
+    // line's price and net unchecked: they would be read as if it were absent.
+    const baseUnread =
+      keptBaseLines.has(i) ||
+      (line.base_quantity !== undefined && dec(line.base_quantity.value) === undefined);
+    if (net !== undefined && decimalsOk && !baseUnread) {
       const lacs = line.allowances_charges ?? [];
       // ibt-131 = ibt-129 × ibt-146 − allowances + charges, so the price covers the gross.
       const gross = subtract(add(net, sumOfKind(lacs, "allowance")), sumOfKind(lacs, "charge"));
@@ -2491,6 +2519,7 @@ export function toUbl(
       line.quantity !== undefined &&
       qtyD !== undefined &&
       priceD !== undefined &&
+      !baseUnread &&
       (baseD === undefined || baseD.units > 0n)
     ) {
       const terms = {
@@ -3746,19 +3775,62 @@ function keptAlwaysWritten(doc: IDoc, path: string, root: string): boolean {
   const line = new RegExp(
     `^/${root}/cac:${root}Line\\[(\\d+)\\](?:/cac:Item\\[1\\](?:/cac:ClassifiedTaxCategory\\[1\\])?)?$`,
   ).exec(parent);
-  if (line !== null) return Number(line[1]) <= (doc.lines ?? []).length;
+  if (line !== null) return inRange(Number(line[1]), (doc.lines ?? []).length);
   const ac = new RegExp(`^/${root}/cac:AllowanceCharge\\[(\\d+)\\]/cac:TaxCategory\\[1\\]$`).exec(
     parent,
   );
-  return ac !== null && Number(ac[1]) <= (doc.allowances_charges ?? []).length;
+  return ac !== null && inRange(Number(ac[1]), (doc.allowances_charges ?? []).length);
+}
+
+/** Whether a 1-based UBL index names one of `count` items given. */
+function inRange(n: number, count: number): boolean {
+  return Number.isInteger(n) && n >= 1 && n <= count;
+}
+
+/** The element's children named `local` in `ns`. */
+function childrenNamed(el: XmlElement | undefined, ns: string, local: string): XmlElement[] {
+  return (el?.children ?? []).filter(
+    (c): c is XmlElement => c.kind === "element" && c.ns === ns && c.local === local,
+  );
 }
 
 /**
- * `tax_not_gst` for each kept TaxScheme, of a tax category or under a tax
- * total, that `written` selects and whose ID isn't GST as PINT A-NZ reads it
- * (outer XML whitespace and case aside). The rule is the one the validator
- * fires where it sits: aligned-ibrp-050-aunz on a line, -037-aunz or
- * -032-aunz on a document charge or allowance, -047-aunz under a tax total.
+ * A TaxScheme's ID as the validator reads it, outer XML whitespace aside, or
+ * `null` when it has none. GST is upper-cased, so a check is one comparison.
+ */
+function schemeIdOf(scheme: XmlElement): string | null {
+  const [id] = childrenNamed(scheme, NS.cbc, "ID");
+  if (id === undefined) return null;
+  const text = xmlTrim(textOf(id));
+  return text.toUpperCase() === "GST" ? "GST" : text;
+}
+
+/** How a scheme that isn't GST reads in a message. */
+function schemeText(id: string | null): string {
+  return id === null ? "has no ID" : id === "" ? "is blank" : `is ${id}`;
+}
+
+/** Whether a tax category's TaxScheme is GST. */
+function inGst(category: XmlElement): boolean {
+  return childrenNamed(category, NS.cac, "TaxScheme").some((s) => schemeIdOf(s) === "GST");
+}
+
+/**
+ * The refusals for each kept fragment that `written` selects and that would
+ * fail a PINT A-NZ rule on tax schemes or categories where it is written, under
+ * the rule the validator fires there:
+ * - a TaxScheme kept inside an item's own category, whose ID isn't GST or that
+ *   has none: aligned-ibrp-050-aunz on a line, -037-aunz or -032-aunz on a
+ *   document charge or allowance (tax_not_gst);
+ * - a second ClassifiedTaxCategory kept on a line: aligned-ibrp-059, which
+ *   allows one, whatever its scheme (invalid_value);
+ * - a whole line, or document allowance or charge, kept with no category in
+ *   GST: 050, 037 or 032 as above, the last two by its own ChargeIndicator;
+ *   a line with more than one category: 059;
+ * - anything under a tax total or withholding tax total holding a scheme that
+ *   isn't GST: aligned-ibrp-047-aunz.
+ * A category in another scheme beside one in GST passes 050, 032 and 037, and a
+ * line's own allowance or charge has no tax rule: neither is refused.
  */
 function keptNotGst(
   doc: IDoc,
@@ -3767,85 +3839,159 @@ function keptNotGst(
   written: (path: string, index: number) => boolean,
 ): RefusalEntry[] {
   const out: RefusalEntry[] = [];
+  const lines = (doc.lines ?? []).length;
+  const acs = doc.allowances_charges ?? [];
+  const tail = "not GST: PINT A-NZ invoices carry GST only";
   fragments.forEach((fragment, i) => {
     // One of another shape is refused by type already.
     if (typeof fragment?.path !== "string" || typeof fragment.xml !== "string") return;
-    if (fragment.path.includes("/@") || !written(fragment.path, i)) return;
+    const path = fragment.path;
+    if (path.includes("/@") || !written(path, i)) return;
     let el: XmlElement;
     try {
       el = parseXml(fragment.xml);
     } catch {
       return; // Placing it warns.
     }
-    const inTaxTotal = /\/cac:(?:Withholding)?TaxTotal\[\d+\]/.test(fragment.path);
-    const isCategory = (node: XmlElement) =>
-      node.ns === NS.cac &&
-      (node.local === "TaxCategory" || node.local === "ClassifiedTaxCategory");
-    const schemes: string[] = [];
-    const visit = (node: XmlElement, inCategory: boolean) => {
-      if (node.ns === NS.cac && node.local === "TaxScheme") {
-        if (!inCategory && !inTaxTotal) return;
-        for (const id of node.children)
-          if (id.kind === "element" && id.ns === NS.cbc && id.local === "ID")
-            schemes.push(textOf(id));
-        return;
-      }
-      for (const c of node.children)
-        if (c.kind === "element") visit(c, inCategory || isCategory(node));
-    };
-    // A fragment at or under a tax category, or one holding one.
-    visit(el, /\/cac:(?:Classified)?TaxCategory\[\d+\](?:\/|$)/.test(fragment.path));
     const pointer = `/ext/org.peppol/unmapped/${i}`;
-    const row = new RegExp(`^/${root}/cac:TaxTotal\\[1\\]/cac:TaxSubtotal\\[(\\d+)\\]/`).exec(
-      fragment.path,
-    );
-    const line = new RegExp(`^/${root}/cac:${root}Line\\[(\\d+)\\]`).exec(fragment.path);
-    const ac = new RegExp(`^/${root}/cac:AllowanceCharge\\[(\\d+)\\](/)?`).exec(fragment.path);
-    for (const id of schemes) {
-      const scheme = id.replace(/^[ \t\n\r]+|[ \t\n\r]+$/g, "");
-      if (scheme.toUpperCase() === "GST") continue;
-      const tail = `is ${scheme === "" ? "blank" : scheme}, not GST: PINT A-NZ invoices carry GST only`;
-      if (row !== null && Number(row[1]) <= (doc.taxes ?? []).length) {
-        // In a printed row's tax category.
-        const n = Number(row[1]);
-        out.push(
-          notGstEntry(
-            "aligned-ibrp-047-aunz",
-            [pointer, `/taxes/${n - 1}`],
-            `Tax breakdown ${n}'s kept tax scheme ${tail}`,
-          ),
-        );
-      } else if (inTaxTotal) {
-        out.push(notGstEntry("aligned-ibrp-047-aunz", [pointer], `A kept tax subtotal ${tail}`));
-      } else if (line !== null) {
+    const isA = (local: string) => el.ns === NS.cac && el.local === local;
+    const lineStep = `/${root}/cac:${root}Line\\[(\\d+)\\]`;
+    const lineAt = (re: string) => new RegExp(`^${lineStep}${re}$`).exec(path);
+    const acAt = (re: string) =>
+      new RegExp(`^/${root}/cac:AllowanceCharge\\[(\\d+)\\]${re}$`).exec(path);
+
+    if (/\/cac:(?:Withholding)?TaxTotal\[\d+\]/.test(path)) {
+      // Every scheme in it, of a subtotal's category or its own.
+      const schemes: (string | null)[] = [];
+      const visit = (node: XmlElement) => {
+        if (node.ns === NS.cac && node.local === "TaxScheme") {
+          schemes.push(schemeIdOf(node));
+          return;
+        }
+        for (const c of node.children) if (c.kind === "element") visit(c);
+      };
+      visit(el);
+      const row = new RegExp(`^/${root}/cac:TaxTotal\\[1\\]/cac:TaxSubtotal\\[(\\d+)\\]/`).exec(
+        path,
+      );
+      for (const id of new Set(schemes)) {
+        if (id === "GST") continue;
+        if (row !== null && inRange(Number(row[1]), (doc.taxes ?? []).length)) {
+          const n = Number(row[1]);
+          out.push(
+            notGstEntry(
+              "aligned-ibrp-047-aunz",
+              [pointer, `/taxes/${n - 1}`],
+              `Tax breakdown ${n}'s kept tax scheme ${schemeText(id)}, ${tail}`,
+            ),
+          );
+        } else
+          out.push(
+            notGstEntry(
+              "aligned-ibrp-047-aunz",
+              [pointer],
+              `A kept tax subtotal${id === null ? "'s scheme" : ""} ${schemeText(id)}, ${tail}`,
+            ),
+          );
+      }
+      return;
+    }
+
+    // A scheme kept inside an item's own category.
+    if (isA("TaxScheme")) {
+      const id = schemeIdOf(el);
+      if (id === "GST") return;
+      const line = lineAt(
+        "/cac:Item\\[1\\]/cac:ClassifiedTaxCategory\\[1\\]/cac:TaxScheme\\[\\d+\\]",
+      );
+      if (line !== null && inRange(Number(line[1]), lines)) {
         const n = Number(line[1]);
         out.push(
           notGstEntry(
             "aligned-ibrp-050-aunz",
             [pointer, `/lines/${n - 1}/tax`],
-            `Line ${n}'s kept tax scheme ${tail}`,
-          ),
-        );
-      } else if (ac !== null) {
-        // Inside a document allowance or charge given, or a whole one kept.
-        const n = Number(ac[1]);
-        const given = ac[2] === undefined ? undefined : doc.allowances_charges?.[n - 1]?.kind;
-        const indicator = el.children.find(
-          (c): c is XmlElement =>
-            c.kind === "element" && c.ns === NS.cbc && c.local === "ChargeIndicator",
-        );
-        const charge =
-          given !== undefined
-            ? given === "charge"
-            : indicator !== undefined && textOf(indicator).trim() === "true";
-        out.push(
-          notGstEntry(
-            charge ? "aligned-ibrp-037-aunz" : "aligned-ibrp-032-aunz",
-            given === undefined ? [pointer] : [pointer, `/allowances_charges/${n - 1}/tax`],
-            `Document ${charge ? "charge" : "allowance"} ${n}'s kept tax scheme ${tail}`,
+            `Line ${n}'s kept tax scheme ${schemeText(id)}, ${tail}`,
           ),
         );
       }
+      const ac = acAt("/cac:TaxCategory\\[1\\]/cac:TaxScheme\\[\\d+\\]");
+      if (ac !== null && inRange(Number(ac[1]), acs.length)) {
+        const n = Number(ac[1]);
+        const charge = acs[n - 1]?.kind === "charge";
+        out.push(
+          notGstEntry(
+            charge ? "aligned-ibrp-037-aunz" : "aligned-ibrp-032-aunz",
+            [pointer, `/allowances_charges/${n - 1}/tax`],
+            `Document ${charge ? "charge" : "allowance"} ${n}'s kept tax scheme ${schemeText(id)}, ${tail}`,
+          ),
+        );
+      }
+      return;
+    }
+
+    // A second category kept on a line: aligned-ibrp-059 allows one.
+    if (isA("ClassifiedTaxCategory")) {
+      const line = lineAt("/cac:Item\\[1\\]/cac:ClassifiedTaxCategory\\[\\d+\\]");
+      if (line === null) return;
+      const n = Number(line[1]);
+      out.push({
+        rule: "aligned-ibrp-059",
+        reason: "invalid_value",
+        kind: "structural",
+        pointers: inRange(n, lines) ? [pointer, `/lines/${n - 1}/tax`] : [pointer],
+        message: `Line ${n} would have a second tax category, kept as received: PINT A-NZ allows one`,
+      });
+      return;
+    }
+
+    // A whole line kept.
+    if ((isA("InvoiceLine") || isA("CreditNoteLine")) && lineAt("") !== null) {
+      const n = Number(lineAt("")?.[1]);
+      const categories = childrenNamed(
+        childrenNamed(el, NS.cac, "Item")[0],
+        NS.cac,
+        "ClassifiedTaxCategory",
+      );
+      if (categories.length > 0 && !categories.some(inGst)) {
+        const [first] = childrenNamed(categories[0], NS.cac, "TaxScheme");
+        out.push(
+          notGstEntry(
+            "aligned-ibrp-050-aunz",
+            [pointer],
+            `Kept line ${n}'s tax scheme ${schemeText(first === undefined ? null : schemeIdOf(first))}, ${tail}`,
+          ),
+        );
+      }
+      if (categories.length > 1)
+        out.push({
+          rule: "aligned-ibrp-059",
+          reason: "invalid_value",
+          kind: "structural",
+          pointers: [pointer],
+          message: `Kept line ${n} has ${categories.length} tax categories: PINT A-NZ allows one`,
+        });
+      return;
+    }
+
+    // A whole document allowance or charge kept: its own ChargeIndicator, an
+    // xs:boolean, says which.
+    if (isA("AllowanceCharge") && acAt("") !== null) {
+      const n = Number(acAt("")?.[1]);
+      const categories = childrenNamed(el, NS.cac, "TaxCategory");
+      if (categories.length === 0 || categories.some(inGst)) return;
+      const [indicator] = childrenNamed(el, NS.cbc, "ChargeIndicator");
+      const flag = indicator === undefined ? "" : xmlTrim(textOf(indicator));
+      const charge = flag === "true" || flag === "1";
+      // Not an xs:boolean: the schema fails first, and no tax rule is named.
+      if (!charge && flag !== "false" && flag !== "0") return;
+      const [first] = childrenNamed(categories[0], NS.cac, "TaxScheme");
+      out.push(
+        notGstEntry(
+          charge ? "aligned-ibrp-037-aunz" : "aligned-ibrp-032-aunz",
+          [pointer],
+          `Kept document ${charge ? "charge" : "allowance"} ${n}'s tax scheme ${schemeText(first === undefined ? null : schemeIdOf(first))}, ${tail}`,
+        ),
+      );
     }
   });
   return out;

@@ -336,6 +336,38 @@ const POSITIONS: Position[] = [
   { at: "/taxes/0", bad: [], badFrom: withKey("percent", "10"), good: (o) => [o] },
   { at: "/lines/0", bad: [], badFrom: withKey("item", { name: "x" }), good: (o) => [o] },
   { at: "/totals", bad: [], badFrom: withKey("prices_include_tax", true), good: (o) => [o] },
+  // A base quantity: one that can't be read, or isn't above zero, leaves the line's
+  // price and net unchecked. The price, 200.00 for 2, holds only with the base quantity.
+  {
+    at: "/lines/0",
+    bad: [],
+    badFrom: (o) =>
+      ["abc", "a\u0001b", 5, "0", "-1", ""].map((value) => ({
+        ...(o as object),
+        unit_price: "200.00",
+        base_quantity: { value },
+      })),
+    good: (o) => [
+      { ...(o as object), unit_price: "200.00", base_quantity: { value: "2" } },
+      { ...(o as object), unit_price: "200.00", base_quantity: { value: "2", unit_code: "EA" } },
+    ],
+  },
+  // The O code as a PINT category: used by the O charge fault, else unused.
+  {
+    at: "/tax_codes/2",
+    bad: [],
+    badFrom: () =>
+      ["K", "o", "O\u00a0", "", 5].map((pint_category) => ({
+        id: "O",
+        category: "other",
+        pint_category,
+      })),
+    good: (o) => [
+      o,
+      { id: "O", category: "other", pint_category: "O" },
+      { id: "O", category: "other", pint_category: " O\t" },
+    ],
+  },
   ...FIGURES.map((at) => ({
     at,
     // A quantity, price or percent has no decimals limit: 1.234 is a good one.

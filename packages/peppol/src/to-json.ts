@@ -478,6 +478,15 @@ export function toJson(xml: string | Uint8Array, options: ToJsonOptions = {}): T
     const standard = r.one(r.one(item, cac("StandardItemIdentification")), cbc("ID"));
     const standardValue = r.value(standard);
     const standardScheme = standardValue === undefined ? undefined : r.attr(standard, "schemeID");
+    // aligned-ibrp-059: a line has one tax category. The others are kept as received.
+    const categories = r.all(item, cac("ClassifiedTaxCategory")).length;
+    if (categories > 1)
+      warn(
+        "W_TAX_CATEGORY",
+        `Line ${index + 1} has ${categories} tax categories: the GST one is read, the others kept as received`,
+        `/lines/${index}/tax`,
+        "aligned-ibrp-059",
+      );
     return tidy<Line>({
       id: r.get(el, cbc("ID")),
       name: r.get(item, cbc("Name")) as string,
@@ -506,7 +515,7 @@ export function toJson(xml: string | Uint8Array, options: ToJsonOptions = {}): T
         codes,
         readTax(
           r,
-          r.one(item, cac("ClassifiedTaxCategory")),
+          taxCategoryOf(r, item, cac("ClassifiedTaxCategory")),
           `/lines/${index}/tax`,
           warn,
           (scheme, kept) => {
@@ -530,7 +539,7 @@ export function toJson(xml: string | Uint8Array, options: ToJsonOptions = {}): T
       const base = lineAllowanceChargeOf(r, el, money, warn);
       const raw = readTax(
         r,
-        r.one(el, cac("TaxCategory")),
+        taxCategoryOf(r, el, cac("TaxCategory")),
         `/allowances_charges/${index}/tax`,
         warn,
         (scheme, kept) => {
@@ -736,16 +745,25 @@ export function toJson(xml: string | Uint8Array, options: ToJsonOptions = {}): T
 
   const describe = (el: XmlElement) => {
     const category = r.one(el, cac("TaxCategory"));
-    const schemeEl = r.one(r.one(category, cac("TaxScheme")), cbc("ID"));
-    const scheme = schemeEl === undefined ? undefined : textOf(schemeEl).trim();
-    const code = textOf(r.one(category, cbc("ID")) ?? el).trim();
+    const schemeEl = r.one(category, cac("TaxScheme"));
+    const schemeId = r.one(schemeEl, cbc("ID"));
+    const scheme = schemeId === undefined ? undefined : xmlTrim(textOf(schemeId));
+    const code = xmlTrim(textOf(r.one(category, cbc("ID")) ?? el));
     const amount = textOf(r.one(el, cbc("TaxAmount")) ?? el).trim();
+    const named =
+      schemeEl === undefined
+        ? "A tax subtotal"
+        : scheme === undefined
+          ? "A tax subtotal in a scheme with no ID"
+          : scheme === ""
+            ? "A blank-scheme subtotal"
+            : `A ${scheme} subtotal`;
     return {
       // aligned-ibrp-047-aunz: each tax breakdown's scheme is GST.
-      ...(schemeEl !== undefined && !isGstScheme(textOf(schemeEl))
+      ...(schemeEl !== undefined && (scheme === undefined || !isGstScheme(scheme))
         ? { rule: "aligned-ibrp-047-aunz" }
         : {}),
-      what: `A ${scheme === undefined ? "tax" : scheme === "" ? "blank-scheme" : scheme} subtotal${code === "" ? "" : ` in category ${code}`}${amount === "" ? "" : ` of ${amount}`} is not GST`,
+      what: `${named}${code === "" ? "" : ` in category ${code}`}${amount === "" ? "" : ` of ${amount}`} is not GST`,
     };
   };
   for (const { el, index } of notGstRows) {
@@ -808,11 +826,13 @@ function isGstSubtotal(st: XmlElement): boolean {
       (c): c is XmlElement => c.kind === "element" && c.ns === ns && c.local === local,
     );
   const category = child(st, NS.cac, "TaxCategory");
-  const scheme = child(child(category, NS.cac, "TaxScheme"), NS.cbc, "ID");
+  const schemeEl = child(category, NS.cac, "TaxScheme");
+  const scheme = child(schemeEl, NS.cbc, "ID");
   const code = child(category, NS.cbc, "ID");
-  const codeText = code === undefined ? "" : textOf(code).trim();
+  const codeText = code === undefined ? "" : xmlTrim(textOf(code));
+  // No TaxScheme is read as GST; one with no ID isn't GST.
   return (
-    (scheme === undefined || isGstScheme(textOf(scheme))) &&
+    (schemeEl === undefined || (scheme !== undefined && isGstScheme(textOf(scheme)))) &&
     (codeText === "" || GST_CATEGORIES.has(codeText))
   );
 }
@@ -980,9 +1000,34 @@ interface RawTax {
 
 type Warn = (code: string, detail: string, pointer?: string) => void;
 
+/** Outer XML whitespace (space, tab, CR, LF) trimmed, as the validator's normalize-space does at the ends. */
+function xmlTrim(text: string): string {
+  return text.replace(/^[ \t\n\r]+|[ \t\n\r]+$/g, "");
+}
+
 /** Whether a TaxScheme ID is GST as PINT A-NZ reads it: outer XML whitespace and case aside. */
 function isGstScheme(text: string): boolean {
-  return text.replace(/^[ \t\n\r]+|[ \t\n\r]+$/g, "").toUpperCase() === "GST";
+  return xmlTrim(text).toUpperCase() === "GST";
+}
+
+/** Whether a tax category's TaxScheme has an ID that is GST. */
+function hasGstScheme(r: Reader, category: XmlElement): boolean {
+  const id = r.one(r.one(category, cac("TaxScheme")), cbc("ID"));
+  return id !== undefined && isGstScheme(textOf(id));
+}
+
+/**
+ * The tax category to read among an item's: the first in GST, else the first.
+ * PINT A-NZ's rules ask for one in GST (aligned-ibrp-050-aunz, -032-aunz,
+ * -037-aunz), so another beside it is kept as received.
+ */
+function taxCategoryOf(
+  r: Reader,
+  parent: XmlElement | undefined,
+  step: Step,
+): XmlElement | undefined {
+  const all = r.all(parent, step);
+  return all.find((c) => hasGstScheme(r, c)) ?? all[0];
 }
 
 /**
@@ -1001,19 +1046,26 @@ function readTax(
 ): RawTax | undefined {
   if (el === undefined) return undefined;
   const idEl = r.one(el, cbc("ID"));
-  if (idEl === undefined || textOf(idEl).trim() === "") {
+  if (idEl === undefined || xmlTrim(textOf(idEl)) === "") {
     warn("W_TAX_CATEGORY", "A tax category has no category id; kept as printed", pointer);
     return undefined;
   }
-  const category = r.value(idEl) as string;
+  // Trimmed of XML whitespace only, as the validator reads it: "S" and a no-break
+  // space isn't S.
+  r.value(idEl);
+  const category = xmlTrim(textOf(idEl));
   const percent = category === "O" ? undefined : r.get(el, cbc("Percent"));
   const schemeEl = r.one(el, cac("TaxScheme"));
-  const schemeId = r.one(schemeEl, cbc("ID"));
-  if (schemeEl !== undefined && schemeId !== undefined) {
-    // Trimmed of XML whitespace only, as the validator reads it.
-    const scheme = textOf(schemeId).replace(/^[ \t\n\r]+|[ \t\n\r]+$/g, "");
-    if (isGstScheme(scheme)) r.value(schemeId);
-    else notGst?.(scheme === "" ? "blank" : scheme, schemeEl);
+  if (schemeEl !== undefined) {
+    const schemeId = r.one(schemeEl, cbc("ID"));
+    const scheme = schemeId === undefined ? undefined : xmlTrim(textOf(schemeId));
+    if (scheme !== undefined && isGstScheme(scheme)) r.value(schemeId);
+    // A scheme with no ID fails the same rules as a blank one.
+    else
+      notGst?.(
+        scheme === undefined ? "in a scheme with no ID" : scheme === "" ? "blank" : scheme,
+        schemeEl,
+      );
   }
   return percent === undefined ? { category } : { category, percent };
 }

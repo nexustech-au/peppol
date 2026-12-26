@@ -115,16 +115,21 @@ describe("base quantity as {value, unit, unit_code}", () => {
     ]);
   });
 
-  test("a kept base quantity that fails ibr-087 is refused on the way back", () => {
-    for (const base of ["0", "-1", "lots"]) {
+  test("a kept base quantity PINT can't hold is refused on the way back: ibr-087, or ibt-149 where the schema fails first", () => {
+    for (const [base, rule, must] of [
+      ["0", "ibr-087", "above zero"],
+      ["-1", "ibr-087", "above zero"],
+      ["lots", "ibt-149", "a decimal"],
+      ["1e2", "ibt-149", "a decimal"],
+    ] as const) {
       const { document: doc } = toJson(withBase(base));
       expect(doc.lines?.[0]).not.toHaveProperty("base_quantity");
       expect(refused(doc).refusals).toContainEqual({
-        rule: "ibr-087",
+        rule,
         reason: "invalid_value",
         kind: "structural",
         pointers: ["/lines/0", "/ext/org.peppol/unmapped/0"],
-        message: `Line 1's kept base quantity (ibt-149) is "${base}"; it must be a decimal above zero`,
+        message: `Line 1's kept base quantity (ibt-149) is "${base}"; it must be ${must}`,
       });
     }
     // On a credit note line too.
@@ -145,6 +150,23 @@ describe("base quantity as {value, unit, unit_code}", () => {
         pointers: ["/lines/0", "/ext/org.peppol/unmapped/0"],
       }),
     );
+    // On a line the input doesn't have, or line 0: not refused at a line that isn't there.
+    for (const n of [0, 9]) {
+      const doc = toJson(withBase("100")).document;
+      doc.ext = {
+        "org.peppol": {
+          unmapped: [
+            {
+              path: `/Invoice/cac:InvoiceLine[${n}]/cac:Price[1]/cbc:BaseQuantity[1]`,
+              xml: '<cbc:BaseQuantity xmlns:cbc="urn:oasis:names:specification:ubl:schema:xsd:CommonBasicComponents-2" unitCode="EA">0</cbc:BaseQuantity>',
+            },
+          ],
+        },
+      };
+      const out = toUbl(doc, TARGET);
+      if (!out.ok) throw new Error(JSON.stringify(out.refusals));
+      expect(out.report.warnings.map((w) => w.code)).toEqual(["W_UNMAPPED_NOT_PLACED"]);
+    }
   });
 
   test("a kept fragment that isn't a base quantity, or holds a valid one, isn't refused for it", () => {
@@ -216,6 +238,18 @@ describe("taxes other than GST are refused (tax_not_gst)", () => {
       '<cac:TaxTotal><cbc:TaxAmount currencyID="NZD">19.50</cbc:TaxAmount></cac:TaxTotal><cac:LegalMonetaryTotal>',
     );
     expect(toUbl(toJson(taxCurrency).document, TARGET).ok).toBe(true);
+  });
+
+  test("a subtotal with no tax scheme, in a category PINT A-NZ doesn't use, is named by its category", () => {
+    const xml = edit(
+      INVOICE.replace(/<cbc:ID>S<\/cbc:ID>/g, "<cbc:ID>K</cbc:ID>"),
+      /(<cac:TaxSubtotal>[\s\S]*?)<cac:TaxScheme>[\s\S]*?<\/cac:TaxScheme>/,
+      "$1",
+    );
+    const { report } = toJson(xml);
+    expect(report.warnings.filter((w) => w.code === "W_TAX_NOT_GST").map((w) => w.detail)).toEqual([
+      "A tax subtotal in category K of 17.99 is not GST: no GST breakdown is printed, so it is read as the tax breakdown",
+    ]);
   });
 
   test("a WET withholding tax total toJson kept is refused", () => {
@@ -417,78 +451,179 @@ describe("taxes other than GST are refused (tax_not_gst)", () => {
       return toUbl(doc, TARGET);
     };
     const rows = (base.taxes ?? []).length;
-    const cases: { path: string; xml: (id: string) => string; rule?: string; at?: string }[] = [
+    const lines = (base.lines ?? []).length;
+    const acKind = base.allowances_charges?.[0]?.kind;
+    const classified = (id: string) =>
+      category(id).replace(/cac:TaxCategory/g, "cac:ClassifiedTaxCategory");
+    // A whole allowance or charge kept as received: its own ChargeIndicator names the rule.
+    const kept = (indicator: string) => (id: string) =>
+      `<cac:AllowanceCharge ${NS_ATTRS}><cbc:ChargeIndicator>${indicator}</cbc:ChargeIndicator><cbc:Amount currencyID="AUD">0.00</cbc:Amount>${category(id).replace(` ${NS_ATTRS}`, "")}</cac:AllowanceCharge>`;
+    const keptLine = (id: string) =>
+      `<cac:InvoiceLine ${NS_ATTRS}><cbc:ID>9</cbc:ID><cac:Item><cbc:Name>Extra</cbc:Name>${classified(id).replace(` ${NS_ATTRS}`, "")}</cac:Item></cac:InvoiceLine>`;
+    const F = "/ext/org.peppol/unmapped/0";
+    const tns = (rule: string, ...at: string[]) => [
+      `aligned-ibrp-${rule}-aunz`,
+      "tax_not_gst",
+      [F, ...at],
+    ];
+    type Case = {
+      path: string;
+      xml: (id: string) => string;
+      placed: boolean;
+      wet?: unknown[];
+      gst?: unknown[];
+    };
+    const cases: Case[] = [
       // Never written: the output has one TaxTotal, its rows, and no line TaxTotal.
-      { path: "/Invoice/cac:TaxTotal[2]/cac:TaxSubtotal[1]", xml: subtotal },
-      { path: "/Invoice/cac:TaxTotal[1]/cac:TaxSubtotal[9]/cac:TaxCategory[1]", xml: category },
-      { path: "/Invoice/cac:InvoiceLine[9]/cac:TaxTotal[1]", xml: total },
-      { path: "/Invoice/cac:InvoiceLine[1]/cac:TaxTotal[1]/cac:TaxSubtotal[1]", xml: subtotal },
-      { path: "/CreditNote/cac:TaxTotal[1]/cac:TaxSubtotal[2]", xml: subtotal },
-      { path: "/Invoice/cac:TaxTotal[1]/cac:Foo[1]/cac:TaxSubtotal[1]", xml: subtotal },
-      // A withholding tax total's contents on their own: its parent isn't written.
-      { path: "/Invoice/cac:WithholdingTaxTotal[1]/cac:TaxSubtotal[1]", xml: subtotal },
-      { path: "/Invoice/cac:InvoiceLine[9]/cac:Item[1]/cac:ClassifiedTaxCategory[1]", xml: scheme },
-      // Written: refused, under the rule the validator fires there.
-      { path: "/Invoice/cac:TaxTotal[1]/cac:TaxSubtotal[9]", xml: subtotal, rule: "047" },
+      { path: "/Invoice/cac:TaxTotal[2]/cac:TaxSubtotal[1]", xml: subtotal, placed: false },
       {
-        path: "/Invoice/cac:TaxTotal[1]/cac:TaxSubtotal[1]/cac:TaxCategory[1]",
-        xml: scheme,
-        rule: "047",
-        at: "/taxes/0",
+        path: "/Invoice/cac:TaxTotal[1]/cac:TaxSubtotal[9]/cac:TaxCategory[1]",
+        xml: category,
+        placed: false,
       },
-      { path: "/Invoice/cac:TaxTotal[2]", xml: total, rule: "047" },
+      { path: "/Invoice/cac:InvoiceLine[9]/cac:TaxTotal[1]", xml: total, placed: false },
+      {
+        path: "/Invoice/cac:InvoiceLine[1]/cac:TaxTotal[1]/cac:TaxSubtotal[1]",
+        xml: subtotal,
+        placed: false,
+      },
+      { path: "/CreditNote/cac:TaxTotal[1]/cac:TaxSubtotal[2]", xml: subtotal, placed: false },
+      {
+        path: "/Invoice/cac:TaxTotal[1]/cac:Foo[1]/cac:TaxSubtotal[1]",
+        xml: subtotal,
+        placed: false,
+      },
+      // A withholding tax total's contents on their own: its parent isn't written.
+      {
+        path: "/Invoice/cac:WithholdingTaxTotal[1]/cac:TaxSubtotal[1]",
+        xml: subtotal,
+        placed: false,
+      },
+      // No line 9, and no line 0: nothing named at a line the input doesn't have.
+      {
+        path: "/Invoice/cac:InvoiceLine[9]/cac:Item[1]/cac:ClassifiedTaxCategory[1]/cac:TaxScheme[1]",
+        xml: scheme,
+        placed: false,
+      },
+      {
+        path: "/Invoice/cac:InvoiceLine[0]/cac:Item[1]/cac:ClassifiedTaxCategory[1]/cac:TaxScheme[1]",
+        xml: scheme,
+        placed: false,
+      },
+      // Written: refused, under the rule the validator fires there.
+      {
+        path: "/Invoice/cac:TaxTotal[1]/cac:TaxSubtotal[9]",
+        xml: subtotal,
+        placed: true,
+        wet: [tns("047")],
+      },
+      {
+        path: "/Invoice/cac:TaxTotal[1]/cac:TaxSubtotal[1]/cac:TaxCategory[1]/cac:TaxScheme[1]",
+        xml: scheme,
+        placed: true,
+        wet: [tns("047", "/taxes/0")],
+      },
+      { path: "/Invoice/cac:TaxTotal[2]", xml: total, placed: true, wet: [tns("047")] },
       // A whole withholding tax total, as toJson keeps it from received XML.
       {
         path: "/Invoice/cac:WithholdingTaxTotal[1]",
         xml: (id: string) => total(id).replace(/cac:TaxTotal/g, "cac:WithholdingTaxTotal"),
-        rule: "047",
-      },
-      { path: "/Invoice/cac:InvoiceLine[1]/cac:TaxTotal[1]", xml: total, rule: "047" },
-      { path: "/Invoice/cac:AllowanceCharge[1]/cac:TaxTotal[1]", xml: total, rule: "047" },
-      {
-        path: "/Invoice/cac:InvoiceLine[2]/cac:Item[1]/cac:ClassifiedTaxCategory[1]",
-        xml: scheme,
-        rule: "050",
-        at: "/lines/1/tax",
+        placed: true,
+        wet: [tns("047")],
       },
       {
-        path: "/Invoice/cac:AllowanceCharge[1]/cac:TaxCategory[1]",
+        path: "/Invoice/cac:InvoiceLine[1]/cac:TaxTotal[1]",
+        xml: total,
+        placed: true,
+        wet: [tns("047")],
+      },
+      {
+        path: "/Invoice/cac:AllowanceCharge[1]/cac:TaxTotal[1]",
+        xml: total,
+        placed: true,
+        wet: [tns("047")],
+      },
+      {
+        path: "/Invoice/cac:InvoiceLine[2]/cac:Item[1]/cac:ClassifiedTaxCategory[1]/cac:TaxScheme[1]",
         xml: scheme,
-        rule: base.allowances_charges?.[0]?.kind === "charge" ? "037" : "032",
-        at: "/allowances_charges/0/tax",
+        placed: true,
+        wet: [tns("050", "/lines/1/tax")],
+      },
+      {
+        path: "/Invoice/cac:AllowanceCharge[1]/cac:TaxCategory[1]/cac:TaxScheme[1]",
+        xml: scheme,
+        placed: true,
+        wet: [tns(acKind === "charge" ? "037" : "032", "/allowances_charges/0/tax")],
+      },
+      // A second category on a line: aligned-ibrp-059 fires, whatever its scheme.
+      ...[1, 2].map((n) => {
+        const second = [["aligned-ibrp-059", "invalid_value", [F, `/lines/${n - 1}/tax`]]];
+        return {
+          path: `/Invoice/cac:InvoiceLine[${n}]/cac:Item[1]/cac:ClassifiedTaxCategory[2]`,
+          xml: classified,
+          placed: true,
+          gst: second,
+          wet: second,
+        };
+      }),
+      // Beside the GST category written, another passes 032 and 037: not refused.
+      { path: "/Invoice/cac:AllowanceCharge[1]/cac:TaxCategory[2]", xml: category, placed: true },
+      // A line's own allowance or charge has no tax rule: not refused.
+      {
+        path: "/Invoice/cac:InvoiceLine[2]/cac:AllowanceCharge[1]/cac:TaxCategory[1]",
+        xml: category,
+        placed: true,
+      },
+      // Whole ones kept: named by their own content, at the fragment only.
+      {
+        path: "/Invoice/cac:AllowanceCharge[9]",
+        xml: kept("true"),
+        placed: true,
+        wet: [tns("037")],
+      },
+      {
+        path: "/Invoice/cac:AllowanceCharge[9]",
+        xml: kept(" 1 "),
+        placed: true,
+        wet: [tns("037")],
+      },
+      {
+        path: "/Invoice/cac:AllowanceCharge[9]",
+        xml: kept("false"),
+        placed: true,
+        wet: [tns("032")],
+      },
+      { path: "/Invoice/cac:AllowanceCharge[9]", xml: kept("0"), placed: true, wet: [tns("032")] },
+      { path: "/Invoice/cac:InvoiceLine[9]", xml: keptLine, placed: true, wet: [tns("050")] },
+      // A whole line kept with two categories: 059, and 050 when neither is GST.
+      {
+        path: "/Invoice/cac:InvoiceLine[9]",
+        xml: (id: string) =>
+          keptLine(id).replace(
+            "</cac:ClassifiedTaxCategory>",
+            `</cac:ClassifiedTaxCategory>${classified(id).replace(` ${NS_ATTRS}`, "")}`,
+          ),
+        placed: true,
+        gst: [["aligned-ibrp-059", "invalid_value", [F]]],
+        wet: [tns("050"), ["aligned-ibrp-059", "invalid_value", [F]]],
       },
     ];
-    // A whole allowance or charge kept as received: its own ChargeIndicator names the rule.
-    const kept = (indicator: string) => (id: string) =>
-      `<cac:AllowanceCharge ${NS_ATTRS}><cbc:ChargeIndicator>${indicator}</cbc:ChargeIndicator><cbc:Amount currencyID="AUD">0.00</cbc:Amount>${category(id).replace(` ${NS_ATTRS}`, "")}</cac:AllowanceCharge>`;
-    cases.push(
-      { path: "/Invoice/cac:AllowanceCharge[9]", xml: kept("true"), rule: "037" },
-      { path: "/Invoice/cac:AllowanceCharge[9]", xml: kept("false"), rule: "032" },
-    );
     expect(rows).toBeLessThan(9);
-    for (const { path, xml, rule, at } of cases) {
-      // With GST, the fragment is placed exactly when it's written.
-      const gst = withFragment(path, xml("GST"));
-      if (!gst.ok) throw new Error(`${path}: ${JSON.stringify(gst.refusals)}`);
-      const notPlaced = gst.report.warnings.some((w) => w.code === "W_UNMAPPED_NOT_PLACED");
-      expect([path, notPlaced]).toEqual([path, rule === undefined]);
-      // With WET: refused exactly when written; otherwise it converts, with the not-placed warning.
-      const wet = withFragment(path, xml("WET"));
-      expect([path, wet.ok ? [] : wet.refusals.map((r) => [r.rule, r.reason, r.pointers])]).toEqual(
-        [
-          path,
-          rule === undefined
-            ? []
-            : [
-                [
-                  `aligned-ibrp-${rule}-aunz`,
-                  "tax_not_gst",
-                  ["/ext/org.peppol/unmapped/0", ...(at === undefined ? [] : [at])],
-                ],
-              ],
-        ],
-      );
+    expect(lines).toBeLessThan(9);
+    expect(lines).toBeGreaterThan(1);
+    const refusals = (out: ReturnType<typeof toUbl>) =>
+      out.ok ? [] : out.refusals.map((r) => [r.rule, r.reason, r.pointers]);
+    for (const { path, xml, placed, wet = [], gst = [] } of cases) {
+      const withGst = withFragment(path, xml("GST"));
+      expect([path, refusals(withGst)] as unknown[]).toEqual([path, gst]);
+      if (withGst.ok) {
+        const notPlaced = withGst.report.warnings.some((w) => w.code === "W_UNMAPPED_NOT_PLACED");
+        expect([path, notPlaced]).toEqual([path, !placed]);
+      }
+      expect([path, refusals(withFragment(path, xml("WET")))] as unknown[]).toEqual([path, wet]);
     }
+    // A ChargeIndicator that isn't an xs:boolean fails the schema first: no tax rule is named.
+    expect(withFragment("/Invoice/cac:AllowanceCharge[9]", kept("TRUE")("WET")).ok).toBe(true);
     // A written path whose XML can't be read isn't refused for its scheme: placing it warns.
     const broken = withFragment(
       "/Invoice/cac:TaxTotal[1]/cac:TaxSubtotal[2]",

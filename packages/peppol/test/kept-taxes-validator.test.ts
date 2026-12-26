@@ -1,0 +1,251 @@
+/**
+ * Received UBL with a tax scheme or category PINT A-NZ can't hold, read with
+ * toJson and written back with toUbl, against the validator. For each case,
+ * the rules toUbl refuses with must be the ones the validator fires on the
+ * received UBL; where it fires none, toUbl writes it back and the output
+ * passes. Rules: aligned-ibrp-050-aunz, -059, -032-aunz, -037-aunz, -047-aunz,
+ * aligned-ibrp-cl-01-aunz and ibr-087, with ibt-149 for a base quantity the
+ * schema refuses first.
+ */
+import { describe, expect, setDefaultTimeout, test } from "bun:test";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { toJson } from "../src/to-json";
+import { type ToUblResult, toUbl } from "../src/to-ubl";
+import { HAVE_ARTEFACTS, VECTORS } from "./helpers";
+
+setDefaultTimeout(120_000);
+
+const REPO = new URL("../../../", import.meta.url).pathname;
+const VALIDATOR = join(REPO, "target/release/peppol-validate");
+const READY = existsSync(VALIDATOR) && HAVE_ARTEFACTS;
+const TARGETS = ["pint-aunz@1.1.3", "pint-aunz@1.1.4"] as const;
+const RULES = new Set([
+  "aligned-ibrp-050-aunz",
+  "aligned-ibrp-059",
+  "aligned-ibrp-032-aunz",
+  "aligned-ibrp-037-aunz",
+  "aligned-ibrp-047-aunz",
+  "aligned-ibrp-cl-01-aunz",
+  "ibr-087",
+]);
+
+function written(name: string): string {
+  const v = JSON.parse(readFileSync(new URL(`converter/${name}.json`, VECTORS), "utf8"));
+  return (toUbl(v.document, v.options) as ToUblResult).xml;
+}
+
+/** The validator's result: the rules of interest it fires, and whether the schema failed. */
+function validate(xml: string, target: string): { fired: string[]; schema: boolean; ok: boolean } {
+  const tmp = mkdtempSync(join(tmpdir(), "peppol-kept-taxes-"));
+  try {
+    const file = join(tmp, "case.xml");
+    writeFileSync(file, xml);
+    const run = Bun.spawnSync([
+      VALIDATOR,
+      "--artefacts",
+      join(REPO, "artefacts/cache"),
+      "--target",
+      target,
+      file,
+    ]);
+    const [report] = JSON.parse(run.stdout.toString()) as {
+      result: {
+        steps?: { name?: string; failed?: { rule: string; flag?: string }[]; errors?: unknown[] }[];
+      };
+    }[];
+    const steps = report?.result.steps ?? [];
+    const failed = steps.flatMap((s) => (s.failed ?? []).filter((f) => f.flag === "fatal"));
+    const schema = steps.some((s) => (s.errors ?? []).length > 0);
+    return {
+      fired: [...new Set(failed.map((f) => f.rule).filter((r) => RULES.has(r)))].sort(),
+      schema,
+      ok: failed.length === 0 && !schema,
+    };
+  } finally {
+    rmSync(tmp, { recursive: true, force: true });
+  }
+}
+
+function edit(xml: string, from: string | RegExp, to: string): string {
+  const out = xml.replace(from, to);
+  if (out === xml) throw new Error(`edit: ${String(from)} not found`);
+  return out;
+}
+
+const PAYMENT = written("payment");
+const ACS = written("allowances-charges");
+const vat = (scheme: string) => `<cac:TaxScheme><cbc:ID>${scheme}</cbc:ID></cac:TaxScheme>`;
+const category = (local: string, scheme: string) =>
+  `<cac:${local}><cbc:ID>S</cbc:ID><cbc:Percent>10</cbc:Percent>${scheme}</cac:${local}>`;
+/** The `n`th (from 0) document allowance or charge, edited. */
+const docAc = (n: number, change: (ac: string) => string) => {
+  let i = -1;
+  const body = ACS.slice(0, ACS.indexOf("<cac:InvoiceLine>"));
+  const rest = ACS.slice(body.length);
+  return (
+    body.replace(/<cac:AllowanceCharge>[\s\S]*?<\/cac:AllowanceCharge>/g, (ac) =>
+      ++i === n ? change(ac) : ac,
+    ) + rest
+  );
+};
+const indicatorOf = (n: number) =>
+  /<cbc:ChargeIndicator>(\w+)</.exec(
+    ACS.slice(0, ACS.indexOf("<cac:InvoiceLine>")).match(
+      /<cac:AllowanceCharge>[\s\S]*?<\/cac:AllowanceCharge>/g,
+    )?.[n] ?? "",
+  )?.[1];
+const charge = [0, 1, 2].find((n) => indicatorOf(n) === "true") as number;
+const allowance = [0, 1, 2].find((n) => indicatorOf(n) === "false") as number;
+const lineScheme = (xml: string, scheme: string) =>
+  edit(
+    xml,
+    /(<cac:ClassifiedTaxCategory>[\s\S]*?)<cac:TaxScheme>[\s\S]*?<\/cac:TaxScheme>/,
+    `$1${scheme}`,
+  );
+const rowScheme = (scheme: string) =>
+  edit(
+    PAYMENT,
+    /(<cac:TaxSubtotal>[\s\S]*?)<cac:TaxScheme>[\s\S]*?<\/cac:TaxScheme>/,
+    `$1${scheme}`,
+  );
+const acScheme = (n: number, scheme: string) =>
+  docAc(n, (ac) => ac.replace(/<cac:TaxScheme>[\s\S]*?<\/cac:TaxScheme>/, scheme));
+const withBase = (base: string) =>
+  edit(
+    edit(PAYMENT, ">89.95</cbc:PriceAmount>", ">8995</cbc:PriceAmount>"),
+    "</cbc:PriceAmount>",
+    `</cbc:PriceAmount><cbc:BaseQuantity unitCode="EA">${base}</cbc:BaseQuantity>`,
+  );
+
+const NO_ID = ["<cac:TaxScheme/>", "<cac:TaxScheme><cbc:Name>GST</cbc:Name></cac:TaxScheme>"];
+const cases: [string, string][] = [
+  // Another category beside the GST one: 032 and 037 pass, so it's written back.
+  ...(["charge", "allowance"] as const).flatMap((kind): [string, string][] => {
+    const n = kind === "charge" ? charge : allowance;
+    return [
+      [
+        `a document ${kind} with a VAT category after its GST one`,
+        docAc(n, (ac) =>
+          ac.replace(
+            "</cac:TaxCategory>",
+            `</cac:TaxCategory>${category("TaxCategory", vat("VAT"))}`,
+          ),
+        ),
+      ],
+      [
+        `a document ${kind} with a VAT category before its GST one`,
+        docAc(n, (ac) =>
+          ac.replace(
+            "<cac:TaxCategory>",
+            `${category("TaxCategory", vat("VAT"))}<cac:TaxCategory>`,
+          ),
+        ),
+      ],
+      [`a document ${kind} in VAT`, acScheme(n, vat("VAT"))],
+      [`a document ${kind} in a blank scheme`, acScheme(n, vat(" "))],
+      ...NO_ID.map((s, k): [string, string] => [
+        `a document ${kind} in a scheme with no ID (${k})`,
+        acScheme(n, s),
+      ]),
+    ];
+  }),
+  // A line's own allowance or charge in VAT: no rule looks there.
+  [
+    "a line's own allowance in VAT",
+    edit(
+      ACS,
+      /(<cac:InvoiceLine>[\s\S]*?<cbc:Amount currencyID="AUD">[^<]*<\/cbc:Amount>)/,
+      `$1${category("TaxCategory", vat("VAT"))}`,
+    ),
+  ],
+  // Lines.
+  ["a line in VAT", lineScheme(PAYMENT, vat("VAT"))],
+  ["a line in a blank scheme", lineScheme(PAYMENT, vat(""))],
+  ...NO_ID.map((s, k): [string, string] => [
+    `a line in a scheme with no ID (${k})`,
+    lineScheme(PAYMENT, s),
+  ]),
+  [
+    "a line with a second category, in VAT",
+    edit(
+      PAYMENT,
+      "</cac:ClassifiedTaxCategory>",
+      `</cac:ClassifiedTaxCategory>${category("ClassifiedTaxCategory", vat("VAT"))}`,
+    ),
+  ],
+  [
+    "a line with a second category, in GST",
+    edit(
+      PAYMENT,
+      "</cac:ClassifiedTaxCategory>",
+      `</cac:ClassifiedTaxCategory>${category("ClassifiedTaxCategory", vat("GST"))}`,
+    ),
+  ],
+  [
+    "a line with a VAT category before its GST one",
+    edit(
+      PAYMENT,
+      "<cac:ClassifiedTaxCategory>",
+      `${category("ClassifiedTaxCategory", vat("VAT"))}<cac:ClassifiedTaxCategory>`,
+    ),
+  ],
+  // Breakdown rows.
+  ["a row in VAT", rowScheme(vat("VAT"))],
+  ["a row in a blank scheme", rowScheme(vat(""))],
+  ...NO_ID.map((s, k): [string, string] => [`a row in a scheme with no ID (${k})`, rowScheme(s)]),
+  // Categories PINT A-NZ doesn't use.
+  ["a line and row in category K", PAYMENT.replace(/<cbc:ID>S<\/cbc:ID>/g, "<cbc:ID>K</cbc:ID>")],
+  [
+    "a line and row in S followed by a no-break space",
+    PAYMENT.replace(/<cbc:ID>S<\/cbc:ID>/g, "<cbc:ID>S\u00a0</cbc:ID>"),
+  ],
+  // Base quantities.
+  ["a base quantity of 0", withBase("0")],
+  ["a base quantity of -1", withBase("-1")],
+];
+
+describe.skipIf(!READY)(
+  "kept taxes: toUbl refuses what the validator fires on the received UBL",
+  () => {
+    test("the cases are what they say: the base documents pass", () => {
+      for (const target of TARGETS) {
+        expect(validate(PAYMENT, target).ok).toBe(true);
+        expect(validate(ACS, target).ok).toBe(true);
+      }
+      expect([charge, allowance].every((n) => n !== undefined)).toBe(true);
+    });
+
+    test.each(cases)("%s", (_name, xml) => {
+      const { document } = toJson(xml);
+      const out = toUbl(document, { target: "pint-aunz@1.1.4" });
+      for (const target of TARGETS) {
+        const source = validate(xml, target);
+        if (source.fired.length === 0) {
+          // Nothing fires: it's written back, and the output passes.
+          if (!out.ok) throw new Error(`${target}: ${JSON.stringify(out.refusals)}`);
+          expect({ target, ok: validate(out.xml, target).ok }).toEqual({ target, ok: true });
+        } else {
+          if (out.ok) throw new Error(`${target}: expected ${source.fired.join(", ")}`);
+          const named = [...new Set(out.refusals.map((r) => r.rule).filter((r) => RULES.has(r)))];
+          expect({ target, named: named.sort() }).toEqual({ target, named: source.fired });
+        }
+      }
+    });
+
+    test("a base quantity that isn't a decimal fails the schema first: refused as ibt-149", () => {
+      for (const base of ["lots", "1e2"]) {
+        const xml = withBase(base);
+        for (const target of TARGETS)
+          expect({ base, target, ...validate(xml, target) }).toMatchObject({
+            schema: true,
+            ok: false,
+          });
+        const out = toUbl(toJson(xml).document, { target: "pint-aunz@1.1.4" });
+        if (out.ok) throw new Error("expected a refusal");
+        expect(out.refusals.map((r) => r.rule)).toEqual(["ibt-149"]);
+      }
+    });
+  },
+);
