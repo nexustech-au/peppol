@@ -441,6 +441,61 @@ describe("refusals: every reason at once, no partial output", () => {
     expect(r.refusals[0]?.pointers).toEqual(["/notes/0"]);
   });
 
+  test("each item figure is a decimal string with the currency's decimals, or it is refused", () => {
+    const S = { category: "GST", rate: "standard", percent: "10" };
+    const totals = { net: "100.00", tax: "10.00", total: "110.00", due: "110.00" };
+    const oneLine = (line: object) =>
+      doc("payment", (d) => {
+        d.lines = [{ description: "Item", quantity: "1", ...line } as never];
+        delete d.taxes;
+        delete d.allowances_charges;
+        d.totals = totals;
+      });
+    const charged = (ac: object) =>
+      doc("payment", (d) => {
+        d.lines = [{ description: "Item", quantity: "1", net: "100.00", tax: S } as never];
+        delete d.taxes;
+        d.allowances_charges = [{ kind: "charge", reason: "Freight", ...ac } as never];
+        d.totals = { net: "110.00", tax: "11.00", total: "121.00", due: "121.00" };
+      });
+    const cases: [BookkeeDocument, string, string][] = [
+      [oneLine({ total: "abc", tax: S }), "/lines/0/total", "not_a_decimal"],
+      [oneLine({ net: "100.00", total: "abc", tax: S }), "/lines/0/total", "not_a_decimal"],
+      [
+        oneLine({ net: "100.00", tax: { ...S, amount: "abc" } }),
+        "/lines/0/tax/amount",
+        "not_a_decimal",
+      ],
+      [
+        oneLine({ net: "100.00", tax: { ...S, amount: "10.001" } }),
+        "/lines/0/tax/amount",
+        "too_many_decimals",
+      ],
+      [oneLine({ net: "100.00", total: "110.005", tax: S }), "/lines/0/total", "too_many_decimals"],
+      // A number, not a string: refused, never an exception.
+      [oneLine({ net: "100.00", total: 110, tax: S }), "/lines/0/total", "not_a_decimal"],
+      [
+        oneLine({ net: "100.00", tax: { ...S, amount: 10 } }),
+        "/lines/0/tax/amount",
+        "not_a_decimal",
+      ],
+      [oneLine({ net: 100, tax: S }), "/lines/0/net", "not_a_decimal"],
+      [charged({ total: "abc", tax: S }), "/allowances_charges/0/total", "not_a_decimal"],
+      [
+        charged({ amount: "10.00", tax: { ...S, amount: "1.005" } }),
+        "/allowances_charges/0/tax/amount",
+        "too_many_decimals",
+      ],
+      [charged({ total: 11, tax: S }), "/allowances_charges/0/total", "not_a_decimal"],
+    ];
+    for (const [document, pointer, reason] of cases) {
+      const r = refused(document);
+      expect(r.refusals.map((x) => [x.reason as string, x.pointers])).toEqual([
+        [reason, [pointer]],
+      ]);
+    }
+  });
+
   test("amounts are never rounded: a currency with no decimals", () => {
     const r = refused(doc("payment", (d) => (d.currency = "JPY")));
     expect(r.refusals.every((x) => x.reason === "too_many_decimals")).toBe(true);
@@ -500,6 +555,23 @@ describe("derivations", () => {
     expect(out.xml).toContain('<cbc:EndpointID schemeID="0151">99000000032</cbc:EndpointID>');
     expect(out.xml).toContain('<cbc:CompanyID schemeID="0151">99000000032</cbc:CompanyID>');
     expect(out.report.derived.find((x) => x.ibt === "ibt-049")?.reason).toContain("own ABN");
+    // A printed buyer country that differs from the option's ABN is refused
+    // at the country: the option has no place in the input to point at.
+    const conflict = toUbl(
+      doc("refusal-buyer-address", (x) => {
+        x.buyer = { ...x.buyer, address: { ...x.buyer?.address, country: "NZ" } } as never;
+      }),
+      { ...TARGET, ownAbn: "99 000 000 032" },
+    );
+    expect(conflict.ok).toBe(false);
+    if (!conflict.ok) {
+      expect(refusalsOf(conflict)).toEqual([
+        ["ibt-055", "invalid_value", ["/buyer/address/country"]],
+      ]);
+      expect(conflict.refusals[0]?.message).toBe(
+        "The printed country NZ differs from the ownAbn option's ABN, which is AU",
+      );
+    }
   });
 
   test("a buyer with an NZBN and no ABN gets it as legal registration, and NZ as its country", () => {

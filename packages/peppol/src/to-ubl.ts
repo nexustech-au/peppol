@@ -112,21 +112,21 @@ export type RefusalReason =
   | "too_many_decimals"
   /** A value that must be a decimal string isn't one. */
   | "not_a_decimal"
-  /** A line, allowance or charge has no tax category. */
+  /** A line, allowance or charge has no tax category, or none PINT A-NZ can write. */
   | "missing_tax_category"
   /** A required term is missing and can't be derived. */
   | "missing_term"
   /**
-   * Only the total is known: no "includes GST" statement and no evidence that
-   * the page shows no GST. A layout fault.
+   * No GST total is printed and the lines' nets add up to the total, with a
+   * rate that has GST: the GST is unknown, not none. The caller gives it.
    */
   | "totals_incomplete"
   /** A GST label is on the page but no amount was read beside it. A layout fault. */
   | "gst_amount_unread"
   /**
-   * The GST decision table gives no category, or a GST over two or more
-   * rates, with no breakdown printed, is more than rounding from the rows'
-   * amounts (ibg-23): the caller gives the rows.
+   * A GST over two or more rates that its lines don't fix, with no breakdown
+   * printed, is more than rounding, a cent a rate, from the rows' taxable
+   * amount × rate (ibg-23): the caller gives the rows.
    */
   | "gst_split_unknown"
   /** No buyer name printed and none held for the ABN used. */
@@ -287,11 +287,12 @@ class Builder {
 }
 
 function dec(value: string | undefined): Decimal | undefined {
-  return value === undefined ? undefined : (parseDecimal(value) ?? undefined);
+  return typeof value !== "string" ? undefined : (parseDecimal(value) ?? undefined);
 }
 
 /** An identifier written with a scheme, and the pointer it came from. */
-type Ref = { scheme: string; value: string; pointer: string };
+/** An identifier, and where it is in the input; `option` when it came from an option instead. */
+type Ref = { scheme: string; value: string; pointer: string; option?: string };
 
 const TWO_CENTS: Decimal = { units: 2n, scale: 2 };
 const ONE: Decimal = { units: 1n, scale: 0 };
@@ -565,7 +566,7 @@ export function toUbl(
   const minor = (currency === undefined ? undefined : currencyMinorUnits(currency)) ?? 2;
   const checkMoney = (value: string | undefined, pointer: string) => {
     if (value === undefined) return;
-    if (!isDecimalString(value))
+    if (typeof value !== "string" || !isDecimalString(value))
       refuse("decimal", "not_a_decimal", [pointer], `${value} is not a decimal string`);
     else if (scaleOf(value) > minor) {
       refuse(
@@ -577,7 +578,7 @@ export function toUbl(
     }
   };
   const checkDecimal = (value: string | undefined, pointer: string) => {
-    if (value !== undefined && !isDecimalString(value)) {
+    if (value !== undefined && (typeof value !== "string" || !isDecimalString(value))) {
       refuse("decimal", "not_a_decimal", [pointer], `${value} is not a decimal string`);
     }
   };
@@ -589,6 +590,8 @@ export function toUbl(
   });
   const checkAc = (ac: AllowanceCharge, pointer: string) => {
     checkMoney(ac.amount, `${pointer}/amount`);
+    checkMoney(ac.total, `${pointer}/total`);
+    checkMoney(ac.tax?.amount, `${pointer}/tax/amount`);
     checkMoney(ac.base, `${pointer}/base`);
     checkDecimal(ac.percent, `${pointer}/percent`);
     checkDecimal(ac.tax?.percent, `${pointer}/tax/percent`);
@@ -598,6 +601,8 @@ export function toUbl(
   });
   (doc.lines ?? []).forEach((line, i) => {
     checkMoney(line.net, `/lines/${i}/net`);
+    checkMoney(line.total, `/lines/${i}/total`);
+    checkMoney(line.tax?.amount, `/lines/${i}/tax/amount`);
     checkDecimal(line.quantity, `/lines/${i}/quantity`);
     checkDecimal(line.unit_price, `/lines/${i}/unit_price`);
     checkDecimal(line.base_quantity, `/lines/${i}/base_quantity`);
@@ -869,9 +874,10 @@ export function toUbl(
     (s, g) => (g.fixed === undefined ? s : add(s, g.fixed)),
     ZERO_CENTS,
   );
-  if (acs.some((ac) => ac.kind === "allowance") && t.allowances === undefined)
+  // With an amount that isn't a decimal, the sums wait on it: refused there.
+  if (decimalsOk && acs.some((ac) => ac.kind === "allowance") && t.allowances === undefined)
     missing("ibt-107", "/totals/allowances", "The sum of allowances");
-  if (acs.some((ac) => ac.kind === "charge") && t.charges === undefined)
+  if (decimalsOk && acs.some((ac) => ac.kind === "charge") && t.charges === undefined)
     missing("ibt-108", "/totals/charges", "The sum of charges");
 
   // --- Quantities and prices -----------------------------------
@@ -1057,7 +1063,7 @@ export function toUbl(
           "ibt-110",
           "totals_incomplete",
           ["/totals/tax"],
-          "The lines add up to the total and no GST is printed: no evidence that the page shows no GST",
+          "The lines add up to the total and no GST is printed: the GST is unknown, not none. Give the GST total, 0.00 if none is charged",
         );
       } else {
         taxTotal = format(subtract(totalD, netD));
@@ -1481,7 +1487,7 @@ export function toUbl(
     else if (nzbn !== undefined)
       ref = { scheme: SCHEME_GLN, value: nzbn.value, pointer: `${ptr}/${nzbn.pointer}` };
     else if (own && ownAbn !== undefined)
-      ref = { scheme: SCHEME_ABN, value: ownAbn, pointer: `${ptr}/identifiers` };
+      ref = { scheme: SCHEME_ABN, value: ownAbn, pointer: `${ptr}/identifiers`, option: "ownAbn" };
     if (ref !== undefined) {
       derive({
         ibt,
@@ -1531,11 +1537,12 @@ export function toUbl(
     if (keyed === undefined || keyed === printed) return printed;
     if (printed !== undefined) {
       // A printed country is a given figure: one that conflicts is refused.
+      const by = keyedBy as Ref;
       refuse(
         ibt,
         "invalid_value",
-        [`${ptr}/address/country`, (keyedBy as Ref).pointer],
-        `The printed country ${printed} differs from ${from}, which is ${keyed}`,
+        [`${ptr}/address/country`, ...(by.option === undefined ? [by.pointer] : [])],
+        `The printed country ${printed} differs from ${by.option === undefined ? from : `the ${by.option} option's ABN`}, which is ${keyed}`,
       );
       return printed;
     }

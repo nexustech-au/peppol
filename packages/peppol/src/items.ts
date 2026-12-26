@@ -76,7 +76,7 @@ export interface Item {
 }
 
 function dec(value: string | undefined): Decimal | undefined {
-  return value === undefined ? undefined : (parseDecimal(value) ?? undefined);
+  return typeof value !== "string" ? undefined : (parseDecimal(value) ?? undefined);
 }
 
 interface ItemInput {
