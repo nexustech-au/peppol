@@ -3,6 +3,7 @@
 // attributes each basic element takes, and the lexical form of each value.
 // The tables are generated from OASIS's schemas (see ubl-schema.ts).
 
+import { isTime } from "./kept-checks";
 import {
   type BasicKind,
   UBL_AGGREGATE_TYPES,
@@ -20,7 +21,7 @@ const collapse = (value: string) => value.replace(/^[ \t\n\r]+|[ \t\n\r]+$/g, ""
 
 const DAYS = [31, 29, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
 const ZONE = "(?:Z|[+-](?:(?:0\\d|1[0-3]):[0-5]\\d|14:00))";
-const DATE = "(-?(?:[1-9]\\d{3,}|0\\d{3}))-(0[1-9]|1[0-2])-(0[1-9]|[12]\\d|3[01])";
+const DATE = "(-?(?:[1-9]\\d{3,}|0(?!000)\\d{3}))-(0[1-9]|1[0-2])-(0[1-9]|[12]\\d|3[01])";
 const TIME = "(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?|24:00:00(?:\\.0+)?)";
 
 function dateHolds(match: RegExpExecArray | null): boolean {
@@ -37,7 +38,8 @@ const LEXICAL: Readonly<Record<string, (value: string) => boolean>> = {
   decimal: (v) => /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)$/.test(collapse(v)),
   boolean: (v) => /^(?:true|false|1|0)$/.test(collapse(v)),
   date: (v) => dateHolds(new RegExp(`^${DATE}${ZONE}?$`).exec(collapse(v))),
-  time: (v) => new RegExp(`^${TIME}${ZONE}?$`).test(collapse(v)),
+  // As the library reads a kept time elsewhere (kept-checks.ts).
+  time: isTime,
   dateTime: (v) => dateHolds(new RegExp(`^${DATE}T${TIME}${ZONE}?$`).exec(collapse(v))),
   base64Binary: (v) =>
     /^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/][AQgw]==|[A-Za-z0-9+/]{2}[AEIMQUYcgkosw048]=)?$/.test(
@@ -53,7 +55,7 @@ export function lexicalHolds(type: string, value: string): boolean {
 }
 
 /** Kinds whose content the library checks under a term of its own, not as the schema. */
-const OWN_TERM_KINDS: ReadonlySet<BasicKind> = new Set(["Time", "BinaryObject"]);
+const OWN_TERM_KINDS: ReadonlySet<BasicKind> = new Set(["BinaryObject"]);
 
 /** The basic data type of a cbc element, by its local name. */
 export function basicKind(local: string): BasicKind | undefined {
@@ -108,6 +110,25 @@ export function childProblems(type: string, name: string): string[] {
   return (modelOf(type) as Map<string, [number, number]>).has(name)
     ? []
     : [`${name}: not a child of ${type}`];
+}
+
+/**
+ * What the schema refuses in a written element's count beside its siblings:
+ * more of `name` under a parent of `type` than its model allows, or nothing
+ * where the type isn't one of UBL's or doesn't hold the name.
+ */
+export function countProblems(type: string, name: string, count: number): string[] {
+  const max = modelOf(type)?.get(name)?.[1];
+  return max !== undefined && count > max ? [`${name}: at most ${max} in ${type}`] : [];
+}
+
+/** The type of a written element, for counting its children: a root's, or an aggregate's. */
+export function elementType(el: XmlElement, isRoot: boolean): string | undefined {
+  return isRoot
+    ? `${el.local}Type`
+    : el.ns === NS.cac
+      ? aggregateType(`cac:${el.local}`)
+      : undefined;
 }
 
 /** The aggregate type of a cac element, by its qualified name ("cac:Party"). */

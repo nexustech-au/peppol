@@ -1,7 +1,8 @@
 // The UBL 2.1 schema check of a kept fragment, judged alone (src/xsd.ts).
 import { describe, expect, test } from "bun:test";
 import { keptSchemaFailures, schemaFailures } from "../src/kept-fragments";
-import { attributeProblems, lexicalHolds } from "../src/xsd";
+import { parseXml } from "../src/xml/parse";
+import { attributeProblems, elementType, lexicalHolds } from "../src/xsd";
 
 const CBC = 'xmlns:cbc="urn:oasis:names:specification:ubl:schema:xsd:CommonBasicComponents-2"';
 const CAC = 'xmlns:cac="urn:oasis:names:specification:ubl:schema:xsd:CommonAggregateComponents-2"';
@@ -165,4 +166,24 @@ describe("schemaFailures", () => {
       ]),
     ).toEqual([1]);
   });
+});
+
+test("elementType: a root's type, an aggregate's, and none for another", () => {
+  expect(elementType(parseXml(`<cac:Party ${CAC}/>`), false)).toBe("PartyType");
+  expect(elementType(parseXml(`<cbc:Note ${CBC}/>`), false)).toBeUndefined();
+  expect(elementType(parseXml(`<Invoice xmlns="urn:x"/>`), true)).toBe("InvoiceType");
+});
+
+test("a kept time toUbl refuses is warned by toJson, as toUbl refuses it", async () => {
+  const { toJson } = await import("../src/to-json");
+  const { readFileSync } = await import("node:fs");
+  const { VECTORS } = await import("./helpers");
+  const xml = readFileSync(new URL("converter/out/payment.xml", VECTORS), "utf8").replace(
+    "</cbc:IssueDate>",
+    "</cbc:IssueDate><cbc:IssueTime>25:00:00</cbc:IssueTime>",
+  );
+  const { report } = toJson(xml);
+  expect(report.warnings.filter((w) => w.code === "W_UNMAPPED_REFUSED").map((w) => w.path)).toEqual(
+    ["/Invoice/cbc:IssueTime[1]"],
+  );
 });

@@ -63,6 +63,7 @@ import {
   resolveItem,
 } from "./items";
 import { KEPT_READS, keptChecks } from "./kept-checks";
+import { keptCountFindings } from "./kept-counts";
 import { type Carried, elementMismatch, schemaFailures, uncheckedKind } from "./kept-fragments";
 import { isNzbnEndpoint, SCHEME_ABN, SCHEME_GLN } from "./participant";
 import { currencyDecimals, pintCodeLists } from "./pint-code-lists";
@@ -87,6 +88,7 @@ import {
   xmlTrim,
 } from "./xml/tree";
 import { isXmlSafe, writeXml } from "./xml/write";
+import { countProblems, elementType } from "./xsd";
 
 /** Options for {@link toUbl}. */
 export interface ToUblOptions {
@@ -432,6 +434,9 @@ const onKeptOnly = (r: RefusalEntry) =>
  * document with the caller's fields refused at `refused` left out: refusing a
  * field never hides what the kept fragments fail.
  */
+/** The refusals of a kept element's count beside its siblings, each with the kept fragments counted (see toUbl). */
+const COUNT_REFUSALS = new WeakMap<RefusalEntry, readonly string[]>();
+
 function keptFindings(
   document: BookkeeDocument,
   refused: readonly RefusalEntry[],
@@ -458,7 +463,10 @@ function keptFindings(
       const read = KEPT_READS[r.rule];
       return read !== undefined && gone.some((p) => read.test(p));
     };
-    return result.ok ? [] : result.refusals.filter((r) => onKeptOnly(r) && !reads(r));
+    // A count refusal of a fragment refused already isn't said twice.
+    const named = new Set(refused.flatMap((r) => r.pointers));
+    const twice = (r: RefusalEntry) => COUNT_REFUSALS.get(r)?.some((p) => named.has(p)) === true;
+    return result.ok ? [] : result.refusals.filter((r) => onKeptOnly(r) && !reads(r) && !twice(r));
   } catch (error) {
     // A kept fragment already refused (one outside the types, say) is said.
     if (refused.some((r) => r.pointers.some((p) => p.startsWith("/ext/")))) return [];
@@ -4266,6 +4274,33 @@ export function toUbl(
   };
 
   const placed = placeFragments(root, fragments, warn);
+  // A kept element more of which, beside what is kept or written from the
+  // document's fields, than its parent's schema type allows fails the schema.
+  const keptCounts: { refusal: RefusalEntry; group: string[] }[] = [];
+  for (const [index, { el, parent }] of placed) {
+    const type = elementType(parent, parent === root);
+    const prefix = el.ns === NS.cac ? "cac" : el.ns === NS.cbc ? "cbc" : undefined;
+    if (type === undefined || prefix === undefined) continue;
+    const count = parent.children.filter(
+      (c) => c.kind === "element" && c.ns === el.ns && c.local === el.local,
+    ).length;
+    const problems = countProblems(type, `${prefix}:${el.local}`, count);
+    // The kept fragments counted with it.
+    const group = [...placed]
+      .filter(([, p]) => p.parent === parent && p.el.ns === el.ns && p.el.local === el.local)
+      .map(([i]) => `/ext/org.peppol/unmapped/${i}`);
+    if (problems.length > 0)
+      keptCounts.push({
+        group,
+        refusal: {
+          rule: "unmapped",
+          reason: "invalid_value",
+          kind: "structural",
+          pointers: [`/ext/org.peppol/unmapped/${index}`],
+          message: `The kept fragment at ${(fragments[index] as UnmappedFragment).path} isn't what the UBL 2.1 schema allows where it is written: ${problems.join("; ")}`,
+        },
+      });
+  }
   const placedNotGst = keptNotGst(
     doc,
     fragments,
@@ -4293,6 +4328,22 @@ export function toUbl(
       target,
     ).map((f) => ({ ...f, kind: "structural" as const })),
   );
+  // One refused already for what it holds (another tax scheme, say, kept beside
+  // the GST one written), or counted with one refused, is named for that, not
+  // for the count as well.
+  const refusedFor = new Set([...refusals, ...placedNotGst].flatMap((r) => r.pointers));
+  for (const { refusal, group } of keptCounts) {
+    COUNT_REFUSALS.set(refusal, group);
+    if (!group.some((p) => refusedFor.has(p))) placedNotGst.push(refusal);
+  }
+  for (const f of keptCountFindings(root, placed, target))
+    placedNotGst.push({
+      rule: f.rule,
+      reason: "invalid_value",
+      kind: "structural",
+      pointers: f.indexes.map((i) => `/ext/org.peppol/unmapped/${i}`),
+      message: f.message,
+    });
   // A kept fragment that fails the schema is named alone among the kept refusals.
   const keptSchema = placedNotGst.filter((r) => r.rule === "unmapped");
   if (keptSchema.length > 0) placedNotGst.splice(0, placedNotGst.length, ...keptSchema);
