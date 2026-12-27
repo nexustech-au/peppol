@@ -17,7 +17,8 @@ export type KeptPlace =
   | "tax-representative"
   | "document-reference"
   | "price-discount"
-  | "charge-category";
+  | "charge-category"
+  | "despatch-line";
 
 const N = "(?:\\[\\d+\\])?";
 
@@ -35,6 +36,7 @@ const PLACES: readonly [KeptPlace, string][] = [
   ["price-discount", `L/cac:Price${N}/cac:AllowanceCharge${N}`],
   ["charge-category", `R/cac:AllowanceCharge${N}/cac:TaxCategory${N}`],
   ["charge-category", `L/cac:AllowanceCharge${N}/cac:TaxCategory${N}`],
+  ["despatch-line", `L/cac:DespatchLineReference${N}`],
 ];
 
 /** The place a kept fragment's path names, or undefined for one checked nowhere in particular. */
@@ -166,6 +168,7 @@ const BY_PLACE: Readonly<Record<KeptPlace, readonly string[]>> = {
     "aligned-ibrp-058",
   ],
   "charge-category": CATEGORY_RULES,
+  "despatch-line": ["ibr-092", "ibr-cl-07"],
 };
 
 /**

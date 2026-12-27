@@ -257,6 +257,53 @@ const TWO_WITHIN_ONE = {
   kept: ["/Invoice/cac:AllowanceCharge[1]", "/Invoice/cac:AllowanceCharge[2]"],
 };
 
+/** INVOICE with a despatch reference on line 1, kept, and the document's own if `own`. */
+const withDespatchLine = (inner: string, own = false) => {
+  const line = before(
+    INVOICE,
+    "<cac:Item>",
+    `<cac:DespatchLineReference><cbc:LineID>NA</cbc:LineID><cac:DocumentReference>${inner}</cac:DocumentReference></cac:DespatchLineReference>`,
+  );
+  return {
+    xml: own
+      ? before(
+          line,
+          "<cac:AccountingSupplierParty>",
+          "<cac:DespatchDocumentReference><cbc:ID>DDR-1</cbc:ID></cac:DespatchDocumentReference>",
+        )
+      : line,
+    kept: ["/Invoice/cac:InvoiceLine[1]/cac:DespatchLineReference[1]"],
+  };
+};
+
+const DESPATCH_CASES: KeptCase[] = [
+  c("a line despatch reference", withDespatchLine("<cbc:ID>D-9</cbc:ID>"), both([])),
+  c(
+    "a line despatch reference beside the document's",
+    withDespatchLine("<cbc:ID>D-9</cbc:ID>", true),
+    both(["ibr-092"]),
+  ),
+  c(
+    "a line despatch reference of type 130 in a scheme off the list",
+    withDespatchLine(
+      '<cbc:ID schemeID="XX">D-9</cbc:ID><cbc:DocumentTypeCode>130</cbc:DocumentTypeCode>',
+    ),
+    both(["ibr-cl-07"]),
+  ),
+  c(
+    "a line despatch reference of type 130 in a listed scheme",
+    withDespatchLine(
+      '<cbc:ID schemeID="AAA">D-9</cbc:ID><cbc:DocumentTypeCode>130</cbc:DocumentTypeCode>',
+    ),
+    both([]),
+  ),
+  c(
+    "a line despatch reference in a scheme off the list, of no type, which no rule reads",
+    withDespatchLine('<cbc:ID schemeID="XX">D-9</cbc:ID>'),
+    both([]),
+  ),
+];
+
 const CATEGORY_CASES: KeptCase[] = [
   c(
     "two standard-rated allowances, each within the row's allowance and over it together",
@@ -375,6 +422,7 @@ const CATEGORY_CASES: KeptCase[] = [
 ];
 
 export const CASES: KeptCase[] = [
+  ...DESPATCH_CASES,
   ...CATEGORY_CASES,
   // An exemption reason on a standard or zero-rated GST row.
   c(

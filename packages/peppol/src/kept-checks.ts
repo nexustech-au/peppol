@@ -99,6 +99,7 @@ export const KEPT_READS: Readonly<Record<string, RegExp>> = (() => {
     "ibr-090": references,
     "aligned-ibrp-sr-43": references,
     "ibr-017": /^\/supplier(\/|$)/,
+    "ibr-092": references,
     // The price, or what it is derived from.
     "aligned-ibrp-004": /^\/lines\/\d+\/(unit_price|base_quantity|net|quantity)(\/|$)/,
     // A kept base quantity beside its line's unit, price and net.
@@ -626,6 +627,20 @@ export function keptChecks(
         );
     }
   };
+
+  // A line's despatch reference: none beside the document's (ibr-092), and its
+  // reference's scheme as a document reference's (ibr-cl-07).
+  const despatch = cac(root, "DespatchDocumentReference").length > 0;
+  for (const p of kept("despatch-line")) {
+    if (despatch)
+      fail(
+        "ibr-092",
+        "invalid_value",
+        p.index,
+        "A kept line despatch reference is beside the document's despatch advice reference: PINT A-NZ allows one or the other",
+      );
+    for (const ref of cac(p.el, "DocumentReference")) schemes(ref, p.index);
+  }
 
   // A line's document reference.
   for (const line of new Set(kept("line-reference").map((p) => p.parent))) {
