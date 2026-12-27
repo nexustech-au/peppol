@@ -429,16 +429,23 @@ describe("toJson maps the document", () => {
     const back = toUbl(document, { target: "pint-aunz@1.1.4" });
     const again = toUbl(plain, { target: "pint-aunz@1.1.4" });
     expect(back.ok && again.ok && back.xml === again.xml).toBe(true);
-    // "10" and "10.00" keep their decimal places: two codes.
+    // "10" and "10.00" are one rate: one code, with the tax breakdown row's
+    // text, and its other text recorded.
     let m = 0;
     const two = INVOICE.replace(/<cbc:Percent>10<\/cbc:Percent>/g, (x) =>
       m++ === 0 ? "<cbc:Percent>10.00</cbc:Percent>" : x,
     );
-    expect(
-      toJson(two)
-        .document.tax_codes.map((c) => c.percent)
-        .sort(),
-    ).toEqual(["10", "10.00"]);
+    const one = toJson(two);
+    expect(one.document.tax_codes.map((c) => c.percent)).toEqual(["10.00"]);
+    expect(one.report.derived.filter((d) => d.pointer === "/tax_codes/0/percent")).toEqual([
+      {
+        ibt: "ibt-119",
+        value: "10.00",
+        reason:
+          "The percent is printed as 10 and 10.00, one rate: one tax code, with the tax breakdown's text",
+        pointer: "/tax_codes/0/percent",
+      },
+    ]);
   });
 
   test("warnings: GST rate, tax category, arithmetic, charge indicator, differing payment ids", () => {
@@ -1500,9 +1507,8 @@ describe("toJson: tax codes by reference", () => {
     );
     expect(document.tax_codes).toEqual([
       { id: "S15", category: "GST", rate: "standard", percent: "15" },
+      // 10.00 is the rate of S10, written otherwise: one code, with its row's text.
       { id: "S10", category: "GST", rate: "standard", percent: "10" },
-      // 10.00 is the rate of S10, written otherwise: its own code, so the UBL comes back as written.
-      { id: "S10-2", category: "GST", rate: "standard", percent: "10.00" },
       { id: "S12.5", category: "GST", rate: "standard", percent: "12.50" },
       { id: "Z", category: "GST", rate: "free", percent: "0" },
       { id: "E", category: "GST", rate: "input_taxed", percent: "0" },
@@ -1514,7 +1520,7 @@ describe("toJson: tax codes by reference", () => {
     expect(document.lines?.map((l) => l.tax)).toEqual([
       { code: "S15", amount: "1.50" },
       { code: "S10", amount: "1.00" },
-      { code: "S10-2", amount: "1.00" },
+      { code: "S10", amount: "1.00" },
       { code: "S12.5", amount: "1.00" },
       { code: "Z", amount: "0.00" },
       { code: "E", amount: "0.00" },
@@ -1543,7 +1549,14 @@ describe("toJson: tax codes by reference", () => {
       reason: "free (Z): no GST",
       pointer: "/lines/4/tax/amount",
     });
-    expect(report.derived).toHaveLength(10);
+    expect(report.derived).toContainEqual({
+      ibt: "ibt-119",
+      value: "10",
+      reason:
+        "The percent is printed as 10 and 10.00, one rate: one tax code, with the tax breakdown's text",
+      pointer: "/tax_codes/1/percent",
+    });
+    expect(report.derived).toHaveLength(11);
   });
 
   test("an O's percent is kept unmapped, not on its code", () => {

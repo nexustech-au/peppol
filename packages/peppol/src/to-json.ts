@@ -656,7 +656,7 @@ export function toJson(xml: string | Uint8Array, options: ToJsonOptions = {}): T
       if (raw !== undefined) itemCategories.add(raw.category);
       const base = money(st, cbc("TaxableAmount"));
       const amount = money(st, cbc("TaxAmount"));
-      return tidy({ code: itemTaxOf(codes, raw)?.code, base, amount }) as TaxBreakdown;
+      return tidy({ code: itemTaxOf(codes, raw, true)?.code, base, amount }) as TaxBreakdown;
     });
 
   const lmt = r.one(root, cac("LegalMonetaryTotal"));
@@ -687,6 +687,15 @@ export function toJson(xml: string | Uint8Array, options: ToJsonOptions = {}): T
 
   const sellerCountry = supplier?.address?.country;
   for (const [index, code] of codes.list.entries()) {
+    // One percent printed more than one way: one code, with one text.
+    const texts = codes.texts.get(code.id);
+    if (texts !== undefined && texts.printed.size > 1 && code.percent !== undefined)
+      report.derived.push({
+        ibt: texts.fromRow ? "ibt-119" : "ibt-152",
+        value: code.percent,
+        reason: `The percent is printed as ${[...texts.printed].join(" and ")}, one rate: one tax code, with ${texts.fromRow ? "the tax breakdown's" : "its first item's"} text`,
+        pointer: `/tax_codes/${index}/percent`,
+      });
     if (code.rate === "standard" && sellerCountry === "AU") {
       const percent = parseDecimal(code.percent ?? "");
       if (percent !== null && compare(percent, TEN) !== 0) {
@@ -1462,7 +1471,10 @@ function canonicalPercent(percent: string): string {
 
 /**
  * The document's tax codes: one for each distinct category and percent read,
- * numerically equal percents being the same, in the order first seen. Ids
+ * numerically equal percents being one ("10" and "10.00"), in the order
+ * first seen. A code's percent is written as a printed tax breakdown row's,
+ * else as its first item's; where its items print it another way, that is
+ * recorded (`texts`). A percent left out is another code than one given. Ids
  * are `S` and the percent for S (`S10`, `S12.5`; `S` with no percent), the
  * bare letter for Z, E, G and O (a Z, E or G with a percent other than 0 adds
  * it: `Z5`), and the code as printed, with its percent, for another category.
@@ -1471,17 +1483,27 @@ function canonicalPercent(percent: string): string {
 class TaxCodes {
   readonly list: TaxCode[] = [];
   private readonly byKey = new Map<string, string>();
+  /** Each code's percents as printed, and whether a row gave its text. */
+  readonly texts = new Map<string, { printed: Set<string>; fromRow: boolean }>();
 
-  idOf(raw: RawTax): string {
+  idOf(raw: RawTax, row = false): string {
     const { category } = raw;
     const canonical = raw.percent === undefined ? undefined : canonicalPercent(raw.percent);
     const percentKey =
       category === "O" ? undefined : ZERO_RATED.has(category) ? (canonical ?? "0") : canonical;
-    // Each percent in the JSON form is its own code: "10." and "+10" are "10",
-    // one code; "10" and "10.00" are two, each keeping its decimal places.
-    const key = `${category}|${category === "O" ? "" : (raw.percent ?? "")}`;
+    // One code a category and numeric percent: "10", "10.00" and "+10" are one.
+    const key = `${category}|${category === "O" ? "" : raw.percent === undefined ? "none" : canonical}`;
     const known = this.byKey.get(key);
-    if (known !== undefined) return known;
+    if (known !== undefined) {
+      const texts = this.texts.get(known) as { printed: Set<string>; fromRow: boolean };
+      if (raw.percent !== undefined) texts.printed.add(raw.percent);
+      if (row && !texts.fromRow && category !== "O") {
+        texts.fromRow = true;
+        const code = this.list.find((c) => c.id === known) as TaxCode;
+        if (raw.percent !== undefined) code.percent = raw.percent;
+      }
+      return known;
+    }
     const base =
       category === "O" || (ZERO_RATED.has(category) && percentKey === "0")
         ? category
@@ -1503,12 +1525,16 @@ class TaxCodes {
         : tidy<TaxCode>({ id, category: "GST", rate, percent: raw.percent });
     this.list.push(code as TaxCode);
     this.byKey.set(key, id);
+    this.texts.set(id, {
+      printed: new Set(raw.percent === undefined ? [] : [raw.percent]),
+      fromRow: row,
+    });
     return id;
   }
 }
 
-function itemTaxOf(codes: TaxCodes, raw: RawTax | undefined): ItemTax | undefined {
-  return raw === undefined ? undefined : { code: codes.idOf(raw) };
+function itemTaxOf(codes: TaxCodes, raw: RawTax | undefined, row = false): ItemTax | undefined {
+  return raw === undefined ? undefined : { code: codes.idOf(raw, row) };
 }
 
 /** A ChargeIndicator read as the xs:boolean it is: true or 1 a charge, false or 0 an allowance. */

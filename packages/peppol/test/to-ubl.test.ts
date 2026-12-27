@@ -613,7 +613,7 @@ describe("refusals: every reason at once, no partial output", () => {
       "/taxes/1/amount=1.51",
       "/taxes/2/amount=0.00",
     ]);
-    // Two codes at one rate share a row: it takes the first item's code.
+    // Two codes at one rate: a row each, written as one, their sum, under the first.
     const shared = ok(
       figuresDoc(
         [
@@ -627,7 +627,12 @@ describe("refusals: every reason at once, no partial output", () => {
       ),
     );
     expect(rowsOf(shared)).toEqual(["S 150.00/15.00"]);
-    expect(derivedOf(shared, "ibt-118")).toEqual(["/taxes/0/code=S10"]);
+    expect(derivedOf(shared, "ibt-118")).toEqual(["/taxes/0/code=S10", "/taxes/1/code=GST"]);
+    expect(derivedOf(shared, "ibt-116")).toEqual([
+      "/taxes/0/base=100.00",
+      "/taxes/1/base=50.00",
+      "/taxes/0/base=150.00",
+    ]);
     // An added row's GST is its base × rate, rounded: its items' GST may
     // differ from it by 0.01 an item, and the GST total is the row's.
     const many = Array.from({ length: 150 }, () => ({ net: "1.00", gst: "0.11" }));
@@ -654,7 +659,7 @@ describe("refusals: every reason at once, no partial output", () => {
     const drift = refused(figuresDoc(two, T("0.10", "0.01", "0.11")));
     expect(refusalsOf(drift)).toEqual([["ibt-117", "arithmetic", ["/lines/0", "/lines/1"]]]);
     expect(drift.refusals[0]?.message).toBe(
-      "The tax breakdown row at 10% added from its items: its GST is 0.01, the GST total; the GST of its items, less allowances and plus charges, sums to 0.04, more than 0.01 an item away (2 items)",
+      "The tax breakdown row added for tax code S10 at 10%: its GST is 0.01, the GST total; the GST of its items, less allowances and plus charges, sums to 0.04, more than 0.01 an item away (2 items)",
     );
     // An item refused already: only its refusal.
     expect(
@@ -757,8 +762,9 @@ describe("refusals: every reason at once, no partial output", () => {
           d.tax_codes.push({ id: "S10b", category: "GST", rate: "standard", percent: "10" });
         },
       );
-    expect(rules(refused(two("S10b", "0.02")))).toEqual(["ibr-co-14:arithmetic"]);
-    expect(rowsOf(ok(two("S10b", "0.01")))).toEqual(["S 0.10/0.01"]);
+    // At one rate, a row each (0.05 × 10% is 0.01), written as one.
+    expect(rules(refused(two("S10b", "0.01")))).toEqual(["ibr-co-14:arithmetic"]);
+    expect(rowsOf(ok(two("S10b", "0.02")))).toEqual(["S 0.10/0.02"]);
     expect(rowsOf(ok(two("S15", "0.02")))).toEqual(["S 0.05/0.01", "S 0.05/0.01"]);
     // A printed row for that code: unchanged, its GST is its own.
     expect(
@@ -3833,9 +3839,21 @@ describe("the rule that fires: renamed rules, row sums, blank strings and remove
         ),
       ),
     ).toEqual(["S 150.00/15.00"]);
-    // One row for the rate is its items' sums, whichever code it names.
-    expect(rowsOf(ok(twoCodes([{ code: "S10", base: "150.00", amount: "15.00" }])))).toEqual([
-      "S 150.00/15.00",
+    // A row is its code's: S10B's is added (50.00 × 10%, the GST total less
+    // S10's), and written with S10's as one.
+    const s10b = ok(twoCodes([{ code: "S10", base: "100.00", amount: "10.00" }]));
+    expect(rowsOf(s10b)).toEqual(["S 150.00/15.00"]);
+    expect(derivedOf(s10b, "ibt-118")).toEqual(["/taxes/1/code=S10B"]);
+    // A row for the rate's items under one code isn't that code's: refused
+    // there; S10B's row, the GST total less it, is 0.00, not 5.00; and the
+    // row written, with S10B's added, is 200.00 (s-08).
+    expect(
+      refusalsOf(refused(twoCodes([{ code: "S10", base: "150.00", amount: "15.00" }]))),
+    ).toEqual([
+      ["ibt-117", "arithmetic", ["/totals/tax", "/taxes/0/amount", "/lines/1"]],
+      ["ibt-116", "arithmetic", ["/taxes/0/base", "/lines/0"]],
+      ["ibt-117", "arithmetic", ["/taxes/0/amount", "/lines/0"]],
+      ["aligned-ibrp-s-08-aunz", "arithmetic", ["/taxes/0/base", "/lines/1", "/lines"]],
     ]);
   });
 

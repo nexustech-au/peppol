@@ -270,11 +270,23 @@ export function inGroup(group: RateGroup, code: string, rate: Decimal | undefine
 
 /** The items grouped by category and rate, in the order first seen. */
 export function groupsOf(items: readonly Item[]): RateGroup[] {
+  // Z, E, G and O: one row a category, as PINT sums them (z-08 and the rest).
+  return grouped(items, (g, item, rate) => inGroup(g, item.code, rate));
+}
+
+/** The items grouped by tax code, in the order first seen: each is one rate's. */
+export function codeGroupsOf(items: readonly Item[]): RateGroup[] {
+  return grouped(items, (g, item) => g.ref === item.ref);
+}
+
+function grouped(
+  items: readonly Item[],
+  same: (group: RateGroup, item: Item, rate: Decimal | undefined) => boolean,
+): RateGroup[] {
   const groups: RateGroup[] = [];
   for (const item of items) {
     const rate = item.code === "O" ? undefined : item.rate;
-    // Z, E, G and O: one row a category, as PINT sums them (z-08 and the rest).
-    let group = groups.find((g) => inGroup(g, item.code, rate));
+    let group = groups.find((g) => same(g, item, rate));
     if (group === undefined) {
       group = { code: item.code, rate, ref: item.ref, items: [], base: ZERO, gst: ZERO_CENTS };
       groups.push(group);

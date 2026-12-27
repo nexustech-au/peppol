@@ -593,7 +593,7 @@ describe.skipIf(!READY)(
           ]);
           if (!back.ok)
             expect(back.refusals[0]?.message).toBe(
-              `Document ${term === "ibt-095" ? "allowance 1" : "charge 2"} has two tax categories: the JSON holds one ${term === "ibt-095" ? "an allowance" : "a charge"}, so it is refused rather than one being dropped`,
+              `Document ${term === "ibt-095" ? "allowance 1" : "charge 2"} has two tax categories, and reading the first, S 20%, fails the tax checks: the JSON holds one category ${term === "ibt-095" ? "an allowance" : "a charge"}, so it is refused`,
             );
         }
       }

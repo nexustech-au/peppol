@@ -54,6 +54,7 @@ import {
 import { PeppolXmlError } from "./errors";
 import { identifierFormatRule } from "./identifier-formats";
 import {
+  codeGroupsOf,
   groupsOf,
   type Item,
   type ItemInput,
@@ -1286,20 +1287,6 @@ type IDoc = Omit<BookkeeDocument, "lines" | "allowances_charges" | "taxes" | "to
 };
 
 /**
- * Convert a Bookkee JSON document to PINT A-NZ UBL 2.1, or refuse.
- *
- * Send-strict: nothing is fixed to make the document pass. It derives only
- * the terms listed in the README, and records each in `report.derived`. It
- * refuses, with every reason at once and no partial output, when an
- * amount has too many decimals, a line has no tax category, a required term
- * is missing, or the totals don't add up as PINT A-NZ tests them (ibr-co-10
- * to ibr-co-16 exactly).
- *
- * It does not validate: run the Rust validator on the UBL. Pure: no I/O, no
- * clock, no network. Pass `target`, or `conversionDate` to pick the version
- * mandatory that day.
- */
-/**
  * Each document allowance or charge (its index, from 0) given a second
  * standard rate in GST by a kept fragment: the fragment's index.
  */
@@ -1325,15 +1312,30 @@ function secondCategoriesOf(document: unknown): Map<number, number> {
 /** Whether this conversion refuses a second standard rate (see toUbl). */
 let refuseSecond = false;
 
+/** The refusal of a second standard rate on a document allowance or charge. */
+const isSecondCategory = (r: RefusalEntry) =>
+  (r.rule === "ibt-095" || r.rule === "ibt-102") && r.message.includes("has two tax categories");
+
 /**
- * Convert a Bookkee document to PINT A-NZ UBL, or refuse it.
+ * Convert a Bookkee JSON document to PINT A-NZ UBL 2.1, or refuse.
+ *
+ * Send-strict: nothing is fixed to make the document pass. It derives only
+ * the terms listed in the README, and records each in `report.derived`. It
+ * refuses, with every reason at once and no partial output, when an
+ * amount has too many decimals, a line has no tax category, a required term
+ * is missing, or the totals don't add up as PINT A-NZ tests them (ibr-co-10
+ * to ibr-co-16 exactly).
+ *
+ * It does not validate: run the Rust validator on the UBL. Pure: no I/O, no
+ * clock, no network. Pass `target`, or `conversionDate` to pick the version
+ * mandatory that day.
  *
  * A document allowance or charge with a second standard rate in GST, kept as
  * received, is read by its first category and written with both. Only when
- * that reading fails a check is it refused instead, under ibt-095 or ibt-102
- * at the kept category: the JSON holds one category an allowance or charge,
- * and choosing the other would be the library's choice. What reads the
- * code is then not checked beside it.
+ * reading the first fails a check is it refused instead, under ibt-095 or
+ * ibt-102 at the kept category: the JSON holds one category an allowance or
+ * charge, and writing it by the other would be the library's choice. What
+ * reads the code is then not checked beside it.
  */
 export function toUbl(
   document: BookkeeDocument,
@@ -1360,10 +1362,6 @@ export function toUbl(
     ? second
     : first;
 }
-
-/** The refusal of a second standard rate on a document allowance or charge. */
-const isSecondCategory = (r: RefusalEntry) =>
-  (r.rule === "ibt-095" || r.rule === "ibt-102") && r.message.includes("has two tax categories");
 
 function convert(
   document: BookkeeDocument,
@@ -1683,11 +1681,12 @@ function convert(
       // that reads it is checked.
       const second = secondCategories.get(i);
       if (second !== undefined) {
+        const firstPercent = given.tax_codes?.find((c) => c?.id === ac.tax?.code)?.percent;
         refuse(
           kind === "charge" ? "ibt-102" : "ibt-095",
           "invalid_value",
           [`/ext/org.peppol/unmapped/${second}`, at],
-          `Document ${kind} ${i + 1} has two tax categories: the JSON holds one ${kind === "charge" ? "a charge" : "an allowance"}, so it is refused rather than one being dropped`,
+          `Document ${kind} ${i + 1} has two tax categories, and reading the first, S ${String(firstPercent)}%, fails the tax checks: the JSON holds one category ${kind === "charge" ? "a charge" : "an allowance"}, so it is refused`,
         );
         asSource();
         const { tax: _t, ...rest } = ac;
@@ -2380,33 +2379,43 @@ function convert(
   const allNets =
     lines.length > 0 && decimalsOk && lineNets.every((d): d is Decimal => d !== undefined);
   const groups = allItems ? groupsOf(items as Item[]) : [];
+  // Each code's items: a printed row is its code's.
+  const codeGroups = allItems ? codeGroupsOf(items as Item[]) : [];
   const percentOf = (g: RateGroup) => (g.rate === undefined ? "" : ` at ${format(g.rate)}%`);
   // The given entries a group's figures come from: its items.
   const itemsAt = (g: RateGroup) => g.items.map((item) => item.at);
 
   // --- Tax breakdown ----------------------------------------------------
-  // A printed row's base is its rate's items' nets, exactly, and its GST is
-  // within a minor unit an item of their GST. A rate with no printed row gets one,
-  // after the printed ones: the nets' sum, and its GST that × its rate.
+  // A printed row is its code's: its base is the code's items' nets,
+  // exactly, and its GST within a minor unit an item of their GST. A code
+  // with no printed row gets one, after the printed ones: the nets' sum, and
+  // its GST that × its rate. UBL has one row a category and rate, so the rows
+  // of one (a ledger's expense and capital codes, say) are written as one,
+  // at the first, their exact sum.
   const inRow = (g: RateGroup, row: IRow) => {
     const code = categoryCode(row);
     return (
       code !== undefined && inGroup(g, code, code === "O" ? undefined : (dec(row.percent) ?? ZERO))
     );
   };
-  const rowOf = (g: RateGroup) => printedRows.findIndex((row) => inRow(g, row));
-  // Every printed row of a group: a rate may be printed in more than one.
+  // Every printed row of a rate: one a code, or more.
   const rowsOfGroup = (g: RateGroup) => printedRows.flatMap((row, k) => (inRow(g, row) ? [k] : []));
-  const addedRows = groups.filter((g) => rowOf(g) < 0);
-  // Two codes of one rate, each with its printed row (a ledger's expense and
-  // capital codes, say): UBL has one row a category and rate, so they are
-  // written as one, at the first, their exact sum. Each is checked against
-  // its own code's items first. Two rows for one code aren't merged.
+  const addedRows = codeGroups.filter((g) => !printedRows.some((row) => row.id === g.ref));
+  // Beside a printed row whose code can't be read, which codes have none isn't known.
+  const rowCodesKnown = printedRows.every((row) => row.id !== undefined);
+  // A rate's rows, printed and added, by their index in the rows written.
+  const rowsInGroup = (g: RateGroup) => [
+    ...rowsOfGroup(g),
+    ...addedRows.flatMap((a, j) => (inGroup(g, a.code, a.rate) ? [printedRows.length + j] : [])),
+  ];
+  const addedAt = (k: number) => addedRows[k - printedRows.length];
+  const idOf = (k: number) => (k < printedRows.length ? printedRows[k]?.id : addedAt(k)?.ref);
+  // Two rows for one code aren't merged: they are refused (ibt-118, or -01).
   const mergedInto = new Map<number, number>();
   const mergedRows = new Map<number, number[]>();
   for (const g of groups) {
-    const ks = rowsOfGroup(g);
-    const ids = ks.map((k) => printedRows[k]?.id);
+    const ks = rowsInGroup(g);
+    const ids = ks.map(idOf);
     if (ks.length < 2 || ids.some((id) => id === undefined) || new Set(ids).size < ids.length)
       continue;
     mergedRows.set(ks[0] as number, ks);
@@ -2415,44 +2424,27 @@ function convert(
   const mergedRow = (first: number): IRow => {
     const ks = mergedRows.get(first) as number[];
     const figure = (key: "base" | "amount") => {
-      const ds = ks.map((k) => dec((printedRows[k] as IRow)[key]));
+      const ds = ks.map((k) => dec((taxes[k] as IRow)[key]));
       return ds.every((d): d is Decimal => d !== undefined) ? format(sum(ds)) : undefined;
     };
-    return { ...(printedRows[first] as IRow), base: figure("base"), amount: figure("amount") };
+    return { ...(taxes[first] as IRow), base: figure("base"), amount: figure("amount") };
   };
   // A row as written: a merged one's sums, or none for a row merged into another.
   const writtenRow = (row: IRow, k: number): IRow | undefined =>
     mergedInto.has(k) ? undefined : mergedRows.has(k) ? { ...row, ...pick(mergedRow(k)) } : row;
   const pick = (row: IRow) => ({ base: row.base, amount: row.amount });
-  // A pointer at a merged row is at each row merged into it.
+  // A pointer at a merged row is at each row merged into it: a printed one,
+  // or the items an added one comes from.
+  const atRows = (ks: number[], rest: string) =>
+    ks.flatMap((k) =>
+      k < printedRows.length ? [`/taxes/${k}${rest}`] : itemsAt(addedAt(k) as RateGroup),
+    );
   const atMerged = (pointers: string[]) =>
     pointers.flatMap((p) => {
       const m = /^\/taxes\/(\d+)(\/.*)?$/.exec(p);
       const ks = m === null ? undefined : mergedRows.get(Number(m[1]));
-      return ks === undefined
-        ? [p]
-        : ks.map((k) => `/taxes/${k}${(m as RegExpExecArray)[2] ?? ""}`);
+      return ks === undefined ? [p] : atRows(ks, (m as RegExpExecArray)[2] ?? "");
     });
-  for (const [first, ks] of mergedRows) {
-    const ids = ks.map((k) => printedRows[k]?.id).join(", ");
-    const row = mergedRow(first);
-    if (row.base !== undefined)
-      derive({
-        ibt: "ibt-116",
-        value: row.base,
-        reason: `Tax codes ${ids} are one rate: one row, the sum of their rows' taxable amounts`,
-        pointer: `/taxes/${first}/base`,
-        from: ks.map((k) => `/taxes/${k}/base`),
-      });
-    if (row.amount !== undefined)
-      derive({
-        ibt: "ibt-117",
-        value: row.amount,
-        reason: `Tax codes ${ids} are one rate: one row, the sum of their rows' GST`,
-        pointer: `/taxes/${first}/amount`,
-        from: ks.map((k) => `/taxes/${k}/amount`),
-      });
-  }
   // A missing row's GST: its base × its rate, rounded half away from zero to
   // the currency's decimals; 0 in Z, E, G and O.
   const rowGst = (g: RateGroup): Decimal =>
@@ -2478,8 +2470,8 @@ function convert(
     taxed.length === 1 &&
     printedTax !== undefined &&
     absentRows.size === 0 &&
-    printedGst.every((d) => d !== undefined) &&
-    new Set((taxed[0] as RateGroup).items.map((item) => item.ref)).size === 1
+    rowCodesKnown &&
+    printedGst.every((d) => d !== undefined)
       ? (taxed[0] as RateGroup)
       : undefined;
   const soleGst =
@@ -2523,13 +2515,13 @@ function convert(
     derive({
       ibt: "ibt-118",
       value: g.ref,
-      reason: `A rate with no printed row: the code of its first item${percentOf(g)}`,
+      reason: `A code with no printed row: its items' code${percentOf(g)}`,
       pointer: `/taxes/${k}/code`,
     });
     derive({
       ibt: "ibt-116",
       value: taxes[k]?.base as string,
-      reason: `A rate with no printed row: Σ the nets of its items${percentOf(g)}, less allowances and plus charges`,
+      reason: `A code with no printed row: Σ the nets of its items${percentOf(g)}, less allowances and plus charges`,
       pointer: `/taxes/${k}/base`,
     });
     derive(
@@ -2544,11 +2536,31 @@ function convert(
         : {
             ibt: "ibt-117",
             value: taxes[k]?.amount as string,
-            reason: `A rate with no printed row: its taxable amount × its rate${percentOf(g)}, rounded half away from zero to ${minor} decimals`,
+            reason: `A code with no printed row: its taxable amount × its rate${percentOf(g)}, rounded half away from zero to ${minor} decimals`,
             pointer: `/taxes/${k}/amount`,
           },
     );
   });
+  for (const [first, ks] of mergedRows) {
+    const ids = ks.map(idOf).join(", ");
+    const row = mergedRow(first);
+    if (row.base !== undefined)
+      derive({
+        ibt: "ibt-116",
+        value: row.base,
+        reason: `Tax codes ${ids} are one rate: one row, the sum of their rows' taxable amounts`,
+        pointer: `/taxes/${first}/base`,
+        from: ks.map((k) => `/taxes/${k}/base`),
+      });
+    if (row.amount !== undefined)
+      derive({
+        ibt: "ibt-117",
+        value: row.amount,
+        reason: `Tax codes ${ids} are one rate: one row, the sum of their rows' GST`,
+        pointer: `/taxes/${first}/amount`,
+        from: ks.map((k) => `/taxes/${k}/amount`),
+      });
+  }
   // An added row's GST is within a minor unit an item of its items' GST, unless
   // one of them is refused already.
   const itemRefused = new Set(
@@ -2557,13 +2569,18 @@ function convert(
   addedRows.forEach((g, j) => {
     const k = printedRows.length + j;
     const rowGst = dec(taxes[k]?.amount) as Decimal;
-    if (g.items.some((item) => itemRefused.has(item.at)) || (g === sole && !soleFits)) return;
+    if (
+      !rowCodesKnown ||
+      g.items.some((item) => itemRefused.has(item.at)) ||
+      (g === sole && !soleFits)
+    )
+      return;
     if (within(g.gst, rowGst, gstSlack(g.items.length))) return;
     refuse(
       "ibt-117",
       "arithmetic",
       itemsAt(g),
-      `The tax breakdown row${percentOf(g)} added from its items: its GST is ${format(rowGst)}, ${g !== sole ? "its taxable amount × its rate" : printedRows.length === 0 ? "the GST total" : "the GST total less the printed rows"}; the GST of its items, less allowances and plus charges, sums to ${format(g.gst)}, more than ${unit} an item away (${g.items.length} ${g.items.length === 1 ? "item" : "items"})`,
+      `The tax breakdown row added for tax code ${g.ref}${percentOf(g)}: its GST is ${format(rowGst)}, ${g !== sole ? "its taxable amount × its rate" : printedRows.length === 0 ? "the GST total" : "the GST total less the printed rows"}; the GST of its items, less allowances and plus charges, sums to ${format(g.gst)}, more than ${unit} an item away (${g.items.length} ${g.items.length === 1 ? "item" : "items"})`,
     );
   });
   // A rate's printed rows, together, are its items' sums: their bases and
@@ -2593,10 +2610,10 @@ function convert(
     for (const g of groups) {
       const ks = rowsOfGroup(g);
       if (ks.length === 0) continue;
-      // Codes merged into one row: each code's row is its own items' sums,
-      // which no PINT rule tests, as the UBL has only their sum.
-      if (mergedRows.has(ks[0] as number)) {
-        let own = true;
+      // A rate with rows for more than one code, printed or added: each
+      // printed row is its own code's items' sums, which no PINT rule tests,
+      // as the UBL has only their sum.
+      if (mergedRows.has(ks[0] as number) || rowsInGroup(g).length > ks.length) {
         for (const k of ks) {
           const row = printedRows[k] as IRow;
           const mine = g.items.filter((item) => item.ref === row.id);
@@ -2617,7 +2634,6 @@ function convert(
             )
               continue;
             if (key === "base" && keptDocCategories.has(g.code)) continue;
-            own = false;
             refuse(
               ibt,
               "arithmetic",
@@ -2626,7 +2642,7 @@ function convert(
             );
           }
         }
-        if (!own) continue;
+        continue;
       }
       const which = ks.length === 1 ? `Tax breakdown ${(ks[0] as number) + 1}'s` : "The rows'";
       for (const [part, key, expected, ibt, of] of [
@@ -3114,14 +3130,14 @@ function convert(
         );
         continue;
       }
-      // A row added for a rate with none printed: the items it came from.
+      // A row added for codes with none printed: the items it came from.
       // (A zero-rated code given a percent: its row's GST is 0.00.)
-      const added = addedRows[k - printedRows.length];
+      const added = addedAt(k);
       if (k >= printedRows.length && added !== undefined) {
         refuse(
           f.rule,
           "arithmetic",
-          itemsAt(added),
+          atRows(mergedRows.get(k) ?? [k], ""),
           `The tax breakdown row${percentOf(added)} added from its items: ${f.message.replace(/^\/taxes\/\d+\/amount is /, "its GST is ").replace("the formula gives", "taxable amount × rate gives")}`,
         );
         continue;

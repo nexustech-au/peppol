@@ -44,8 +44,12 @@ describe.skipIf(!HAVE_ARTEFACTS)("every official example round-trips UBL → JSO
       // Nothing is derived from an official example: every term came from the source.
       expect(out.report.derived).toEqual([]);
       if (businessTerms(out.xml) !== businessTerms(example.xml)) {
-        const a = new Set(leafFacts(example.xml));
-        const b = new Set(leafFacts(out.xml));
+        // A percent is a value: one printed as 10 and 10.00 is one tax code,
+        // written with one text, and toJson records it.
+        const value = (fact: string) =>
+          fact.replace(/(\/Percent = )(\S+)/, (_, at: string, p: string) => `${at}${Number(p)}`);
+        const a = new Set(leafFacts(example.xml).map(value));
+        const b = new Set(leafFacts(out.xml).map(value));
         expect({
           lost: [...a].filter((x) => !b.has(x)),
           added: [...b].filter((x) => !a.has(x)),
@@ -54,6 +58,26 @@ describe.skipIf(!HAVE_ARTEFACTS)("every official example round-trips UBL → JSO
       expect(report.mapped + report.preserved_unmapped).toBeGreaterThan(0);
     },
   );
+
+  test("an example printing one percent two ways: one code, recorded, and it round-trips", () => {
+    const example = examples.find(
+      (e) => e.name === "PINT_AUNZ_invoice.xml" && e.version === "1.1.4",
+    );
+    if (example === undefined) throw new Error("PINT_AUNZ_invoice.xml not found");
+    const { document, report } = toJson(example.xml);
+    expect(document.tax_codes?.filter((c) => c.id.startsWith("S")).map((c) => c.percent)).toEqual([
+      "10",
+    ]);
+    expect(report.derived.filter((d) => d.pointer === "/tax_codes/0/percent")).toEqual([
+      {
+        ibt: "ibt-119",
+        value: "10",
+        reason:
+          "The percent is printed as 10.00 and 10, one rate: one tax code, with the tax breakdown's text",
+        pointer: "/tax_codes/0/percent",
+      },
+    ]);
+  });
 });
 
 interface Vector {

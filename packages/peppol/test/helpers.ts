@@ -72,7 +72,10 @@ export function leafFacts(xml: string): string[] {
   const out: string[] = [];
   const walk = (el: XmlElement, path: string) => {
     const kids = el.children.filter((c): c is XmlElement => c.kind === "element");
-    const attrs = el.attrs.map((a) => `@${a.local}=${a.value}`).join(" ");
+    const attrs = el.attrs
+      .map((a) => `@${a.local}=${a.value}`)
+      .sort()
+      .join(" ");
     if (kids.length === 0) out.push(`${path} = ${textTrim(el)} ${attrs}`.trim());
     for (const k of kids) walk(k, `${path}/${k.local}`);
   };
