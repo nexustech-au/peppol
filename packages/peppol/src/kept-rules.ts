@@ -60,7 +60,6 @@ const IDENTIFIERS = [
 
 /** The tax currency's rules, read on the root's tax currency code and tax totals. */
 const TAX_CURRENCY = [
-  "xsd",
   "ibr-cl-05",
   "ibr-077",
   "ibr-053",
@@ -71,13 +70,12 @@ const TAX_CURRENCY = [
 ];
 
 /**
- * Rules evaluated on every kept fragment: an empty element, a time, a kept
+ * Rules evaluated on every kept fragment: an empty element, a kept
  * allowance or charge's indicator, and the tax category and scheme rules
  * the kept categories are read for.
  */
 const EVERYWHERE = [
   "ibr-079",
-  "xs:time",
   "ibr-082",
   "ibr-083",
   "aligned-ibrp-cl-01-aunz",
@@ -102,13 +100,12 @@ const BY_PLACE: Readonly<Record<KeptPlace, readonly string[]>> = {
     "aligned-ibrp-o-14-aunz",
   ],
   "tax-currency": TAX_CURRENCY,
-  "base-quantity": ["xsd", "ibr-087", "ibr-088", "aligned-ibrp-053"],
+  "base-quantity": ["ibr-087", "ibr-088", "aligned-ibrp-053"],
   "period-code": ["aligned-ibrp-cl-02", "ibr-sr-49", "aligned-ibrp-006"],
   classification: ["ibr-065", "ibr-cl-13"],
   "line-reference": ["aligned-ibrp-060", "ibr-089", "ibr-sr-68", "ibr-cl-07"],
-  payee: ["xsd", "ibr-017", "ibr-105", "ibr-106", "ibr-sr-19", ...IDENTIFIERS],
+  payee: ["ibr-017", "ibr-105", "ibr-106", "ibr-sr-19", ...IDENTIFIERS],
   "tax-representative": [
-    "xsd",
     "ibr-018",
     "ibr-019",
     "ibr-020",
@@ -130,7 +127,6 @@ const BY_PLACE: Readonly<Record<KeptPlace, readonly string[]>> = {
     "ibr-cl-07",
     "ibr-074",
     "ibr-075",
-    "ibt-125",
     "ibr-cl-24",
     "aligned-ibrp-cl-04",
     "ibr-078",
@@ -142,9 +138,8 @@ const BY_PLACE: Readonly<Record<KeptPlace, readonly string[]>> = {
 /**
  * The rules toUbl evaluates on a kept fragment at `path`, at each target
  * where the rule exists. A rule here is never refused under `unmapped` there
- * for want of a check. "xsd", "xs:time" and "ibt-125" stand for the schema
- * checks keptChecks makes (a second element, a time, base64), which refuse
- * what fails under `unmapped` themselves.
+ * for want of a check. What fails the schema is refused under `unmapped` in
+ * any case.
  */
 export function keptEvaluated(path: string): ReadonlySet<string> {
   const place = keptPlace(path);
