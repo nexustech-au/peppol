@@ -154,7 +154,15 @@ describe("the amount rules on any kept amount", () => {
 
   test("a kept tax total and a kept price discount are read where they are placed", () => {
     expect(valueRulesAt("/Invoice/cac:TaxTotal[1]")).toEqual(
-      new Set(["ibr-126", "ibr-073", "aligned-ibrp-006", "ibr-cl-23", "ibr-119"]),
+      new Set([
+        "ibr-126",
+        "ibr-073",
+        "aligned-ibrp-006",
+        "ibr-cl-23",
+        "ibr-119",
+        "ibr-cl-19",
+        "ibr-cl-20",
+      ]),
     );
     expect(
       valueRulesAt("/Invoice/cac:InvoiceLine[1]/cac:Price[1]/cac:AllowanceCharge[1]").has(
@@ -169,6 +177,42 @@ describe("the amount rules on any kept amount", () => {
         "/Invoice/cac:TaxTotal[1]",
       ),
     ).toEqual(["ibr-126"]);
+  });
+});
+
+describe("a kept reason code, on the list its indicator names", () => {
+  // Observed on a price discount at both targets: the code is read trimmed; false
+  // or 0 (trimmed) names the allowance list (ibr-cl-19), true or 1 the charge list
+  // (ibr-cl-20). ZZZ is on the charge list only.
+  const discount = (indicator: string, code: string) =>
+    findings(
+      `<cac:Price><cbc:PriceAmount currencyID="AUD">10</cbc:PriceAmount><cac:AllowanceCharge><cbc:ChargeIndicator>${indicator}</cbc:ChargeIndicator><cbc:AllowanceChargeReasonCode>${code}</cbc:AllowanceChargeReasonCode></cac:AllowanceCharge></cac:Price>`,
+      "AllowanceChargeReasonCode",
+      "/Invoice/cac:InvoiceLine[1]/cac:Price[1]/cac:AllowanceCharge[1]/cbc:AllowanceChargeReasonCode[1]",
+    );
+  test.each([
+    ["false", "95", []],
+    [" false ", " 95 ", []],
+    ["0", "95", []],
+    ["false", "ZZZ", ["ibr-cl-19"]],
+    ["0", "ZZZ", ["ibr-cl-19"]],
+    ["false", "95x", ["ibr-cl-19"]],
+    ["false", "9 5", ["ibr-cl-19"]],
+    ["true", "95", ["ibr-cl-20"]],
+    ["1", "95", ["ibr-cl-20"]],
+    ["true", "ZZZ", []],
+    // Not a boolean: the schema refuses it first.
+    ["yes", "ZZZ", []],
+  ] as const)("indicator %p, code %p: %p", (indicator, code, rules) => {
+    expect(discount(indicator, code)).toEqual([...rules]);
+  });
+  test("a reason code not under an allowance or charge isn't read", () => {
+    expect(
+      findings(
+        "<cac:X><cbc:AllowanceChargeReasonCode>ZZZ</cbc:AllowanceChargeReasonCode></cac:X>",
+        "X",
+      ),
+    ).toEqual([]);
   });
 });
 

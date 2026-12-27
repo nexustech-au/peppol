@@ -398,3 +398,63 @@ describe("the existence rules, on the written document", () => {
     expect(keptExistsFindings(coded, new Map([[0, { el: codedPeriod }]]), T114)).toEqual([]);
   });
 });
+
+describe("the tax total's own amount: ibr-124 beside aligned-ibrp-005", () => {
+  // Observed: an invoice's tax amount past the decimals fires both at both targets
+  // (1.1.3: past 2; 1.1.4: past the currency's); a credit note's, ibr-124 at 1.1.4 only.
+  const tax = (name: string, more: string, currency?: string) => {
+    const xml = readFileSync(new URL(`converter/out/${name}.xml`, VECTORS), "utf8");
+    const at = /(<cac:TaxTotal>\s*<cbc:TaxAmount currencyID="AUD">)([0-9.]+)</.exec(
+      xml,
+    ) as RegExpExecArray;
+    const changed = `${xml.slice(0, at.index + (at[1] as string).length)}${at[2]}${more}${xml.slice(at.index + at[0].length - 1)}`;
+    return toJson(
+      currency === undefined
+        ? changed
+        : changed.replaceAll('"AUD"', `"${currency}"`).replace(">AUD<", `>${currency}<`),
+    ).document;
+  };
+  const named = (d: ReturnType<typeof tax>, target: "pint-aunz@1.1.3" | "pint-aunz@1.1.4") => {
+    const out = toUbl(d, { target });
+    return out.ok
+      ? []
+      : out.refusals.filter((r) => r.pointers.includes("/totals/tax")).map((r) => r.rule);
+  };
+  test("an invoice's at both targets; a credit note's at 1.1.4 only", () => {
+    for (const target of ["pint-aunz@1.1.3", T114] as const) {
+      expect(named(tax("payment", "0"), target)).toEqual(["aligned-ibrp-005", "ibr-124"]);
+      expect(named(tax("credit-note-two-references", "0"), target)).toEqual(
+        target === T114 ? ["aligned-ibrp-005", "ibr-124"] : ["aligned-ibrp-005"],
+      );
+    }
+  });
+  test("past the currency's decimals at 1.1.4: three in BHD is none, four is both", () => {
+    expect(named(tax("payment", "0", "BHD"), T114)).toEqual([]);
+    expect(named(tax("payment", "00", "BHD"), T114)).toEqual(["aligned-ibrp-005", "ibr-124"]);
+    expect(named(tax("payment", "0", "BHD"), "pint-aunz@1.1.3")).toEqual([
+      "aligned-ibrp-005",
+      "ibr-124",
+    ]);
+  });
+});
+
+describe("the seller's identifiers in scheme SEPA", () => {
+  // Observed: two fire ibr-sr-69 at 1.1.4 only; one fires nothing.
+  const withIds = (n: number) => {
+    const v = JSON.parse(
+      readFileSync(new URL("converter/allowances-charges.json", VECTORS), "utf8"),
+    );
+    const d = v.document;
+    d.supplier.identifiers = [
+      ...(d.supplier.identifiers ?? []),
+      ...Array.from({ length: n }, (_, i) => ({ scheme: "SEPA", value: `A${i + 1}` })),
+    ];
+    return d;
+  };
+  test("two are refused under ibr-sr-69 at 1.1.4, and written at 1.1.3; one is written at both", () => {
+    const two = toUbl(withIds(2), { target: T114 });
+    expect(two.ok ? [] : two.refusals.map((r) => r.rule)).toEqual(["ibr-sr-69"]);
+    expect(toUbl(withIds(2), { target: "pint-aunz@1.1.3" }).ok).toBe(true);
+    expect(toUbl(withIds(1), { target: T114 }).ok).toBe(true);
+  });
+});

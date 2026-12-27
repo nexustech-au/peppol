@@ -368,11 +368,19 @@ describe("toJson maps the document", () => {
     const base = toJson(INVOICE).document;
 
     test("with a GST breakdown, before or after the document currency's: not read, and warned", () => {
-      for (const xml of [
-        withTaxCurrency(edit(INVOICE, total, inUsd(total) + total)),
-        withTaxCurrency(edit(INVOICE, total, total + inUsd(total))),
-        edit(INVOICE, total, inUsd(total) + total),
-      ]) {
+      // Observed: two breakdowns fire aligned-ibrp-021; with a tax currency and no tax
+      // total without a breakdown, aligned-ibrp-022 too.
+      const no022 = {
+        code: "W_CURRENCY",
+        rule: "aligned-ibrp-022",
+        detail:
+          "[aligned-ibrp-022] 0 tax totals have no tax breakdown: PINT A-NZ takes 1, with a tax currency",
+      };
+      for (const [xml, more] of [
+        [withTaxCurrency(edit(INVOICE, total, inUsd(total) + total)), [no022]],
+        [withTaxCurrency(edit(INVOICE, total, total + inUsd(total))), [no022]],
+        [edit(INVOICE, total, inUsd(total) + total), []],
+      ] as const) {
         const { document, report } = toJson(xml);
         expect(document.taxes).toEqual(base.taxes);
         expect(document.totals?.tax).toBe(base.totals?.tax);
@@ -383,6 +391,7 @@ describe("toJson maps the document", () => {
             detail:
               "[aligned-ibrp-021] A tax total in USD has a tax breakdown: it is kept as received, and only the AUD one is read",
           },
+          ...more,
         ]);
         expect(report.warnings.map((w) => w.code)).not.toContain("W_TAX_NOT_GST");
         expect(
@@ -861,7 +870,9 @@ describe("toJson maps the document", () => {
       expect(document.ext?.["org.peppol"]?.unmapped?.map((u) => u.path)).toEqual([
         "/Invoice/cac:TaxTotal[1]",
       ]);
-      expect(report.warnings.map((w) => [w.code, w.path])).toEqual([
+      // Two tax totals with a breakdown: aligned-ibrp-021, as the validator fires.
+      expect(report.warnings.map((w) => [w.code, w.path ?? w.rule])).toEqual([
+        ["W_CURRENCY", "aligned-ibrp-021"],
         ["W_TAX_NOT_GST", "/Invoice/cac:TaxTotal[1]/cac:TaxSubtotal[1]"],
       ]);
     });
@@ -943,7 +954,8 @@ describe("toJson maps the document", () => {
         "<cac:TaxTotal>",
         `<cac:TaxTotal><cbc:TaxAmount currencyID="AUD">29.00</cbc:TaxAmount>${WET}</cac:TaxTotal><cac:TaxTotal>`,
       );
-      expect(codes(total(withWet, "226.89"))).toEqual(["W_TAX_NOT_GST"]);
+      // Two tax totals with a breakdown: aligned-ibrp-021 (W_CURRENCY), as the validator fires.
+      expect(codes(total(withWet, "226.89"))).toEqual(["W_CURRENCY", "W_TAX_NOT_GST"]);
       // Neither net + GST nor net + GST + WET: still a gap.
       expect(codes(total(withWet, "226.95"))).toContain("W_ARITH_TOTAL");
     });
@@ -1059,11 +1071,94 @@ describe("toJson maps the document", () => {
         const warned = toJson(xml, target === undefined ? {} : { target }).report.warnings.filter(
           (w) => w.code === "W_CURRENCY",
         );
-        const expected = both || target !== "pint-aunz@1.1.3" ? ends.length : 0;
+        // With no target, only what both targets fire.
+        const expected = both || target === "pint-aunz@1.1.4" ? ends.length : 0;
         expect({ target, n: warned.length }).toEqual({ target, n: expected });
         for (const [i, w] of warned.entries())
           expect(w.path?.endsWith(ends[i] as string)).toBe(true);
       }
+  });
+
+  test("the tax totals, with and without a breakdown, are warned as the validator counts them", () => {
+    const total = /<cac:TaxTotal>[\s\S]*?<\/cac:TaxTotal>/.exec(INVOICE)?.[0] as string;
+    const amount = /<cbc:TaxAmount currencyID="AUD">([^<]*)</.exec(total)?.[1];
+    const bare = (c: string) =>
+      `<cac:TaxTotal><cbc:TaxAmount currencyID="${c}">${amount}</cbc:TaxAmount></cac:TaxTotal>`;
+    const breakdown = (c: string) => total.replaceAll('currencyID="AUD"', `currencyID="${c}"`);
+    const rules = (totals: string, tax?: string) => {
+      let xml = edit(INVOICE, total, totals);
+      if (tax !== undefined)
+        xml = edit(
+          xml,
+          "</cbc:DocumentCurrencyCode>",
+          `</cbc:DocumentCurrencyCode><cbc:TaxCurrencyCode>${tax}</cbc:TaxCurrencyCode>`,
+        );
+      return toJson(xml, { target: "pint-aunz@1.1.4" })
+        .report.warnings.filter((w) => w.code === "W_CURRENCY")
+        .map((w) => w.rule)
+        .sort();
+    };
+    // Observed at 1.1.4: no breakdown fires aligned-ibrp-021 and, with no tax
+    // currency and a tax total without one, aligned-ibrp-022.
+    expect(rules(bare("AUD"))).toEqual(["aligned-ibrp-021", "aligned-ibrp-022"]);
+    // Two in the document currency, both with a breakdown: 021 and ibr-sr-65.
+    expect(rules(breakdown("AUD") + breakdown("AUD"))).toEqual(["aligned-ibrp-021", "ibr-sr-65"]);
+    // One with a breakdown and one without, no tax currency: 022 and ibr-sr-65.
+    expect(rules(breakdown("AUD") + bare("AUD"))).toEqual(["aligned-ibrp-022", "ibr-sr-65"]);
+    // Two in the tax currency: 022 and ibr-sr-66; one: none.
+    expect(rules(breakdown("AUD") + bare("USD") + bare("USD"), "USD")).toEqual([
+      "aligned-ibrp-022",
+      "ibr-sr-66",
+    ]);
+    expect(rules(breakdown("AUD") + bare("USD"), "USD")).toEqual([]);
+  });
+
+  test("a credit note's tax total off its rows is warned under ibr-co-14 at 1.1.4 only", () => {
+    // Observed: 1.1.3 doesn't test a credit note's by ibr-co-14; with no target, what both fire.
+    const cn = ubl("credit-note-two-references");
+    const off = cn.replace(
+      /(<cac:TaxTotal>\s*<cbc:TaxAmount currencyID="AUD">)([^<]*)</,
+      (_m, open, v) => `${open}${(Number(v) + 1).toFixed(2)}<`,
+    );
+    const rules = (target?: "pint-aunz@1.1.3" | "pint-aunz@1.1.4") =>
+      toJson(off, target === undefined ? {} : { target }).report.warnings.map((w) => w.rule);
+    expect(rules("pint-aunz@1.1.4")).toContain("ibr-co-14");
+    expect(rules("pint-aunz@1.1.3")).not.toContain("ibr-co-14");
+    expect(rules()).not.toContain("ibr-co-14");
+    expect(rules("pint-aunz@1.1.3")).toContain("ibr-co-15");
+  });
+
+  test("a currency off the list, or a tax currency with no tax total in it, is warned as the validator fires", () => {
+    const rules = (xml: string) =>
+      toJson(xml, { target: "pint-aunz@1.1.4" })
+        .report.warnings.filter((w) => w.code === "W_CURRENCY")
+        .map((w) => w.rule);
+    // Observed: every amount in "aud" fires ibr-cl-03 (each one) and ibr-cl-04, and no other.
+    const aud = edit(
+      INVOICE,
+      "<cbc:DocumentCurrencyCode>AUD<",
+      "<cbc:DocumentCurrencyCode>aud<",
+    ).replaceAll('currencyID="AUD"', 'currencyID="aud"');
+    expect([...new Set(rules(aud))].sort()).toEqual(["ibr-cl-03", "ibr-cl-04"]);
+    expect(rules(aud).filter((r) => r === "ibr-cl-03").length).toBeGreaterThan(5);
+    // Observed: a tax currency "aud" with a tax total in NZD fires ibr-053, ibr-084 and ibr-cl-05.
+    const total = /<cac:TaxTotal>[\s\S]*?<cbc:TaxAmount currencyID="AUD">([^<]*)</.exec(
+      INVOICE,
+    )?.[1];
+    const taxCurrency = (code: string) =>
+      edit(
+        edit(
+          INVOICE,
+          "</cbc:DocumentCurrencyCode>",
+          `</cbc:DocumentCurrencyCode><cbc:TaxCurrencyCode>${code}</cbc:TaxCurrencyCode>`,
+        ),
+        "<cac:LegalMonetaryTotal>",
+        `<cac:TaxTotal><cbc:TaxAmount currencyID="NZD">${total}</cbc:TaxAmount></cac:TaxTotal><cac:LegalMonetaryTotal>`,
+      );
+    expect(rules(taxCurrency("aud")).sort()).toEqual(["ibr-053", "ibr-084", "ibr-cl-05"]);
+    // Observed: padded, it fires ibr-053 alone (compared as printed); NZD, none.
+    expect(rules(taxCurrency(" NZD "))).toEqual(["ibr-053"]);
+    expect(rules(taxCurrency("NZD"))).toEqual([]);
   });
 
   test("a padded document currency or amount is trimmed, and warned under the raw-text rule it fails", () => {

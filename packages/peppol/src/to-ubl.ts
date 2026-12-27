@@ -1979,6 +1979,21 @@ function convert(
     }
   };
   for (const key of MONEY_TOTALS) checkMoney(doc.totals?.[key], `/totals/${key}`);
+  // The tax total's own amount is tested by ibr-124 too, wherever aligned-ibrp-005
+  // is: on an invoice at both targets, on a credit note at 1.1.4 only.
+  const tax = doc.totals?.tax;
+  if (
+    typeof tax === "string" &&
+    isDecimalString(tax) &&
+    scaleOf(tax) > minor &&
+    (!isCreditNote || target !== "pint-aunz@1.1.3")
+  )
+    refuse(
+      "ibr-124",
+      "too_many_decimals",
+      ["/totals/tax"],
+      `The tax total ${tax} has more than ${minor} decimals`,
+    );
   taxCodes.forEach((c, k) => {
     checkDecimal(c.percent, `/tax_codes/${k}/percent`);
   });
@@ -3646,6 +3661,17 @@ function convert(
           : `The identifier scheme ${JSON.stringify(id.scheme)} isn't on PINT A-NZ's ISO 6523 list`,
       );
     });
+  // At 1.1.4 the seller has at most one identifier in scheme SEPA (ibr-sr-69).
+  const sepa = (doc.supplier?.identifiers ?? []).flatMap((id, i) =>
+    id?.legal !== true && isSepa(id?.scheme, "/supplier") ? [`/supplier/identifiers/${i}`] : [],
+  );
+  if (target === "pint-aunz@1.1.4" && sepa.length > 1)
+    refuse(
+      "ibr-sr-69",
+      "invalid_value",
+      sepa,
+      `The seller has ${sepa.length} identifiers in scheme SEPA: PINT A-NZ allows one`,
+    );
   // A party has one legal registration identifier (ibt-030, ibt-047): UBL's
   // legal entity holds one, and 1.1.4 tests that one is given (ibr-100, ibr-103).
   for (const [party, ptr, rule, ibt] of [

@@ -54,6 +54,7 @@ import {
 import { PeppolXmlError } from "./errors";
 import { keptUnchecked, schemaFailures } from "./kept-fragments";
 import { currencyDecimals, pintCodeLists } from "./pint-code-lists";
+import { PUBLISHED_RULES } from "./published-rules";
 import { type ConversionReport, type DerivedTerm, newReport } from "./report";
 import { bookkeeScheme, identifierRule } from "./schemes";
 import { CUSTOMIZATION_ID, isTarget, type Target } from "./targets";
@@ -602,12 +603,15 @@ export function toJson(xml: string | Uint8Array, options: ToJsonOptions = {}): T
   const otherTaxes: { el: XmlElement; amount: Decimal | undefined; inMapped: boolean }[] = [];
   // A breakdown in another currency's tax total is kept as received, not read: PINT A-NZ
   // allows one tax total with a breakdown, and the other currency's is the tax total alone.
-  // It fails aligned-ibrp-021 only beside another breakdown.
+  // aligned-ibrp-021 holds where exactly one tax total has a breakdown, whatever
+  // its currency: none, or a second, fails it.
   const breakdowns = taxTotals.filter((tt) => subtotals(tt).length > 0).length;
+  let warned021 = false;
   for (const tt of taxTotals) {
     if (inCurrency.includes(tt) || subtotals(tt).length === 0) continue;
     if (breakdowns < 2) continue;
     const cur = r.peekAttr(r.one(tt, cbc("TaxAmount")), "currencyID") as string;
+    warned021 = true;
     warn(
       "W_CURRENCY",
       `[aligned-ibrp-021] A tax total in ${cur} has a tax breakdown: it is kept as received, and only the ${currency ?? "document currency"} one is read`,
@@ -615,6 +619,24 @@ export function toJson(xml: string | Uint8Array, options: ToJsonOptions = {}): T
       "aligned-ibrp-021",
     );
   }
+  if (taxTotals.length > 0 && !warned021 && breakdowns !== 1)
+    warn(
+      "W_CURRENCY",
+      `[aligned-ibrp-021] ${breakdowns} tax totals have a tax breakdown: PINT A-NZ takes exactly one`,
+      undefined,
+      "aligned-ibrp-021",
+    );
+  // aligned-ibrp-022: the tax totals with no breakdown are one with a tax
+  // currency, and none without.
+  const bare = taxTotals.length - breakdowns;
+  const wantBare = r.one(root, cbc("TaxCurrencyCode")) === undefined ? 0 : 1;
+  if (taxTotals.length > 0 && bare !== wantBare)
+    warn(
+      "W_CURRENCY",
+      `[aligned-ibrp-022] ${bare} tax totals have no tax breakdown: PINT A-NZ takes ${wantBare}, with${wantBare === 0 ? " no" : " a"} tax currency`,
+      undefined,
+      "aligned-ibrp-022",
+    );
   for (const tt of inCurrency) {
     for (const st of subtotals(tt)) {
       if (isGstSubtotal(st) || (tt === taxTotal && !splitOthers)) continue;
@@ -805,6 +827,10 @@ export function toJson(xml: string | Uint8Array, options: ToJsonOptions = {}): T
     const eight = /^aligned-ibrp-([szego])-08-aunz$/.exec(failure.rule);
     if (eight !== null && unsummed.has((eight[1] as string).toUpperCase())) continue;
     if (failure.rule === "ibr-co-14" && taxHoldsWithOthers) continue;
+    // 1.1.3 doesn't test a credit note's tax total by ibr-co-14: with no target,
+    // only what both targets fire is warned.
+    if (failure.rule === "ibr-co-14" && isCreditNote && options.target !== "pint-aunz@1.1.4")
+      continue;
     if (failure.rule === "ibr-co-15" && totalHoldsWithOthers) continue;
     report.warnings.push({
       code: "W_ARITH_TOTAL",
@@ -867,89 +893,137 @@ export function toJson(xml: string | Uint8Array, options: ToJsonOptions = {}): T
     });
   }
 
-  // The document currency is kept as given. One not on the list fails ibr-cl-04.
+  // The document currency is kept as given. The warnings are each rule the source
+  // fails, at the target; with none given, only what both targets fire.
+  const at114 = options.target === "pint-aunz@1.1.4";
   const currencyEl = r.one(root, cbc("DocumentCurrencyCode"));
-  const lists = pintCodeLists(options.target ?? "pint-aunz@1.1.4");
-  if (currency !== undefined && currencyEl !== undefined && !lists.currency.has(currency))
+  const lists = pintCodeLists(options.target ?? "pint-aunz@1.1.3");
+  const currencyWarning = (rule: string, detail: string, el: XmlElement) =>
     report.warnings.push({
       code: "W_CURRENCY",
-      rule: "ibr-cl-04",
-      detail: `[ibr-cl-04] The document currency "${currency}" isn't an ISO 4217 code PINT A-NZ takes: it is kept as given`,
-      path: pathOf(r, currencyEl),
+      rule,
+      detail: `[${rule}] ${detail}`,
+      path: pathOf(r, el),
     });
-  // PINT A-NZ compares the document currency as printed with a tax total's
-  // currencyID for ibr-co-15 (and, normalized, for ibr-sr-65 at 1.1.4): with no tax
-  // total in it, the total isn't net plus tax, and there is no tax total in the
-  // document's currency.
-  // A tax total with no tax amount is the schema's to refuse: its currency isn't judged.
+  // ibr-cl-04 and ibr-cl-05: a currency code not on the list, once trimmed.
+  if (currency !== undefined && currencyEl !== undefined && !lists.currency.has(currency))
+    currencyWarning(
+      "ibr-cl-04",
+      `The document currency "${currency}" isn't an ISO 4217 code PINT A-NZ takes: it is kept as given`,
+      currencyEl,
+    );
+  const taxCurrencyEl = r.one(root, cbc("TaxCurrencyCode"));
+  const taxCurrency = taxCurrencyEl === undefined ? undefined : xmlTrim(textOf(taxCurrencyEl));
+  if (taxCurrencyEl !== undefined && !lists.currency.has(taxCurrency as string))
+    currencyWarning(
+      "ibr-cl-05",
+      `The tax currency "${taxCurrency}" isn't an ISO 4217 code PINT A-NZ takes: it is kept as received`,
+      taxCurrencyEl,
+    );
+  // ibr-cl-03: each amount's currencyID, once trimmed (at 1.1.4 a paid and a per-unit amount too).
+  const clThree = new Set(CL_03_AMOUNTS);
+  if (at114) for (const n of IBR_126_AMOUNTS_114) clThree.add(n);
+  const scanCodes = (el: XmlElement) => {
+    const cur =
+      el.ns === NS.cbc && clThree.has(el.local) ? r.peekAttr(el, "currencyID") : undefined;
+    if (cur !== undefined && !lists.currency.has(xmlTrim(cur)))
+      currencyWarning(
+        "ibr-cl-03",
+        `${el.local} ${xmlTrim(textOf(el))} is in "${cur}", which isn't an ISO 4217 code PINT A-NZ takes: it is kept as received`,
+        el,
+      );
+    for (const c of el.children) if (c.kind === "element") scanCodes(c);
+  };
+  scanCodes(root);
+  // A tax total's currency: ibr-co-15 compares the document currency as printed,
+  // and ibr-053 the tax currency; ibr-sr-65 (at 1.1.4) and ibr-084, each trimmed. A tax total with no tax amount is the
+  // schema's to refuse: its currency isn't judged.
   const taxCurrencies = taxTotals.flatMap((tt) => {
     const amount = r.one(tt, cbc("TaxAmount"));
     return amount === undefined ? [] : [r.peekAttr(amount, "currencyID")];
   });
-  if (currencyEl !== undefined && taxCurrencies.length > 0) {
-    const printed = textOf(currencyEl);
+  const printed = currencyEl === undefined ? undefined : textOf(currencyEl);
+  if (currencyEl !== undefined && printed !== undefined && taxCurrencies.length > 0) {
     const totalIn = (code: string) => taxCurrencies.includes(code);
     const net = parseDecimal(xmlTrim(textOf(r.one(lmt, cbc("TaxExclusiveAmount")) ?? root)));
     const gross = parseDecimal(xmlTrim(textOf(r.one(lmt, cbc("TaxInclusiveAmount")) ?? root)));
     if (!totalIn(printed) && net !== null && gross !== null && compare(net, gross) !== 0)
-      report.warnings.push({
-        code: "W_CURRENCY",
-        rule: "ibr-co-15",
-        detail: `[ibr-co-15] No tax total is in the document currency "${printed}" as printed, so PINT A-NZ finds the total with tax isn't the total without tax plus tax`,
-        path: pathOf(r, currencyEl),
-      });
-    if (options.target !== "pint-aunz@1.1.3" && !totalIn(xmlTrim(printed)))
-      report.warnings.push({
-        code: "W_CURRENCY",
-        rule: "ibr-sr-65",
-        detail: `[ibr-sr-65] No tax total is in the document currency "${xmlTrim(printed)}"`,
-        path: pathOf(r, currencyEl),
-      });
+      currencyWarning(
+        "ibr-co-15",
+        `No tax total is in the document currency "${printed}" as printed, so PINT A-NZ finds the total with tax isn't the total without tax plus tax`,
+        currencyEl,
+      );
+    // At 1.1.4: exactly one tax total in the document currency (ibr-sr-65), and at
+    // most one in the tax currency (ibr-sr-66).
+    const totalsIn = (code: string) => taxCurrencies.filter((c) => c === code).length;
+    if (at114 && totalsIn(xmlTrim(printed)) !== 1)
+      currencyWarning(
+        "ibr-sr-65",
+        `${totalsIn(xmlTrim(printed))} tax totals are in the document currency "${xmlTrim(printed)}": PINT A-NZ takes one`,
+        currencyEl,
+      );
+    if (at114 && taxCurrency !== undefined && totalsIn(taxCurrency) > 1)
+      currencyWarning(
+        "ibr-sr-66",
+        `${totalsIn(taxCurrency)} tax totals are in the tax currency "${taxCurrency}": PINT A-NZ takes one`,
+        taxCurrencyEl as XmlElement,
+      );
+    if (taxCurrencyEl !== undefined && !totalIn(textOf(taxCurrencyEl)))
+      currencyWarning(
+        "ibr-053",
+        `No tax total is in the tax currency "${textOf(taxCurrencyEl)}" as printed`,
+        taxCurrencyEl,
+      );
+    if (taxCurrency !== undefined && (!totalIn(xmlTrim(printed)) || !totalIn(taxCurrency)))
+      currencyWarning(
+        "ibr-084",
+        `With a tax currency "${taxCurrency}", there must be a tax total in it and one in the document currency "${xmlTrim(printed)}"`,
+        taxCurrencyEl as XmlElement,
+      );
   }
-  // ibr-126: every amount it tests is in the document currency, as printed. A padded
-  // currency code fails it for every amount: it is warned once.
-  if (currency !== undefined && currencyEl !== undefined && textOf(currencyEl) !== currency)
-    report.warnings.push({
-      code: "W_CURRENCY",
-      rule: "ibr-126",
-      detail: `[ibr-126] The document currency "${textOf(currencyEl)}" is padded: PINT A-NZ compares it as printed with each amount's currencyID; read as ${currency}`,
-      path: pathOf(r, currencyEl),
-    });
-  else {
-    const tested = new Set(IBR_126_AMOUNTS);
-    if (options.target !== "pint-aunz@1.1.3") for (const n of IBR_126_AMOUNTS_114) tested.add(n);
-    const inTaxTotal = new Set(["TaxAmount", "TaxableAmount"]);
-    const scanAmounts = (el: XmlElement, ancestors: XmlElement[]) => {
-      if (el.ns === NS.cac && el.local === "ItemPriceExtension") return;
-      let isTested = el.ns === NS.cbc && tested.has(el.local);
-      if (el.ns === NS.cbc && inTaxTotal.has(el.local)) {
-        // TaxTotal/TaxAmount, or TaxTotal/TaxSubtotal/(TaxableAmount | TaxAmount), of a
-        // tax total whose own TaxAmount is in the document currency.
-        const parent = ancestors.at(-1);
-        const total =
-          parent?.local === "TaxTotal" && el.local === "TaxAmount"
-            ? parent
-            : parent?.local === "TaxSubtotal" && ancestors.at(-2)?.local === "TaxTotal"
-              ? ancestors.at(-2)
-              : undefined;
-        const own = total?.children.find(
-          (c): c is XmlElement =>
-            c.kind === "element" && c.ns === NS.cbc && c.local === "TaxAmount",
-        );
-        isTested = own !== undefined && r.peekAttr(own, "currencyID") === currency;
-      }
-      const cur = isTested ? r.peekAttr(el, "currencyID") : undefined;
-      if (isTested && cur !== currency)
-        report.warnings.push({
-          code: "W_CURRENCY",
-          rule: "ibr-126",
-          detail: `[ibr-126] ${el.local} ${xmlTrim(textOf(el))} is in ${cur ?? "(no currency)"}, not the document currency ${currency ?? "(none given)"}: its currency is kept as received`,
-          path: pathOf(r, el),
-        });
-      for (const c of el.children) if (c.kind === "element") scanAmounts(c, [...ancestors, el]);
-    };
-    scanAmounts(root, []);
-  }
+  // ibr-126: every amount it tests is in the document currency, as printed.
+  const tested = new Set(IBR_126_AMOUNTS);
+  if (at114) for (const n of IBR_126_AMOUNTS_114) tested.add(n);
+  const inTaxTotal = new Set(["TaxAmount", "TaxableAmount"]);
+  const mismatched: { el: XmlElement; cur: string | undefined }[] = [];
+  const scanAmounts = (el: XmlElement, ancestors: XmlElement[]) => {
+    if (el.ns === NS.cac && el.local === "ItemPriceExtension") return;
+    let isTested = el.ns === NS.cbc && tested.has(el.local);
+    if (el.ns === NS.cbc && inTaxTotal.has(el.local)) {
+      // TaxTotal/TaxAmount, or TaxTotal/TaxSubtotal/(TaxableAmount | TaxAmount), of a
+      // tax total whose own TaxAmount is in the document currency.
+      const parent = ancestors.at(-1);
+      const total =
+        parent?.local === "TaxTotal" && el.local === "TaxAmount"
+          ? parent
+          : parent?.local === "TaxSubtotal" && ancestors.at(-2)?.local === "TaxTotal"
+            ? ancestors.at(-2)
+            : undefined;
+      const own = total?.children.find(
+        (c): c is XmlElement => c.kind === "element" && c.ns === NS.cbc && c.local === "TaxAmount",
+      );
+      isTested = own !== undefined && r.peekAttr(own, "currencyID") === printed;
+    }
+    const cur = isTested ? r.peekAttr(el, "currencyID") : undefined;
+    if (isTested && cur !== printed) mismatched.push({ el, cur });
+    for (const c of el.children) if (c.kind === "element") scanAmounts(c, [...ancestors, el]);
+  };
+  scanAmounts(root, []);
+  // A padded currency code fails it for every amount: it is warned once.
+  if (currencyEl !== undefined && printed !== currency) {
+    if (mismatched.length > 0)
+      currencyWarning(
+        "ibr-126",
+        `The document currency "${printed}" is padded: PINT A-NZ compares it as printed with each amount's currencyID; read as ${currency}`,
+        currencyEl,
+      );
+  } else
+    for (const { el, cur } of mismatched)
+      currencyWarning(
+        "ibr-126",
+        `${el.local} ${xmlTrim(textOf(el))} is in ${cur ?? "(no currency)"}, not the document currency ${currency ?? "(none given)"}: its currency is kept as received`,
+        el,
+      );
 
   // An ABN or GLN (an NZBN is one) that fails its check, where PINT tests it: an
   // electronic address, a party identifier or a company id, by its schemeID.
@@ -1640,6 +1714,11 @@ const IBR_126_AMOUNTS = [
   "PayableAmount",
 ];
 const IBR_126_AMOUNTS_114 = ["PaidAmount", "PerUnitAmount"];
+
+/** The amounts ibr-cl-03 tests the currencyID of, at both targets: its published contexts. */
+const CL_03_AMOUNTS = (PUBLISHED_RULES.find((rule) => rule.id === "ibr-cl-03")?.context ?? []).map(
+  (step) => (step.at(-1) as string).replace(/^cbc:/, ""),
+);
 
 /** The rule each monetary total (and the tax total's amount) is tested under as raw text. */
 const RAW_TOTAL_RULES: ReadonlyMap<string, string> = new Map([

@@ -398,7 +398,12 @@ describe.skipIf(!READY)(
         edit(PAYMENT, total, usd + total),
       ]) {
         const warned = toJson(xml).report.warnings.filter((w) => w.code === "W_CURRENCY");
-        expect(warned.map((w) => w.rule)).toEqual(["aligned-ibrp-021"]);
+        // Each of the two that fires is warned: aligned-ibrp-022 too, with a tax currency.
+        for (const target of TARGETS)
+          expect({ target, warned: warned.map((w) => w.rule).sort() }).toEqual({
+            target,
+            warned: validate(xml, target).all.filter((r) => /^aligned-ibrp-02[12]$/.test(r)),
+          });
         for (const target of TARGETS)
           expect({ target, fired: validate(xml, target).fired }).toMatchObject({
             target,
@@ -708,6 +713,103 @@ describe.skipIf(!READY)(
         );
         expect({ target, warned: warnedRules(xml, target) }).toEqual({ target, warned: all });
         expect(toJson(xml, { target }).document.currency).toBe("aud");
+      }
+    });
+
+    // The document currency and, with a tax currency, a second tax total in it: each
+    // rule the source fails is warned at its target; with none, what both fire.
+    test.each([
+      ["aud", "NZD", true, "AUD"],
+      [" AUD", "NZD", true, "AUD"],
+      ["QQQ", "NZD", true, "AUD"],
+      ["aud", "NZD", true, "aud"],
+      [" AUD", "NZD", true, " AUD"],
+      ["QQQ", "NZD", true, "QQQ"],
+      ["aud", undefined, false, "aud"],
+      [" AUD", undefined, false, " AUD"],
+      ["AUD", "aud", true, "AUD"],
+      ["AUD", "NZD", true, "AUD"],
+      ["AUD", " NZD ", true, "AUD"],
+      ["AUD", "nzd", true, "AUD"],
+    ] as const)(
+      "currency %p, tax currency %p, a second tax total %p, amounts in %p: warned as the validator fires",
+      (doc, tax, second, amounts) => {
+        const total = /<cac:TaxTotal>[\s\S]*?<\/cac:TaxTotal>/.exec(PAYMENT)?.[0] as string;
+        const amount = /<cbc:TaxAmount currencyID="AUD">([^<]*)</.exec(total)?.[1];
+        let xml = PAYMENT.replace(
+          "<cbc:DocumentCurrencyCode>AUD</cbc:DocumentCurrencyCode>",
+          `<cbc:DocumentCurrencyCode>${doc}</cbc:DocumentCurrencyCode>${tax === undefined ? "" : `<cbc:TaxCurrencyCode>${tax}</cbc:TaxCurrencyCode>`}`,
+        ).replaceAll('currencyID="AUD"', `currencyID="${amounts}"`);
+        if (second)
+          xml = xml.replace(
+            /<\/cac:TaxTotal>/,
+            `</cac:TaxTotal><cac:TaxTotal><cbc:TaxAmount currencyID="NZD">${amount}</cbc:TaxAmount></cac:TaxTotal>`,
+          );
+        const fired = Object.fromEntries(TARGETS.map((t) => [t, validate(xml, t).all]));
+        const both = (fired[TARGETS[0]] as string[]).filter((r) =>
+          (fired[TARGETS[1]] as string[]).includes(r),
+        );
+        for (const target of [...TARGETS, undefined]) {
+          const warned = [
+            ...new Set(
+              toJson(xml, target === undefined ? {} : { target })
+                .report.warnings.filter((w) => w.code === "W_CURRENCY")
+                .map((w) => w.rule),
+            ),
+          ].sort();
+          const want = target === undefined ? both : (fired[target] as string[]);
+          expect({ target, warned }).toEqual({ target, warned: want });
+        }
+      },
+    );
+
+    // Tax totals with and without a breakdown, in the document and the tax currency:
+    // each tax-total currency rule the source fails is warned, at its target.
+    const CURRENCY_RULES =
+      /^(aligned-ibrp-02[12]|ibr-053|ibr-084|ibr-sr-6[56]|ibr-cl-0[345]|ibr-126)$/;
+    test.each([
+      [undefined, ["bare AUD"]],
+      ["USD", ["bare AUD", "bare USD"]],
+      [undefined, ["breakdown USD"]],
+      ["USD", ["bare AUD"]],
+      ["USD", ["breakdown USD"]],
+      ["USD", ["breakdown AUD", "bare USD"]],
+      ["USD", ["breakdown AUD", "bare AUD"]],
+      [undefined, ["breakdown AUD", "breakdown USD"]],
+      ["USD", ["bare USD", "breakdown AUD"]],
+      [undefined, ["breakdown AUD", "breakdown AUD"]],
+      [undefined, ["breakdown AUD", "bare AUD"]],
+      ["USD", ["breakdown AUD", "bare USD", "bare USD"]],
+    ] as const)("tax currency %p, tax totals %p: warned as the validator fires", (tax, totals) => {
+      const total = /<cac:TaxTotal>[\s\S]*?<\/cac:TaxTotal>/.exec(PAYMENT)?.[0] as string;
+      const amount = /<cbc:TaxAmount currencyID="AUD">([^<]*)</.exec(total)?.[1];
+      const one = (t: string) => {
+        const [kind, currency] = t.split(" ");
+        return kind === "bare"
+          ? `<cac:TaxTotal><cbc:TaxAmount currencyID="${currency}">${amount}</cbc:TaxAmount></cac:TaxTotal>`
+          : total.replaceAll('currencyID="AUD"', `currencyID="${currency}"`);
+      };
+      let xml = PAYMENT.replace(total, totals.map(one).join(""));
+      if (tax !== undefined)
+        xml = edit(
+          xml,
+          "</cbc:DocumentCurrencyCode>",
+          `</cbc:DocumentCurrencyCode><cbc:TaxCurrencyCode>${tax}</cbc:TaxCurrencyCode>`,
+        );
+      for (const target of TARGETS) {
+        const warned = [
+          ...new Set(
+            toJson(xml, { target })
+              .report.warnings.filter(
+                (w) => w.code === "W_CURRENCY" && CURRENCY_RULES.test(w.rule ?? ""),
+              )
+              .map((w) => w.rule),
+          ),
+        ].sort();
+        expect({ target, warned }).toEqual({
+          target,
+          warned: validate(xml, target).all.filter((r) => CURRENCY_RULES.test(r)),
+        });
       }
     });
 

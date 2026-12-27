@@ -1,6 +1,7 @@
 // PINT A-NZ rules on the form of an amount or a date, evaluated on the
 // written document at each amount or date in a kept fragment, wherever the
-// fragment is placed, a quantity's unit code (ibr-cl-23), and the rule that
+// fragment is placed, a quantity's unit code (ibr-cl-23), an allowance or
+// charge reason code (ibr-cl-19, ibr-cl-20), and the rule that
 // a tax point date and an invoicing period description code are not both
 // given.
 //
@@ -15,7 +16,9 @@
 // its currency's minor unit (currencyDecimals), a paid amount and a per-unit
 // tax amount are read for their currency too, and a payment's received date
 // and an instalment's due date for their form: observed to fire at 1.1.4
-// only. No rule text is taken from
+// only. A reason code is read trimmed, against the list its allowance or
+// charge's indicator names (false or 0, true or 1, trimmed): observed on a
+// price discount at both. No rule text is taken from
 // the validation artefacts, and no publisher XPath is run.
 //
 // A kept tax total's decimals and currency code, and a kept price discount's
@@ -76,6 +79,8 @@ const QUANTITIES = new Set(["InvoicedQuantity", "BaseQuantity", "CreditedQuantit
 export const VALUE_RULE_IDS: ReadonlySet<string> = new Set([
   "ibr-119",
   "ibr-cl-23",
+  "ibr-cl-19",
+  "ibr-cl-20",
   "aligned-ibrp-005",
   "ibr-cl-03",
   "ibr-126",
@@ -89,8 +94,23 @@ export const VALUE_RULE_IDS: ReadonlySet<string> = new Set([
  * price discount's currency. The rules left here for each.
  */
 const READ_THERE: Readonly<Record<string, ReadonlySet<string>>> = {
-  "tax-total": new Set(["ibr-126", "ibr-073", "aligned-ibrp-006", "ibr-cl-23", "ibr-119"]),
-  "price-discount": new Set(["ibr-073", "aligned-ibrp-006", "ibr-cl-23", "ibr-119"]),
+  "tax-total": new Set([
+    "ibr-126",
+    "ibr-073",
+    "aligned-ibrp-006",
+    "ibr-cl-23",
+    "ibr-119",
+    "ibr-cl-19",
+    "ibr-cl-20",
+  ]),
+  "price-discount": new Set([
+    "ibr-073",
+    "aligned-ibrp-006",
+    "ibr-cl-23",
+    "ibr-119",
+    "ibr-cl-19",
+    "ibr-cl-20",
+  ]),
 };
 
 /**
@@ -220,6 +240,28 @@ export function keptValueFindings(
     // so one that fails here is refused under `unmapped` before this.
     if (el.ns === NS.cbc && el.local.endsWith("Time") && !isTime(stringValue(el)))
       fail("ibr-119", index, `A kept ${el.local}, "${stringValue(el)}", isn't a time`);
+    // A reason code, on the list its allowance or charge's indicator names.
+    if (
+      isCbc(el, "AllowanceChargeReasonCode") &&
+      parent !== undefined &&
+      isCac(parent, "AllowanceCharge")
+    ) {
+      const indicator = childrenOf(parent).find((c) => isCbc(c, "ChargeIndicator"));
+      const kind = normalizeSpace(indicator === undefined ? "" : stringValue(indicator));
+      const charge = kind === "true" || kind === "1";
+      const rule = charge ? "ibr-cl-20" : "ibr-cl-19";
+      const code = normalizeSpace(stringValue(el));
+      if (
+        (charge || kind === "false" || kind === "0") &&
+        rules.has(rule) &&
+        (code.includes(" ") || !(charge ? lists.chargeReason : lists.allowanceReason).has(code))
+      )
+        fail(
+          rule,
+          index,
+          `A kept ${charge ? "charge" : "allowance"} reason code, "${stringValue(el)}", isn't on the UNCL ${charge ? "7161" : "5189"} list PINT A-NZ takes`,
+        );
+    }
     // A quantity's unit code, where one is given, on the UN/ECE list.
     const unit = attrOf(el, "unitCode");
     if (el.ns === NS.cbc && QUANTITIES.has(el.local) && unit !== undefined) {
