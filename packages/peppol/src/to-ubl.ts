@@ -790,7 +790,9 @@ function withoutFigures(
   secondPass = true;
   try {
     const result = toUbl(clean as unknown as BookkeeDocument, options);
-    return result.ok ? [] : result.refusals;
+    // The kept fragments are read by keptFindings, beside the real figures:
+    // here they would read the figures stood in.
+    return result.ok ? [] : result.refusals.filter((r) => !onKeptOnly(r));
   } finally {
     secondPass = false;
   }

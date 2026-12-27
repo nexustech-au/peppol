@@ -3,8 +3,9 @@
  * library writes, read on the written document, at each target.
  */
 import { describe, expect, test } from "bun:test";
-import { type KeptFinding, keptChecks } from "../src/kept-checks";
-import { keptEvaluated, keptPlace } from "../src/kept-rules";
+import { readFileSync } from "node:fs";
+import { KEPT_OWN, KEPT_READS, type KeptFinding, keptChecks } from "../src/kept-checks";
+import { KEPT_RULES, keptEvaluated, keptPlace } from "../src/kept-rules";
 import { TARGETS } from "../src/targets";
 import { toJson } from "../src/to-json";
 import { toUbl } from "../src/to-ubl";
@@ -104,6 +105,16 @@ describe("a refusal of the caller's fields hides no kept finding", () => {
     });
     expect(rules).toContain("decimal");
     expect(rules).not.toContain("aligned-ibrp-004");
+    // A bad net or quantity: the price can be derived from them.
+    for (const key of ["net", "quantity"]) {
+      const derived = refusedAt("a price discount", (d) => {
+        const line = (d.lines as Record<string, unknown>[])[0] as Record<string, unknown>;
+        line[key] = "abc";
+        delete line.unit_price;
+      });
+      expect(derived).toContain("decimal");
+      expect(derived).not.toContain("aligned-ibrp-004");
+    }
   });
   test("a fragment the schema refuses before writing hides every kept rule, on any fragment", () => {
     const kase = CASES.find((k) => k.name === "a document reference with a blank id");
@@ -123,5 +134,19 @@ describe("a refusal of the caller's fields hides no kept finding", () => {
     const rules = through("two payees (the schema refuses it)", true);
     expect(rules).toEqual(expect.arrayContaining(["ibr-co-15", "unmapped"]));
     expect(rules.filter((r) => !r.startsWith("ibr-co"))).toEqual(["unmapped"]);
+  });
+});
+
+describe("what each kept rule reads", () => {
+  test("every kept rule reads only its fragment, or names the document fields it reads", () => {
+    const rules = [
+      ...KEPT_RULES,
+      ...readFileSync(new URL("../src/kept-checks.ts", import.meta.url), "utf8").matchAll(
+        /fail\(\s*"([^"]+)"/g,
+      ),
+    ].map((r) => (typeof r === "string" ? r : (r[1] as string)));
+    const unsaid = rules.filter((r) => !KEPT_OWN.has(r) && !(r in KEPT_READS));
+    expect(unsaid).toEqual([]);
+    expect(Object.keys(KEPT_READS).filter((r) => KEPT_OWN.has(r))).toEqual([]);
   });
 });

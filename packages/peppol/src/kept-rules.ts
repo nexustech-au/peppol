@@ -144,6 +144,12 @@ const BY_PLACE: Readonly<Record<KeptPlace, readonly string[]>> = {
  * for want of a check. What fails the schema is refused under `unmapped` in
  * any case.
  */
+/** Every rule toUbl evaluates on some kept fragment. */
+export const KEPT_RULES: ReadonlySet<string> = new Set([
+  ...EVERYWHERE,
+  ...Object.values(BY_PLACE).flat(),
+]);
+
 export function keptEvaluated(path: string): ReadonlySet<string> {
   const place = keptPlace(path);
   return new Set([...EVERYWHERE, ...(place === undefined ? [] : BY_PLACE[place])]);
