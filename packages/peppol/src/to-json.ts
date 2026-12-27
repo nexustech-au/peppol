@@ -897,7 +897,14 @@ export function toJson(xml: string | Uint8Array, options: ToJsonOptions = {}): T
   // fails, at the target; with none given, only what both targets fire.
   const at114 = options.target === "pint-aunz@1.1.4";
   const currencyEl = r.one(root, cbc("DocumentCurrencyCode"));
-  const lists = pintCodeLists(options.target ?? "pint-aunz@1.1.3");
+  // A currency code fails at the target's list; with no target, only one on neither
+  // list fails at both.
+  const currencyLists = (
+    options.target === undefined
+      ? (["pint-aunz@1.1.3", "pint-aunz@1.1.4"] as const)
+      : [options.target]
+  ).map((t) => pintCodeLists(t).currency);
+  const listed = (code: string) => currencyLists.some((list) => list.has(code));
   const currencyWarning = (rule: string, detail: string, el: XmlElement) =>
     report.warnings.push({
       code: "W_CURRENCY",
@@ -906,7 +913,7 @@ export function toJson(xml: string | Uint8Array, options: ToJsonOptions = {}): T
       path: pathOf(r, el),
     });
   // ibr-cl-04 and ibr-cl-05: a currency code not on the list, once trimmed.
-  if (currency !== undefined && currencyEl !== undefined && !lists.currency.has(currency))
+  if (currency !== undefined && currencyEl !== undefined && !listed(currency))
     currencyWarning(
       "ibr-cl-04",
       `The document currency "${currency}" isn't an ISO 4217 code PINT A-NZ takes: it is kept as given`,
@@ -914,7 +921,7 @@ export function toJson(xml: string | Uint8Array, options: ToJsonOptions = {}): T
     );
   const taxCurrencyEl = r.one(root, cbc("TaxCurrencyCode"));
   const taxCurrency = taxCurrencyEl === undefined ? undefined : xmlTrim(textOf(taxCurrencyEl));
-  if (taxCurrencyEl !== undefined && !lists.currency.has(taxCurrency as string))
+  if (taxCurrencyEl !== undefined && !listed(taxCurrency as string))
     currencyWarning(
       "ibr-cl-05",
       `The tax currency "${taxCurrency}" isn't an ISO 4217 code PINT A-NZ takes: it is kept as received`,
@@ -926,7 +933,7 @@ export function toJson(xml: string | Uint8Array, options: ToJsonOptions = {}): T
   const scanCodes = (el: XmlElement) => {
     const cur =
       el.ns === NS.cbc && clThree.has(el.local) ? r.peekAttr(el, "currencyID") : undefined;
-    if (cur !== undefined && !lists.currency.has(xmlTrim(cur)))
+    if (cur !== undefined && !listed(xmlTrim(cur)))
       currencyWarning(
         "ibr-cl-03",
         `${el.local} ${xmlTrim(textOf(el))} is in "${cur}", which isn't an ISO 4217 code PINT A-NZ takes: it is kept as received`,

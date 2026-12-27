@@ -36,6 +36,8 @@ describe("PINT A-NZ code lists", () => {
     expect([...b.eas].filter((c) => !a.eas.has(c))).toEqual(["9960"]);
     expect([...b.icd].filter((c) => !a.icd.has(c))).toEqual(["0249", "0250", "0251"]);
     expect(b.unit).toBe(a.unit);
+    // One currency list at both targets.
+    expect(b.currency).toBe(a.currency);
     expect(a.currency.has("AUD") && a.country.has("NZ") && a.paymentMeans.has("Z01")).toBe(true);
   });
 });
