@@ -295,3 +295,20 @@ export function pintCodeLists(target: Target): PintCodeLists {
   if (!Object.hasOwn(BY_TARGET, target)) throw new RangeError(`Unknown target ${String(target)}`);
   return BY_TARGET[target];
 }
+
+/**
+ * The decimals PINT A-NZ allows an amount in `currency` at `target`: two for
+ * every currency at 1.1.3, and at 1.1.4 three for BHD, IQD, JOD, KWD, LYD, OMR
+ * and TND, four for CLF and UYW, and two for every other (JPY included), as
+ * the validator tests them.
+ */
+export function currencyDecimals(currency: string | undefined, target: Target): number {
+  if (target === "pint-aunz@1.1.3") return 2;
+  const c = (currency ?? "")
+    .replace(/[ \t\r\n]+/g, " ")
+    .trim()
+    .toUpperCase();
+  if (["BHD", "IQD", "JOD", "KWD", "LYD", "OMR", "TND"].includes(c)) return 3;
+  if (c === "CLF" || c === "UYW") return 4;
+  return 2;
+}

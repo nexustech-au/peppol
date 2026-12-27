@@ -1166,8 +1166,23 @@ describe("refusals: every reason at once, no partial output", () => {
     ]);
   });
 
-  test("amounts are never rounded: a currency with no decimals", () => {
-    const r = refused(doc("payment", (d) => (d.currency = "JPY")));
+  test("amounts have the decimals PINT A-NZ allows at the target, never rounded", () => {
+    // PINT A-NZ allows two decimals in JPY, as in any currency but a few.
+    for (const target of ["pint-aunz@1.1.3", "pint-aunz@1.1.4"] as const)
+      ok(
+        doc("payment", (d) => (d.currency = "JPY")),
+        { target },
+      );
+    // Three in BHD at 1.1.4; two in every currency at 1.1.3.
+    const bhd = (): BookkeeDocument => {
+      const d = JSON.parse(
+        JSON.stringify(doc("payment")).replace(/"(-?\d+\.\d\d)"/g, '"$10"'),
+      ) as BookkeeDocument;
+      d.currency = "BHD";
+      return d;
+    };
+    ok(bhd(), { target: "pint-aunz@1.1.4" });
+    const r = refused(bhd(), { target: "pint-aunz@1.1.3" });
     expect(r.refusals.length).toBeGreaterThan(0);
     expect(r.refusals.every((x) => x.reason === "too_many_decimals")).toBe(true);
   });

@@ -7,7 +7,7 @@
 import { compare, DECIMAL_PATTERN, parseDecimal, subtract } from "./decimal";
 import { identifierFormatRule } from "./identifier-formats";
 import { type KeptPlace, keptPlace } from "./kept-rules";
-import { pintCodeLists } from "./pint-code-lists";
+import { currencyDecimals, pintCodeLists } from "./pint-code-lists";
 import { identifierRule } from "./schemes";
 import type { Target } from "./targets";
 import { childrenNamed, NS, textOf, type XmlElement, xmlTrim } from "./xml/tree";
@@ -67,14 +67,6 @@ function subtree(el: XmlElement): XmlElement[] {
 function numberOf(value: string): number {
   const v = xmlTrim(value);
   return DECIMAL_PATTERN.test(v) ? Number(v) : Number.NaN;
-}
-
-/** The decimals PINT A-NZ 1.1.4 allows a currency's amounts. */
-function currencyDecimals(currency: string | undefined): number {
-  const c = normalizeSpace(currency ?? "").toUpperCase();
-  if (["BHD", "IQD", "JOD", "KWD", "LYD", "OMR", "TND"].includes(c)) return 3;
-  if (c === "CLF" || c === "UYW") return 4;
-  return 2;
 }
 
 /** The digits after the first point, as the rule counts them: trailing spaces too. */
@@ -208,7 +200,7 @@ export function keptChecks(
           );
         continue;
       }
-      const allowed = v114 ? currencyDecimals(currency) : 2;
+      const allowed = currencyDecimals(currency, target);
       if (decimalsOf(text) > allowed)
         fail(
           "aligned-ibrp-005",

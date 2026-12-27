@@ -18,7 +18,7 @@ import {
   type ResolvedTax,
   taxOfCode,
 } from "./arithmetic";
-import { CREDIT_NOTE_TYPE_CODES, currencyMinorUnits, ISO3166, unitCodeFor } from "./codelists";
+import { CREDIT_NOTE_TYPE_CODES, ISO3166, unitCodeFor } from "./codelists";
 import {
   abs,
   add,
@@ -65,14 +65,14 @@ import {
 import { keptChecks } from "./kept-checks";
 import { type Carried, elementMismatch, uncheckedKind } from "./kept-fragments";
 import { isNzbnEndpoint, SCHEME_ABN, SCHEME_GLN } from "./participant";
-import { pintCodeLists } from "./pint-code-lists";
+import { currencyDecimals, pintCodeLists } from "./pint-code-lists";
 import {
   type ConversionReport,
   type ConversionWarning,
   type DerivedTerm,
   newReport,
 } from "./report";
-import { icdFor } from "./schemes";
+import { icdFor, identifierRule } from "./schemes";
 import { CUSTOMIZATION_ID, isTarget, PROFILE_ID, type Target, targetOn } from "./targets";
 import { UBL_AGGREGATE_TYPES, UBL_MODELS } from "./ubl-schema";
 import { parseXml } from "./xml/parse";
@@ -1756,7 +1756,7 @@ export function toUbl(
 
   // --- Decimals ---------------------------------------------------------------
   const currency = doc.currency;
-  const minor = (currency === undefined ? undefined : currencyMinorUnits(currency)) ?? 2;
+  const minor = currencyDecimals(currency, target);
   const checkMoney = (value: string | undefined, pointer: string) => {
     if (value === undefined) return;
     if (typeof value !== "string" || !isDecimalString(value))
@@ -3085,6 +3085,9 @@ export function toUbl(
           );
         continue;
       }
+      // A GLN is tested as PINT tests any GS1 number: digits, of any length,
+      // with their check digit (ibr-068).
+      if (gln && identifierRule(SCHEME_GLN, id.value) === undefined) continue;
       const glnDigits = id.value.replace(/[\s.-]/g, "");
       const digits = abn
         ? normaliseAbn(id.value)

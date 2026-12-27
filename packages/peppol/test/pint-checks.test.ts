@@ -259,6 +259,13 @@ describe("party identifiers", () => {
     expect(endpoint("0088", "93000")).toEqual([
       ["ibr-068", "invalid_value", ["/buyer/endpoint/value"]],
     ]);
+    // PINT tests a GS1 number of any length by its check digit: a GTIN-8 passes.
+    const gtin8 = ok(
+      doc("payment", (d) => {
+        (d.buyer as Party).endpoint = { scheme: "0088", value: "96385074" };
+      }),
+    );
+    expect(gtin8.xml).toContain('<cbc:EndpointID schemeID="0088">96385074</cbc:EndpointID>');
   });
 
   test("an AU party's legal registration is its ABN, an NZ party's its NZBN", () => {
