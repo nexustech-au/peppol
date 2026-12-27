@@ -5238,6 +5238,33 @@ describe("a line's ext", () => {
     ]);
   });
 
+  test("an object only: anything else is refused under type at it, never thrown", () => {
+    const withExt = (ext: unknown) =>
+      toUbl(
+        doc("payment", (d) => {
+          const line = d.lines?.[0] as unknown as Record<string, unknown> | undefined;
+          if (line !== undefined) line.ext = ext;
+        }),
+        { target: "pint-aunz@1.1.4" },
+      );
+    const plain = toUbl(doc("payment"), { target: "pint-aunz@1.1.4" });
+    for (const ext of [{}, { "com.example.ledger": { account: "6-1000" } }]) {
+      const out = withExt(ext);
+      expect(out.ok && plain.ok && out.xml === plain.xml).toBe(true);
+    }
+    expect(withExt({ "org.peppol": {} })).toMatchObject({
+      ok: false,
+      refusals: [{ rule: "unmapped", pointers: ["/lines/0/ext/org.peppol"] }],
+    });
+    for (const ext of [null, [], "x", 1]) {
+      const out = withExt(ext);
+      expect([ext, out.ok ? [] : out.refusals.map((r) => [r.rule, r.pointers])]).toEqual([
+        ext,
+        [["type", ["/lines/0/ext"]]],
+      ]);
+    }
+  });
+
   test("toJson never writes one", () => {
     const back = toUbl(doc("payment"), { target: "pint-aunz@1.1.4" });
     if (!back.ok) throw new Error(JSON.stringify(back.refusals));

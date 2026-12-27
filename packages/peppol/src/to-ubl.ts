@@ -1044,6 +1044,8 @@ export const DOCUMENT_SHAPE: Field = field("type", {
       list: field("ibg-25", {
         fields: {
           id: text("ibt-126"),
+          // The caller's own keys, unchecked; org.peppol is refused below.
+          ext: field("type", { fields: {} }),
           name: filled("ibt-153"),
           description: text("ibt-154"),
           sku: text("ibt-155"),
