@@ -40,7 +40,8 @@ describe("kept fragments are checked as PINT A-NZ tests them", () => {
   for (const kase of CASES)
     for (const target of TARGETS)
       test(`${kase.name} (${target})`, () => {
-        expect(rules(kase.xml, kase.kept, target)).toEqual([...kase.expect[target]].sort());
+        const shown = kase.expect[target].filter((r) => !kase.hidden?.includes(r));
+        expect(rules(kase.xml, kase.kept, target)).toEqual(shown.sort());
       });
 
   test("each finding points at the kept fragments it is on", () => {

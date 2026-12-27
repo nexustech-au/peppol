@@ -33,6 +33,8 @@ export interface KeptCase {
   kept: string[];
   /** The rules each target fails the kept elements under. */
   expect: Record<Target, string[]>;
+  /** Of those, the ones keptChecks leaves to another check: a finding left out, never one added. */
+  hidden?: string[];
 }
 
 const both = (rules: string[]): Record<Target, string[]> => ({
@@ -148,11 +150,13 @@ const c = (
   name: string,
   doc: { xml: string; kept: string[] },
   expect: Record<Target, string[]>,
+  hidden?: string[],
 ): KeptCase => ({
   name,
   xml: doc.xml,
   kept: doc.kept,
   expect,
+  ...(hidden === undefined ? {} : { hidden }),
 });
 
 const issueTime = (time: string) => ({
@@ -356,7 +360,7 @@ const withPrepaid = (paid: boolean) => {
   };
 };
 /** INVOICE in tax currency NZD (kept), with a tax total kept on line 1 in `currency`. */
-const withLineTotal = (currency: string | undefined) => {
+const withLineTotal = (currency: string | undefined, rows = "") => {
   const code = INVOICE.replace(
     /(<cbc:DocumentCurrencyCode>[^<]*<\/cbc:DocumentCurrencyCode>)/,
     "$1<cbc:TaxCurrencyCode>NZD</cbc:TaxCurrencyCode>",
@@ -367,7 +371,7 @@ const withLineTotal = (currency: string | undefined) => {
         xml: before(
           code,
           "<cac:Item>",
-          `<cac:TaxTotal><cbc:TaxAmount currencyID="${currency}">1.00</cbc:TaxAmount></cac:TaxTotal>`,
+          `<cac:TaxTotal><cbc:TaxAmount currencyID="${currency}">1.00</cbc:TaxAmount>${rows}</cac:TaxTotal>`,
         ),
         kept: ["/Invoice/cbc:TaxCurrencyCode[1]", "/Invoice/cac:InvoiceLine[1]/cac:TaxTotal[1]"],
       };
@@ -379,6 +383,28 @@ const TOTAL_CASES: KeptCase[] = [
     "a tax currency with no tax total in it",
     withLineTotal(undefined),
     both(["ibr-053", "ibr-084", "aligned-ibrp-022"]),
+  ),
+  c(
+    "a tax currency whose only amount in it is a line breakdown row's",
+    withLineTotal(
+      "AUD",
+      '<cac:TaxSubtotal><cbc:TaxableAmount currencyID="AUD">10.00</cbc:TaxableAmount><cbc:TaxAmount currencyID="NZD">1.00</cbc:TaxAmount><cac:TaxCategory><cbc:ID>S</cbc:ID><cbc:Percent>10</cbc:Percent><cac:TaxScheme><cbc:ID>GST</cbc:ID></cac:TaxScheme></cac:TaxCategory></cac:TaxSubtotal>',
+    ),
+    both(["ibr-053", "ibr-084", "ibr-126", "aligned-ibrp-022"]),
+    // A kept amount in another currency is the generic amount check's.
+    ["ibr-126"],
+  ),
+  c(
+    "a line's tax total that isn't its breakdown's sum, which ibr-co-14 doesn't read there",
+    {
+      xml: before(
+        INVOICE,
+        "<cac:Item>",
+        '<cac:TaxTotal><cbc:TaxAmount currencyID="AUD">2.00</cbc:TaxAmount><cac:TaxSubtotal><cbc:TaxableAmount currencyID="AUD">10.00</cbc:TaxableAmount><cbc:TaxAmount currencyID="AUD">1.00</cbc:TaxAmount><cac:TaxCategory><cbc:ID>S</cbc:ID><cbc:Percent>10</cbc:Percent><cac:TaxScheme><cbc:ID>GST</cbc:ID></cac:TaxScheme></cac:TaxCategory></cac:TaxSubtotal></cac:TaxTotal>',
+      ),
+      kept: ["/Invoice/cac:InvoiceLine[1]/cac:TaxTotal[1]"],
+    },
+    both([]),
   ),
   c(
     "a tax currency whose only tax amount is a line's",

@@ -506,9 +506,10 @@ export function keptChecks(
   if (kept("tax-total").length > 0 || kept("tax-currency").length > 0) {
     const codes = cbc(root, "TaxCurrencyCode");
     const totals = cac(root, "TaxTotal");
-    const taxAmounts = subtree(root).filter(
-      (el) => el.ns === NS.cbc && el.local === "TaxAmount" && el !== root,
-    );
+    // A tax total's own amount, at any depth (a line's counts); not a breakdown row's.
+    const taxAmounts = subtree(root)
+      .filter((el) => el.ns === NS.cac && el.local === "TaxTotal")
+      .flatMap((t) => cbc(t, "TaxAmount"));
     const rootAmounts = totals.flatMap((t) => cbc(t, "TaxAmount"));
     const keptCodes = codes.filter((c) => indexOf.has(c));
     const keptTotals = totals.filter((t) => indexOf.has(t));
