@@ -532,7 +532,7 @@ Both versions use the same specification id (`urn:peppol:pint:billing-1@aunz-1`)
 
 `toUbl` refuses only what the target's validator fails. Some 1.1.3 rules never fire where 1.1.4's do, so they aren't applied at 1.1.3:
 
-- `ibr-co-14` on a credit note: 1.1.3's rule names the credit note's tax total `Taxtotal`, so a kept tax total whose amount isn't its breakdown's sum is written there, and refused at 1.1.4.
+- `ibr-co-14` on a credit note: 1.1.3's rule names the credit note's tax total `Taxtotal`, so it never fires there. A credit note whose tax total isn't its breakdown's sum, given or kept, is written at 1.1.3 when no other rule fails (with a payable amount that doesn't follow it, `ibr-co-15` does), and refused under `ibr-co-14` at 1.1.4.
 
 Invoices and credit notes are supported. `type` is `invoice` (380), `credit_note` (381), `debit_note` (383) or `other`, whose UNCL1001 code is the top-level `type_code`; any other `type` is refused at `/type` (`ibt-003`). `type` `other` with no `type_code` is refused under `ibr-004`, and a `type_code` with any other type under `ibt-003`, at `/type_code`, as it applies only to `other`. Self-billing, orders and despatch advice are not supported: `toUbl` refuses a self-billed type code (389, 261, 527) as `unsupported` (ibr-cl-01), and any other type code that PINT A-NZ does not allow on an `Invoice` or `CreditNote` as `invalid_value` (ibr-cl-01).
 

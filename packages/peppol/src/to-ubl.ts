@@ -3052,6 +3052,9 @@ function convert(
         // With an item's rate, from its code, in no row, the rows aren't all
         // known; a sole code's GST total too far off is refused already.
         if (!rowsComplete || (sole !== undefined && !soleFits)) continue;
+        // 1.1.3's rule names a credit note's tax total "Taxtotal", so it never
+        // fires there (observed).
+        if (isCreditNote && target === "pint-aunz@1.1.3") continue;
         refuse(
           f.rule,
           "arithmetic",

@@ -971,3 +971,36 @@ describe.skipIf(!READY)(
     });
   },
 );
+
+describe.skipIf(!READY)("a credit note's tax total that isn't its breakdown's sum", () => {
+  // 1.1.3's ibr-co-14 never fires on a credit note: toUbl names what the
+  // validator fires on the same figures, at each target.
+  const vector = JSON.parse(
+    readFileSync(new URL("converter/credit-note-two-references.json", VECTORS), "utf8"),
+  );
+  test.each([
+    ["the payable amount left as it was", { tax: "6.00" }],
+    ["the payable amount moved with it", { tax: "6.00", total: "56.00", due: "56.00" }],
+  ])("%s", (_name, totals) => {
+    const document = { ...vector.document, totals: { ...vector.document.totals, ...totals } };
+    for (const target of TARGETS) {
+      const out = toUbl(document, { target });
+      const named = out.ok ? [] : [...new Set(out.refusals.map((r) => r.rule))].sort();
+      // The UBL with the given figures: the written credit note, edited.
+      let xml = written("credit-note-two-references");
+      xml = edit(
+        xml,
+        /(<cac:TaxTotal>\s*<cbc:TaxAmount currencyID="AUD">)5\.00/,
+        `$1${totals.tax}`,
+      );
+      if ("total" in totals)
+        xml = edit(
+          edit(xml, /(<cbc:TaxInclusiveAmount currencyID="AUD">)55\.00/, "$156.00"),
+          /(<cbc:PayableAmount currencyID="AUD">)55\.00/,
+          "$156.00",
+        );
+      expect({ target, named }).toEqual({ target, named: validate(xml, target).all });
+      if (out.ok) expect(validate(out.xml, target).ok).toBe(true);
+    }
+  });
+});
