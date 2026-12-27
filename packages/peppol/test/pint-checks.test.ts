@@ -67,14 +67,18 @@ describe("codes on PINT A-NZ's lists", () => {
     expect(at("payment", (d) => ((d.lines as Any)[0].unit_code = "Q99"))).toEqual([
       ["ibr-cl-23", "invalid_value", ["/lines/0/unit_code"]],
     ]);
-    // Outer XML whitespace passes, as the rules read the code.
-    // With spaces around it: 1.1.3 reads it, 1.1.4 finds no tax total in it (ibr-sr-65).
-    expect(
-      ok(
-        doc("payment", (d) => (d.currency = " AUD ")),
-        T113,
-      ).ok,
-    ).toBe(true);
+    // The JSON form is three upper-case letters with nothing around them. With
+    // spaces around it, 1.1.4 finds no tax total in it (ibr-sr-65); 1.1.3 reads
+    // it, so it is refused at its term.
+    for (const currency of [" AUD ", "AUD\n"])
+      expect(
+        refusalsOf(
+          refused(
+            doc("payment", (d) => (d.currency = currency)),
+            T113,
+          ),
+        ),
+      ).toEqual([["ibt-005", "invalid_value", ["/currency"]]]);
     for (const currency of [" AUD ", "AUD\n"])
       expect(at("payment", (d) => (d.currency = currency))).toEqual([
         ["ibr-sr-65", "invalid_value", ["/currency"]],

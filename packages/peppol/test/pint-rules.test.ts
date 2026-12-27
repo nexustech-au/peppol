@@ -979,10 +979,8 @@ describe("issue #42: refused where PINT A-NZ fails", () => {
       "ibr-cl-15",
     ]);
     // 1A and XI pass both.
-    for (const country of ["1A", "XI"]) {
-      const out = written(items((l) => (l.origin_country = country)));
-      expectPasses(out);
-    }
+    for (const country of ["1A", "XI"])
+      expectPasses(written(items((l) => (l.origin_country = country))));
   });
 });
 

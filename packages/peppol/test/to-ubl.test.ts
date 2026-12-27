@@ -1751,6 +1751,33 @@ describe("derivations", () => {
       }),
     );
     expect(rules(lower)).toEqual(["ibr-cl-14:invalid_value", "ibt-040:invalid_value"]);
+    // The JSON form is two upper-case letters with nothing around them. A
+    // padded country passes the list check, as PINT trims it, so it is refused
+    // at its term, once: its padding is its only fault.
+    const padded = (f: (d: BookkeeDocument) => void) => refusalsOf(refused(doc("payment", f)));
+    for (const country of [" AU", "AU ", "\tAU"]) {
+      expect(
+        padded(
+          (d) => (d.supplier = { ...d.supplier, address: { ...d.supplier?.address, country } }),
+        ),
+      ).toEqual([["ibt-040", "invalid_value", ["/supplier/address/country"]]]);
+      expect(
+        padded((d) => (d.buyer = { ...d.buyer, address: { ...d.buyer?.address, country } })),
+      ).toEqual([["ibt-055", "invalid_value", ["/buyer/address/country"]]]);
+      expect(padded((d) => (d.delivery = { location: { address: { country } } }))).toEqual([
+        ["ibt-080", "invalid_value", ["/delivery/location/address/country"]],
+      ]);
+    }
+    // With no ABN or NZBN to differ from, a padded country was written before.
+    expect(
+      padded((d) => {
+        d.buyer = {
+          name: "Somebody",
+          endpoint: { scheme: "9925", value: "BE0123456789" },
+          address: { country: " BE" },
+        };
+      }),
+    ).toEqual([["ibt-055", "invalid_value", ["/buyer/address/country"]]]);
     // An absent country or address is refused under the rule that fires,
     // whatever ABN or NZBN the party has.
     const absent = (f: (d: BookkeeDocument) => void) => refusalsOf(refused(doc("payment", f)));
@@ -3769,6 +3796,12 @@ describe("the rule that fires: renamed rules, row sums, blank strings and remove
     ]);
     for (const country of ["NZ", "1A", "XI"])
       ok(doc("lines-and-items", (d) => ((d.lines?.[0] as Line).origin_country = country)));
+    // Two upper-case letters (or 1A), with nothing around them: a padded one
+    // passes ibr-cl-15, which trims it, so it is refused at its term.
+    for (const country of [" NZ", "NZ ", " 1A"])
+      expect(at((l) => (l.origin_country = country))).toEqual([
+        ["ibt-159", "invalid_value", ["/lines/0/origin_country"]],
+      ]);
   });
 
   test("a wallet's fields with no UBL place are reported as not written", () => {

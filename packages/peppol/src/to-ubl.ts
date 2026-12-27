@@ -2087,12 +2087,23 @@ export function toUbl(
           `Line ${i + 1}'s standard id scheme ${scheme} (ibt-157) isn't an ISO 6523 ICD code`,
         );
     }
-    if (line.origin_country !== undefined && !ISO3166.has(line.origin_country))
+    // Matched as the validator reads it, outer XML whitespace aside.
+    if (line.origin_country !== undefined && !ISO3166.has(xmlTrim(line.origin_country)))
       refuse(
         "ibr-cl-15",
         "invalid_value",
         [`${p}/origin_country`],
         `Line ${i + 1}'s country of origin ${line.origin_country} (ibt-159) isn't an ISO 3166-1 code`,
+      );
+    else if (
+      typeof line.origin_country === "string" &&
+      !/^([A-Z]{2}|1A)$/.test(line.origin_country)
+    )
+      refuse(
+        "ibt-159",
+        "invalid_value",
+        [`${p}/origin_country`],
+        `Line ${i + 1}'s country of origin ${JSON.stringify(line.origin_country)} isn't two upper-case letters (or 1A), with nothing around them`,
       );
     (line.allowances_charges ?? []).forEach((ac, j) => {
       baseTimesPercent(ac, `${p}/allowances_charges/${j}`, `Line ${i + 1}'s ${ac.kind} ${j + 1}`);
@@ -2991,6 +3002,41 @@ export function toUbl(
       "/delivery/location/address/country",
       "The delivery country",
     );
+    // The JSON form: a currency is three upper-case letters, a country two
+    // (or 1A, Kosovo, as PINT A-NZ's list has it),
+    // with nothing around them. One no rule above fires on, such as " AUD"
+    // at 1.1.3, is refused at its term.
+    for (const [value, pattern, term, pointer, what] of [
+      [doc.currency, /^[A-Z]{3}$/, "ibt-005", "/currency", "The currency"],
+      [
+        doc.supplier?.address?.country,
+        /^([A-Z]{2}|1A)$/,
+        "ibt-040",
+        "/supplier/address/country",
+        "The seller country",
+      ],
+      [
+        doc.buyer?.address?.country,
+        /^([A-Z]{2}|1A)$/,
+        "ibt-055",
+        "/buyer/address/country",
+        "The buyer country",
+      ],
+      [
+        doc.delivery?.location?.address?.country,
+        /^([A-Z]{2}|1A)$/,
+        "ibt-080",
+        "/delivery/location/address/country",
+        "The delivery country",
+      ],
+    ] as const)
+      if (typeof value === "string" && !pattern.test(value) && !refusedAt(pointer))
+        refuse(
+          term,
+          "invalid_value",
+          [pointer],
+          `${what} ${JSON.stringify(value)} isn't ${term === "ibt-005" ? "three upper-case letters" : "two upper-case letters (or 1A)"}, with nothing around them`,
+        );
     const reasons = (
       acs: readonly { kind?: string; reason?: string; reason_code?: string }[] | undefined,
       at: string,
@@ -3510,7 +3556,14 @@ export function toUbl(
     const printed = party?.address?.country;
     const keyedBy = refs.find((ref) => ref !== undefined && countryOfIdentifier(ref) !== undefined);
     const keyed = keyedBy === undefined ? undefined : countryOfIdentifier(keyedBy);
-    if (keyed === undefined || printed === undefined || keyed === printed) return printed;
+    // A country whose only fault is its padding is refused for that alone.
+    if (
+      keyed === undefined ||
+      printed === undefined ||
+      keyed === printed ||
+      keyed === xmlTrim(printed)
+    )
+      return printed;
     // A printed country is a given figure: one that conflicts is refused.
     const by = keyedBy as Ref;
     refuse(
