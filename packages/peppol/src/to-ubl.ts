@@ -62,7 +62,7 @@ import {
   type RateGroup,
   resolveItem,
 } from "./items";
-import { keptChecks } from "./kept-checks";
+import { KEPT_READS, keptChecks } from "./kept-checks";
 import { type Carried, elementMismatch, schemaFailures, uncheckedKind } from "./kept-fragments";
 import { isNzbnEndpoint, SCHEME_ABN, SCHEME_GLN } from "./participant";
 import { currencyDecimals, pintCodeLists } from "./pint-code-lists";
@@ -438,9 +438,12 @@ function keptFindings(
   options: ToUblOptions,
 ): RefusalEntry[] {
   const clean = structuredClone(document) as unknown as Record<string, unknown>;
-  for (const pointer of refused.flatMap((r) => r.pointers)) {
-    if (pointer.startsWith("/ext/")) continue;
-    const keys = pointer.split("/").slice(1);
+  const gone = refused.flatMap((r) => r.pointers).filter((p) => !p.startsWith("/ext/"));
+  for (const pointer of gone) {
+    const keys = pointer
+      .split("/")
+      .slice(1)
+      .map((k) => k.replaceAll("~1", "/").replaceAll("~0", "~"));
     let at: unknown = clean;
     for (const key of keys.slice(0, -1)) at = valueAt(at, key);
     if (typeof at === "object" && at !== null && !Array.isArray(at))
@@ -449,10 +452,27 @@ function keptFindings(
   keptOnly = true;
   try {
     const result = toUbl(clean as unknown as BookkeeDocument, options);
-    return result.ok ? [] : result.refusals.filter(onKeptOnly);
-  } catch {
-    // A document that can't be written even so: the kept fragments go unread.
-    return [];
+    // A finding whose check reads a field left out could be the leaving out's:
+    // it is dropped. A bad value may hide a refusal, never add one.
+    const reads = (r: RefusalEntry) => {
+      const read = KEPT_READS[r.rule];
+      return read !== undefined && gone.some((p) => read.test(p));
+    };
+    return result.ok ? [] : result.refusals.filter((r) => onKeptOnly(r) && !reads(r));
+  } catch (error) {
+    // A kept fragment already refused (one outside the types, say) is said.
+    if (refused.some((r) => r.pointers.some((p) => p.startsWith("/ext/")))) return [];
+    // Never lost unsaid: the kept fragments couldn't be read beside the rest.
+    const fragments = document.ext?.["org.peppol"]?.unmapped ?? [];
+    return [
+      {
+        rule: "unmapped",
+        reason: "invalid_value",
+        kind: "structural",
+        pointers: fragments.map((_, i) => `/ext/org.peppol/unmapped/${i}`),
+        message: `The kept fragments couldn't be checked beside the fields refused (${String(error)}), so they are refused, not written unchecked`,
+      },
+    ];
   } finally {
     keptOnly = false;
   }

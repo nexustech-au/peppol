@@ -74,6 +74,36 @@ function numberOf(value: string): number {
 const decimalsOf = (text: string) =>
   text.slice(text.indexOf(".") + 1).length * Number(text.includes("."));
 
+/**
+ * The document fields (Bookkee pointers) each kept check reads beside its
+ * fragment. Where one of them is refused, the kept findings are read with it
+ * left out, so a finding of a check that reads it is dropped.
+ */
+export const KEPT_READS: Readonly<Record<string, RegExp>> = (() => {
+  const currency = /^\/currency$/;
+  const taxTotals = /^\/(currency|totals\/tax|taxes)(\/|$)/;
+  const references = /^\/(type|references)(\/|$)/;
+  const rows = /^\/(taxes|tax_codes|lines|allowances_charges)(\/|$)/;
+  return {
+    "ibr-126": currency,
+    "ibr-077": currency,
+    "ibr-053": taxTotals,
+    "aligned-ibrp-022": taxTotals,
+    "ibr-sr-66": taxTotals,
+    "ibr-084": taxTotals,
+    "ibr-sr-65": taxTotals,
+    "ibr-071": references,
+    "ibr-072": references,
+    "ibr-078": references,
+    "ibr-090": references,
+    "aligned-ibrp-sr-43": references,
+    "ibr-017": /^\/supplier(\/|$)/,
+    "aligned-ibrp-004": /^\/lines\/\d+\/(unit_price|base_quantity)(\/|$)/,
+    "aligned-ibrp-s-10-aunz": rows,
+    "aligned-ibrp-z-10-aunz": rows,
+  };
+})();
+
 /** The basic types an empty value fails the schema in (a time is checked as one). */
 const EMPTY_FAILS_SCHEMA: ReadonlySet<string> = new Set([
   "Amount",

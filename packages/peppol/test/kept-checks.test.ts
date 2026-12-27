@@ -82,6 +82,29 @@ describe("a refusal of the caller's fields hides no kept finding", () => {
       expect.arrayContaining(["ibr-052", "ibr-079", "ibr-co-15"]),
     );
   });
+  test("a kept check that reads a refused field isn't named: leaving it out mustn't add one", () => {
+    const refusedAt = (name: string, edit: (d: Record<string, unknown>) => void) => {
+      const kase = CASES.find((k) => k.name === name);
+      const { document } = toJson(kase?.xml ?? "");
+      edit(document as unknown as Record<string, unknown>);
+      const out = toUbl(document, { target: "pint-aunz@1.1.4" });
+      return out.ok ? [] : out.refusals.map((r) => r.rule);
+    };
+    // A bad currency: the discount's ibr-126 and the tax currency's rules read it.
+    const badCurrency = (d: Record<string, unknown>) => {
+      d.currency = "QQQ";
+    };
+    expect(refusedAt("a price discount", badCurrency)).not.toContain("ibr-126");
+    expect(refusedAt("a tax currency and its total", badCurrency)).not.toEqual(
+      expect.arrayContaining(["ibr-sr-65"]),
+    );
+    // A bad unit price: the discount's aligned-ibrp-004 reads it.
+    const rules = refusedAt("a price discount", (d) => {
+      ((d.lines as Record<string, unknown>[])[0] as Record<string, unknown>).unit_price = "abc";
+    });
+    expect(rules).toContain("decimal");
+    expect(rules).not.toContain("aligned-ibrp-004");
+  });
   test("an empty kept indicator fails the schema, so its indicator rule isn't named", () => {
     expect(through("a price discount that is neither (the schema refuses it)", false)).toEqual([
       "unmapped",
