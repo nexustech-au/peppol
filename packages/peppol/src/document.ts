@@ -131,9 +131,11 @@ export interface TaxCode {
    */
   percent?: DecimalString;
   /**
-   * The PINT category, S, Z, E, G or O (aligned-ibrp-cl-01-aunz). For category
-   * `other` only. Outer XML whitespace is allowed, as PINT A-NZ allows it, and
-   * written as given.
+   * The PINT category, for category `other` only. S, Z, E, G and O are the
+   * codes PINT A-NZ uses: `toUbl` refuses any other value under
+   * aligned-ibrp-cl-01-aunz, a blank one as missing_term, and one with
+   * anything around it, as " S". `toJson` reads a received one with its
+   * outer XML whitespace trimmed, as the validator reads it.
    */
   pint_category?: TaxCategoryCode | (string & {});
 }

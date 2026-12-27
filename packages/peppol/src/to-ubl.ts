@@ -1572,7 +1572,7 @@ function convert(
       codeRefuse("missing_term", [`${at}/pint_category`], `${what} is other with no pint_category`);
       ok = false;
     } else if (!PINT_CATEGORIES.has(xmlTrim(c.pint_category))) {
-      // Outer XML whitespace aside, as the validator reads it: " S" passes, and is written as given.
+      // Outer XML whitespace aside, as the validator reads it.
       // A code no item or row uses is never written, so cl-01 can't fire on it.
       refuse(
         usedCodes.has(c.id) ? "aligned-ibrp-cl-01-aunz" : "tax_codes",
@@ -1582,6 +1582,15 @@ function convert(
       );
       // Its items' and rows' refusals follow from it.
       asSource();
+      ok = false;
+    } else if (c.pint_category !== xmlTrim(c.pint_category)) {
+      // The JSON form is the code with nothing around it, as a country or
+      // currency is: PINT would pass " S", so the padding is its only fault.
+      codeRefuse(
+        "invalid_value",
+        [`${at}/pint_category`],
+        `${what}'s PINT category ${JSON.stringify(c.pint_category)} isn't S, Z, E, G or O with nothing around it`,
+      );
       ok = false;
     }
     const tax = taxOfCode(taxCodes, c.id);
@@ -4169,7 +4178,7 @@ function convert(
 
   const taxCategory = (step: string, tax: IRow | undefined, pointer: string): Built => {
     const code = categoryCode(tax);
-    // A PINT category is written as given: outer XML whitespace is the validator's to trim.
+    // A PINT category is written as given, one of the five with nothing around it.
     const given = tax?.rate === "other" || tax?.rate === undefined ? tax?.code : code;
     return b.group(step, [
       b.leaf("cbc:ID", given, `${pointer}/rate`),

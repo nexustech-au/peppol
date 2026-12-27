@@ -2026,3 +2026,11 @@ describe("a party's trading name", () => {
     expect(back.ok ? [] : back.refusals.map((r) => r.rule)).toContain("ibr-099");
   });
 });
+
+describe("a received PINT category", () => {
+  test("is read with its outer XML whitespace trimmed, as the validator reads it", () => {
+    const padded = INVOICE.replace(/<cbc:ID>S<\/cbc:ID>/g, "<cbc:ID>\tK \n</cbc:ID>");
+    const { document } = toJson(padded);
+    expect(document.tax_codes?.map((c) => c.pint_category)).toEqual(["K"]);
+  });
+});

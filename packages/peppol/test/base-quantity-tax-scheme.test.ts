@@ -939,15 +939,23 @@ describe("a tax category PINT A-NZ doesn't use is refused (aligned-ibrp-cl-01-au
     }
   });
 
-  test("outer XML whitespace passes PINT, so the category is written as given", () => {
+  test("a padded category is refused at it, once: the JSON form is the code with nothing around it", () => {
     const plain = toUbl(withCode("S").doc, TARGET) as ToUblResult;
     expect(plain.ok).toBe(true);
     for (const pint of [" S", "S ", "\tS\n"]) {
-      const out = toUbl(withCode(pint).doc, TARGET) as ToUblResult;
-      expect([pint, out.ok]).toEqual([pint, true]);
-      expect(out.xml).toContain(`<cbc:ID>${pint}</cbc:ID>`);
-      // Only the category differs.
-      expect(out.xml.replaceAll(`<cbc:ID>${pint}</cbc:ID>`, "<cbc:ID>S</cbc:ID>")).toBe(plain.xml);
+      const { doc, index } = withCode(pint);
+      expect([pint, refused(doc).refusals]).toEqual([
+        pint,
+        [
+          {
+            rule: "tax_codes",
+            reason: "invalid_value",
+            kind: "structural",
+            pointers: [`/tax_codes/${index}/pint_category`],
+            message: `Tax code ${index + 1}'s PINT category ${JSON.stringify(pint)} isn't S, Z, E, G or O with nothing around it`,
+          },
+        ],
+      ]);
     }
     // A no-break space isn't XML whitespace.
     expect(refused(withCode("S\u00a0").doc).refusals.map((r) => r.rule)).toEqual([
