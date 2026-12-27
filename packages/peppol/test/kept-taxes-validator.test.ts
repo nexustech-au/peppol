@@ -21,6 +21,24 @@ const REPO = new URL("../../../", import.meta.url).pathname;
 const VALIDATOR = join(REPO, "target/release/peppol-validate");
 const READY = existsSync(VALIDATOR) && HAVE_ARTEFACTS;
 const TARGETS = ["pint-aunz@1.1.3", "pint-aunz@1.1.4"] as const;
+/** The allowance and charge rules a price discount's own rule shadows (kept-rules.ts). */
+const SHADOWED = [
+  "ibr-031",
+  "ibr-033",
+  "ibr-036",
+  "ibr-038",
+  "ibr-041",
+  "ibr-042",
+  "ibr-043",
+  "ibr-044",
+  "ibr-sr-30",
+  "ibr-sr-31",
+  "aligned-ibrp-054",
+  "aligned-ibrp-055",
+  "aligned-ibrp-057",
+  "aligned-ibrp-058",
+];
+
 const RULES = new Set([
   "aligned-ibrp-050-aunz",
   "aligned-ibrp-059",
@@ -43,6 +61,7 @@ const RULES = new Set([
   "ibr-123",
   "ibr-124",
   "ibr-125",
+  ...SHADOWED,
 ]);
 
 function written(name: string): string {
@@ -682,6 +701,58 @@ describe.skipIf(!READY)(
         const out = toUbl(toJson(xml).document, { target: "pint-aunz@1.1.4" });
         if (out.ok) throw new Error("expected a refusal");
         expect(out.refusals.map((r) => r.rule)).toEqual(["unmapped"]);
+      }
+    });
+  },
+);
+
+describe.skipIf(!READY)(
+  "a price discount's own rule shadows the allowance and charge rules",
+  () => {
+    // Each document would fail the rules beside it if they were tested on a price
+    // discount; the validator passes it (a charge fails ibr-083 alone, its own rule's).
+    // The amount rules (031, 036, 041, 043) can't be failed so: the schema needs the
+    // amount.
+    const invoice = written("payment").replace(/>\s+</g, "><");
+    const price = /<cbc:PriceAmount currencyID="AUD">([^<]*)</.exec(invoice)?.[1] as string;
+    const discount = (charge: boolean, inner: string) =>
+      invoice.replace(
+        /(<cbc:PriceAmount[^>]*>[^<]*<\/cbc:PriceAmount>)/,
+        `$1<cac:AllowanceCharge><cbc:ChargeIndicator>${charge}</cbc:ChargeIndicator>${inner}</cac:AllowanceCharge>`,
+      );
+    const reason = (r: string) => `<cbc:AllowanceChargeReason>${r}</cbc:AllowanceChargeReason>`;
+    test("the control: on the line itself, an allowance with no reason fails ibr-042", () => {
+      const xml = invoice.replace(
+        "<cac:Item>",
+        '<cac:AllowanceCharge><cbc:ChargeIndicator>false</cbc:ChargeIndicator><cbc:Amount currencyID="AUD">0.00</cbc:Amount></cac:AllowanceCharge><cac:Item>',
+      );
+      for (const target of TARGETS) expect(validate(xml, target).fired).toEqual(["ibr-042"]);
+    });
+    const percent = "<cbc:MultiplierFactorNumeric>10</cbc:MultiplierFactorNumeric>";
+    const amount = '<cbc:Amount currencyID="AUD">1.00</cbc:Amount>';
+    const base = `<cbc:BaseAmount currencyID="AUD">${(Number(price) + 1).toFixed(2)}</cbc:BaseAmount>`;
+    test.each([
+      // ibr-sr-30, sr-31 (two reasons) and aligned-ibrp-057, 058 (a percentage, no base).
+      [
+        "two reasons and a percentage with no base",
+        reason("One") + reason("Two") + percent + amount,
+      ],
+      // ibr-033, 038, 042, 044 (no reason) and aligned-ibrp-054, 055 (not base × percentage).
+      ["no reason, and an amount that isn't its base × percentage", percent + amount + base],
+    ])("%s", (_name, inner) => {
+      for (const target of TARGETS) {
+        expect({ target, ...validate(discount(false, inner), target) }).toEqual({
+          target,
+          fired: [],
+          schema: false,
+          ok: true,
+        });
+        const charge = validate(discount(true, inner), target);
+        expect({ target, fired: charge.fired, schema: charge.schema }).toEqual({
+          target,
+          fired: [],
+          schema: false,
+        });
       }
     });
   },

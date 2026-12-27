@@ -4,7 +4,7 @@
 // fragment. Each check reads a value the way the rule does, so a value the
 // validator accepts is never refused.
 
-import { compare, parseDecimal, subtract, XS_DECIMAL_PATTERN } from "./decimal";
+import { add, compare, type Decimal, parseDecimal, subtract, XS_DECIMAL_PATTERN } from "./decimal";
 import { identifierFormatRule } from "./identifier-formats";
 import { CATEGORY_RULES, categoryFailures } from "./kept-categories";
 import { type KeptPlace, keptPlace } from "./kept-rules";
@@ -133,6 +133,7 @@ function categoryMessage(rule: string): string {
 /** The kept rules that read only their own fragment: no refused field changes them. */
 export const KEPT_OWN: ReadonlySet<string> = new Set([
   "unmapped",
+  "ibr-co-14",
   // The price discount rules that don't fire on one (kept-rules.ts).
   "ibr-031",
   "ibr-033",
@@ -475,6 +476,26 @@ export function keptChecks(
   }
 
   // The tax currency: its code and the tax totals at the root.
+  // A kept tax total with a breakdown: its tax is its own rows' sum (ibr-co-14),
+  // whatever their currency, as observed with the validator. One with none
+  // isn't tested.
+  for (const p of kept("tax-total")) {
+    const rows = cac(p.el, "TaxSubtotal").flatMap((s) => cbc(s, "TaxAmount"));
+    const total = cbc(p.el, "TaxAmount")[0];
+    if (rows.length === 0 || total === undefined) continue;
+    const amounts = rows.map((r) => parseDecimal(xmlTrim(textOf(r))));
+    const given = parseDecimal(xmlTrim(textOf(total)));
+    if (given === null || amounts.some((a) => a === null)) continue;
+    const sum = amounts.reduce((a, b) => add(a as Decimal, b as Decimal), { units: 0n, scale: 0 });
+    if (compare(given, sum as Decimal) !== 0)
+      fail(
+        "ibr-co-14",
+        "arithmetic",
+        p.index,
+        `A kept tax total's amount, ${xmlTrim(textOf(total))}, isn't the sum of its own breakdown's tax amounts`,
+      );
+  }
+
   if (kept("tax-total").length > 0 || kept("tax-currency").length > 0) {
     const codes = cbc(root, "TaxCurrencyCode");
     const totals = cac(root, "TaxTotal");

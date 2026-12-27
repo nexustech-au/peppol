@@ -643,14 +643,17 @@ describe("taxes other than GST are refused (tax_not_gst)", () => {
         path: "/Invoice/cac:TaxTotal[2]",
         xml: total,
         placed: true,
-        // At 1.1.4 it is a second total in the document's currency, too.
+        // At 1.1.4 it is a second total in the document's currency, too. Its 0.00
+        // isn't its row's 29.00 (ibr-co-14).
         gst: [
           ["aligned-ibrp-021", "invalid_value", [F]],
+          ["ibr-co-14", "arithmetic", [F]],
           ["ibr-sr-65", "invalid_value", [F]],
         ],
         wet: [
           ["aligned-ibrp-021", "invalid_value", [F]],
           tns("047"),
+          ["ibr-co-14", "arithmetic", [F]],
           ["ibr-sr-65", "invalid_value", [F]],
         ],
       },

@@ -276,6 +276,42 @@ const withDespatchLine = (inner: string, own = false) => {
   };
 };
 
+/** INVOICE in tax currency NZD, with a second tax total kept. */
+const secondTotal = (inner: string) => {
+  const withCode = INVOICE.replace(
+    /(<cbc:DocumentCurrencyCode>[^<]*<\/cbc:DocumentCurrencyCode>)/,
+    "$1<cbc:TaxCurrencyCode>NZD</cbc:TaxCurrencyCode>",
+  );
+  const at = withCode.indexOf("</cac:TaxTotal>") + "</cac:TaxTotal>".length;
+  return {
+    xml: `${withCode.slice(0, at)}<cac:TaxTotal>${inner}</cac:TaxTotal>${withCode.slice(at)}`,
+    kept: ["/Invoice/cac:TaxTotal[2]"],
+  };
+};
+const nzdRow = (base: string, tax: string) =>
+  `<cac:TaxSubtotal><cbc:TaxableAmount currencyID="NZD">${base}</cbc:TaxableAmount><cbc:TaxAmount currencyID="NZD">${tax}</cbc:TaxAmount><cac:TaxCategory><cbc:ID>S</cbc:ID><cbc:Percent>10</cbc:Percent><cac:TaxScheme><cbc:ID>GST</cbc:ID></cac:TaxScheme></cac:TaxCategory></cac:TaxSubtotal>`;
+
+const NZD = (v: string) => `<cbc:TaxAmount currencyID="NZD">${v}</cbc:TaxAmount>`;
+/**
+ * Second tax totals the validator was run on, with the rules it fires. A
+ * breakdown there also fires aligned-ibrp-021, refused by toUbl itself, so
+ * these are read through toUbl. The second's own row fails s-08, which toUbl
+ * doesn't return: a finding left out, never one added.
+ */
+export const SECOND_TOTALS = [
+  { name: "with no breakdown", ...secondTotal(NZD("12.00")), fired: [] as string[] },
+  {
+    name: "that is its breakdown's sum",
+    ...secondTotal(NZD("12.00") + nzdRow("120.00", "12.00")),
+    fired: ["aligned-ibrp-021", "aligned-ibrp-022", "aligned-ibrp-s-08-aunz"],
+  },
+  {
+    name: "that isn't its breakdown's sum",
+    ...secondTotal(NZD("12.00") + nzdRow("110.00", "11.00")),
+    fired: ["ibr-co-14", "aligned-ibrp-021", "aligned-ibrp-022", "aligned-ibrp-s-08-aunz"],
+  },
+];
+
 const DESPATCH_CASES: KeptCase[] = [
   c("a line despatch reference", withDespatchLine("<cbc:ID>D-9</cbc:ID>"), both([])),
   c(

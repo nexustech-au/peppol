@@ -12,7 +12,7 @@ import { toJson } from "../src/to-json";
 import { toUbl } from "../src/to-ubl";
 import { parseXml } from "../src/xml/parse";
 import type { XmlElement } from "../src/xml/tree";
-import { CASES } from "./kept-checks-cases";
+import { CASES, SECOND_TOTALS } from "./kept-checks-cases";
 
 /** The element at a path such as /Invoice/cac:TaxTotal[2], and its parent. */
 function at(root: XmlElement, path: string): { el: XmlElement; parent: XmlElement } {
@@ -208,4 +208,18 @@ describe("a kept pass that can't run", () => {
       spy.mockRestore();
     }
   });
+});
+
+describe("a kept second tax total", () => {
+  test.each(SECOND_TOTALS.map((t) => [t.name, t] as const))(
+    "%s: refused as the validator fires on it, s-08 aside",
+    (_name, { xml, fired }) => {
+      const { document } = toJson(xml);
+      for (const target of TARGETS) {
+        const out = toUbl(document, { target });
+        const rules = out.ok ? [] : [...new Set(out.refusals.map((r) => r.rule))];
+        expect(rules.sort()).toEqual(fired.filter((r) => r !== "aligned-ibrp-s-08-aunz").sort());
+      }
+    },
+  );
 });

@@ -101,6 +101,7 @@ const BY_PLACE: Readonly<Record<KeptPlace, readonly string[]>> = {
     "ibr-cl-03",
     "aligned-ibrp-005",
     "ibr-124",
+    "ibr-co-14",
     "aligned-ibrp-021",
     "aligned-ibrp-o-01-aunz",
     "aligned-ibrp-o-11-aunz",
@@ -148,10 +149,13 @@ const BY_PLACE: Readonly<Record<KeptPlace, readonly string[]>> = {
     "ibr-028",
     "ibr-111",
     ...CATEGORY_RULES,
-    // Observed with the validator: these don't fire on a price discount. Its
-    // amount is required by the schema (031, 036, 041, 043); its reason
-    // (033, 038, 042, 044, sr-30, sr-31) and its base amount and
-    // percentage (054, 055, 057, 058) aren't tested there.
+    // Observed shadowed at both targets: the validator tests a price discount
+    // against its own rule first, and a node only against the first rule it
+    // matches, so these allowance and charge rules don't fire on one (the
+    // published rule pages don't show that order). Its reason (033, 038,
+    // 042, 044, sr-30, sr-31) and its base amount and percentage (054, 055,
+    // 057, 058) go untested there; its amount (031, 036, 041, 043) the
+    // schema requires. kept-taxes-validator.test.ts fails if that changes.
     "ibr-031",
     "ibr-033",
     "ibr-036",
