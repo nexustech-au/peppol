@@ -3014,6 +3014,26 @@ function convert(
           categoryCode(row) === undefined ||
           (categoryCode(row) === "S" && dec(row.percent) === undefined),
       ));
+  // Rows kept in the tax total GST's rows are written to: ibr-co-14 sums every
+  // row in it, another scheme's included (observed).
+  const keptRows = (doc.ext?.["org.peppol"]?.unmapped ?? []).flatMap((fragment, i) => {
+    if (
+      typeof fragment?.path !== "string" ||
+      typeof fragment.xml !== "string" ||
+      !new RegExp(`^/${keptRoot}/cac:TaxTotal\\[1\\]/cac:TaxSubtotal\\[\\d+\\]$`).test(
+        fragment.path,
+      )
+    )
+      return [];
+    try {
+      const el = parseXml(fragment.xml);
+      return el.ns === NS.cac && el.local === "TaxSubtotal"
+        ? [{ amount: rowTaxAmount(el), pointer: `/ext/org.peppol/unmapped/${i}` }]
+        : [];
+    } catch {
+      return [];
+    }
+  });
   if (decimalsOk) {
     const checked = {
       lines,
@@ -3032,6 +3052,31 @@ function convert(
       ZERO,
       (tax) => tax as ResolvedTax | undefined,
     ) as ArithmeticFailure[];
+    // The tax total beside kept rows: the GST rows plus theirs.
+    const given = dec(t.tax);
+    const rowAmounts = [
+      ...checked.taxes.map((row) => dec(row.amount)),
+      ...keptRows.map((row) =>
+        row.amount === undefined ? undefined : (parseDecimal(xmlTrim(row.amount)) ?? undefined),
+      ),
+    ];
+    if (
+      keptRows.length > 0 &&
+      given !== undefined &&
+      rowsComplete &&
+      !(sole !== undefined && !soleFits) &&
+      !(isCreditNote && target === "pint-aunz@1.1.3") &&
+      rowAmounts.every((a) => a !== undefined)
+    ) {
+      const sum = (rowAmounts as Decimal[]).reduce((a, b) => add(a, b), ZERO);
+      if (compare(given, sum) !== 0)
+        refuse(
+          "ibr-co-14",
+          "arithmetic",
+          ["/totals/tax", "/taxes", ...keptRows.map((row) => row.pointer)],
+          `The GST total is ${t.tax}; the rows in its tax total, the kept ones in another scheme included, sum to ${format(sum)}`,
+        );
+    }
     for (const f of failures) {
       // An allowance or charge with no amount is refused already, and the
       // sums that read it aren't known.
@@ -3049,6 +3094,8 @@ function convert(
       if (/^aligned-ibrp-[szego]-08-aunz$/.test(f.rule)) rowRuleFired.base.add(k);
       if (/^aligned-ibrp-(051|[szego]-09)-aunz$/.test(f.rule)) rowRuleFired.gst.add(k);
       if (f.rule === "ibr-co-14") {
+        // Beside kept rows, the rule sums them too (below).
+        if (keptRows.length > 0) continue;
         // With an item's rate, from its code, in no row, the rows aren't all
         // known; a sole code's GST total too far off is refused already.
         if (!rowsComplete || (sole !== undefined && !soleFits)) continue;
@@ -4863,6 +4910,41 @@ function keptNotGst(
             ),
           );
       }
+      // A subtotal in another scheme also fails the GST rate rule (048), and
+      // the GST amount rule (051) unless its tax amount is zero (observed).
+      const subtotals: XmlElement[] = [];
+      const findRows = (node: XmlElement) => {
+        if (node.ns === NS.cac && node.local === "TaxSubtotal") subtotals.push(node);
+        else for (const c of node.children) if (c.kind === "element") findRows(c);
+      };
+      findRows(el);
+      const others = subtotals.filter((st) => {
+        const category = st.children.find(
+          (c): c is XmlElement =>
+            c.kind === "element" && c.ns === NS.cac && c.local === "TaxCategory",
+        );
+        const scheme = category?.children.find(
+          (c): c is XmlElement =>
+            c.kind === "element" && c.ns === NS.cac && c.local === "TaxScheme",
+        );
+        return scheme !== undefined && schemeIdOf(scheme) !== "GST";
+      });
+      if (others.length > 0)
+        out.push(
+          notGstEntry(
+            "aligned-ibrp-048-aunz",
+            [pointer],
+            `A kept tax subtotal in another scheme has no GST rate`,
+          ),
+        );
+      if (others.some((st) => !isZeroAmount(rowTaxAmount(st))))
+        out.push(
+          notGstEntry(
+            "aligned-ibrp-051-aunz",
+            [pointer],
+            `A kept tax subtotal in another scheme has a tax amount, which isn't GST on its taxable amount`,
+          ),
+        );
       return;
     }
 
@@ -4963,6 +5045,20 @@ function keptNotGst(
     }
   });
   return out;
+}
+
+/** A tax subtotal's own TaxAmount, as printed. */
+function rowTaxAmount(subtotal: XmlElement): string | undefined {
+  const amount = subtotal.children.find(
+    (c): c is XmlElement => c.kind === "element" && c.ns === NS.cbc && c.local === "TaxAmount",
+  );
+  return amount === undefined ? undefined : textOf(amount);
+}
+
+/** True for a printed amount that reads as zero. */
+function isZeroAmount(text: string | undefined): boolean {
+  const amount = text === undefined ? null : parseDecimal(xmlTrim(text));
+  return amount !== null && amount.units === 0n;
 }
 
 function notGstEntry(rule: string, pointers: string[], message: string): RefusalEntry {

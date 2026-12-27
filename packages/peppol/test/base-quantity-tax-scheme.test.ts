@@ -316,6 +316,22 @@ describe("taxes other than GST are refused (tax_not_gst)", () => {
         pointers: ["/ext/org.peppol/unmapped/0"],
         message: "A kept tax subtotal is WET, not GST: PINT A-NZ invoices carry GST only",
       },
+      // No GST rate (048), and a tax amount (051): as the validator fires.
+      {
+        rule: "aligned-ibrp-048-aunz",
+        reason: "tax_not_gst",
+        kind: "structural",
+        pointers: ["/ext/org.peppol/unmapped/0"],
+        message: "A kept tax subtotal in another scheme has no GST rate",
+      },
+      {
+        rule: "aligned-ibrp-051-aunz",
+        reason: "tax_not_gst",
+        kind: "structural",
+        pointers: ["/ext/org.peppol/unmapped/0"],
+        message:
+          "A kept tax subtotal in another scheme has a tax amount, which isn't GST on its taxable amount",
+      },
       // At 1.1.4 it is a second total in the document's currency, too.
       {
         rule: "ibr-sr-65",
@@ -350,6 +366,21 @@ describe("taxes other than GST are refused (tax_not_gst)", () => {
     ]);
   });
 
+  test("a fragment at a row's path that isn't a row doesn't count in ibr-co-14's sum", () => {
+    const doc = toJson(INVOICE).document;
+    doc.ext = {
+      "org.peppol": {
+        unmapped: [
+          {
+            path: "/Invoice/cac:TaxTotal[1]/cac:TaxSubtotal[9]",
+            xml: `<cac:TaxCategory ${NS_ATTRS}><cbc:ID>S</cbc:ID><cbc:Percent>10</cbc:Percent><cac:TaxScheme><cbc:ID>WET</cbc:ID></cac:TaxScheme></cac:TaxCategory>`,
+          },
+        ],
+      },
+    };
+    expect(refused(doc).refusals.map((r) => r.rule)).not.toContain("ibr-co-14");
+  });
+
   test("a WET withholding tax total toJson kept is refused", () => {
     const xml = edit(
       INVOICE,
@@ -368,6 +399,22 @@ describe("taxes other than GST are refused (tax_not_gst)", () => {
         kind: "structural",
         pointers: ["/ext/org.peppol/unmapped/0"],
         message: "A kept tax subtotal is WET, not GST: PINT A-NZ invoices carry GST only",
+      },
+      // No GST rate (048), and a tax amount (051): as the validator fires.
+      {
+        rule: "aligned-ibrp-048-aunz",
+        reason: "tax_not_gst",
+        kind: "structural",
+        pointers: ["/ext/org.peppol/unmapped/0"],
+        message: "A kept tax subtotal in another scheme has no GST rate",
+      },
+      {
+        rule: "aligned-ibrp-051-aunz",
+        reason: "tax_not_gst",
+        kind: "structural",
+        pointers: ["/ext/org.peppol/unmapped/0"],
+        message:
+          "A kept tax subtotal in another scheme has a tax amount, which isn't GST on its taxable amount",
       },
     ]);
   });
@@ -532,12 +579,30 @@ describe("taxes other than GST are refused (tax_not_gst)", () => {
       "W_TAX_NOT_GST",
       "aligned-ibrp-047-aunz",
     ]);
+    // Its tax counts in the tax total's rows (ibr-co-14), and it has no GST
+    // rate (048) and a tax amount (051): as the validator fires.
     expect(refused(row.document).refusals.map((r) => [r.rule, r.reason, r.message])).toEqual([
+      [
+        "ibr-co-14",
+        "arithmetic",
+        "The GST total is 17.99; the rows in its tax total, the kept ones in another scheme included, sum to 46.99",
+      ],
       [
         "aligned-ibrp-047-aunz",
         "tax_not_gst",
         "A kept tax subtotal is blank, not GST: PINT A-NZ invoices carry GST only",
       ],
+      [
+        "aligned-ibrp-048-aunz",
+        "tax_not_gst",
+        "A kept tax subtotal in another scheme has no GST rate",
+      ],
+      [
+        "aligned-ibrp-051-aunz",
+        "tax_not_gst",
+        "A kept tax subtotal in another scheme has a tax amount, which isn't GST on its taxable amount",
+      ],
+
       [
         "ibr-079",
         "invalid_value",
@@ -586,6 +651,9 @@ describe("taxes other than GST are refused (tax_not_gst)", () => {
       "tax_not_gst",
       [F, ...at],
     ];
+    // A kept subtotal in another scheme: no GST rate (048), and a tax amount
+    // (051), as the validator fires at every place it is written.
+    const row = [tns("047"), tns("048"), tns("051")];
     type Case = {
       path: string;
       xml: (id: string) => string;
@@ -637,7 +705,9 @@ describe("taxes other than GST are refused (tax_not_gst)", () => {
         path: "/Invoice/cac:TaxTotal[1]/cac:TaxSubtotal[9]",
         xml: subtotal,
         placed: true,
-        wet: [tns("047")],
+        // In the GST tax total, its 29.00 counts in ibr-co-14's sum, whatever its scheme.
+        unchecked: [counted, ["ibr-co-14", "arithmetic", ["/totals/tax", "/taxes", F]]],
+        wet: [["ibr-co-14", "arithmetic", ["/totals/tax", "/taxes", F]], ...row],
       },
       {
         path: "/Invoice/cac:TaxTotal[1]/cac:TaxSubtotal[1]/cac:TaxCategory[1]/cac:TaxScheme[1]",
@@ -661,7 +731,7 @@ describe("taxes other than GST are refused (tax_not_gst)", () => {
         ],
         wet: [
           ["aligned-ibrp-021", "invalid_value", [F]],
-          tns("047"),
+          ...row,
           ["ibr-co-14", "arithmetic", [F]],
           ["ibr-sr-65", "invalid_value", [F]],
         ],
@@ -671,19 +741,19 @@ describe("taxes other than GST are refused (tax_not_gst)", () => {
         path: "/Invoice/cac:WithholdingTaxTotal[1]",
         xml: (id: string) => total(id).replace(/cac:TaxTotal/g, "cac:WithholdingTaxTotal"),
         placed: true,
-        wet: [tns("047")],
+        wet: row,
       },
       {
         path: "/Invoice/cac:InvoiceLine[1]/cac:TaxTotal[1]",
         xml: total,
         placed: true,
-        wet: [tns("047")],
+        wet: row,
       },
       {
         path: "/Invoice/cac:AllowanceCharge[1]/cac:TaxTotal[1]",
         xml: total,
         placed: true,
-        wet: [tns("047")],
+        wet: row,
       },
       {
         path: "/Invoice/cac:InvoiceLine[2]/cac:Item[1]/cac:ClassifiedTaxCategory[1]/cac:TaxScheme[1]",

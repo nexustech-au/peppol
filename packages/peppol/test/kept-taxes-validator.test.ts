@@ -1141,6 +1141,11 @@ describe.skipIf(!READY)(
       const one = row(scheme, category, percent, amount);
       const layouts = {
         beside: edit(PAYMENT, ROWS, `</cac:TaxSubtotal>${one}$1`),
+        // A row of no tax leaves the total as it was.
+        "beside, in the tax total": edit(PAYMENT, ROWS, `</cac:TaxSubtotal>${one}$1`).replace(
+          /(<cac:TaxTotal>\s*<cbc:TaxAmount currencyID="AUD">)17\.99/,
+          `$1${(17.99 + Number(amount)).toFixed(2)}`,
+        ),
         "its own total": edit(
           PAYMENT,
           /<\/cac:TaxTotal>/,
@@ -1149,16 +1154,21 @@ describe.skipIf(!READY)(
         only: edit(PAYMENT, /<cac:TaxSubtotal>[\s\S]*?<\/cac:TaxSubtotal>/, one),
       };
       for (const [layout, xml] of Object.entries(layouts))
-        for (const target of TARGETS)
-          expect({
+        for (const target of TARGETS) {
+          const fired = validate(xml, target).all;
+          expect({ layout, target, warned: rules(xml, target) }).toEqual({
             layout,
             target,
-            warned: rules(xml, target),
-          }).toEqual({
-            layout,
-            target,
-            warned: validate(xml, target).all,
+            warned: fired,
           });
+          // toUbl names exactly what the written document would fail. As the
+          // only breakdown, the row is read into the taxes, where the JSON has
+          // no scheme for it, and checked as a GST row: not this case.
+          if (layout === "only") continue;
+          const out = toUbl(toJson(xml, { target }).document, { target });
+          const named = out.ok ? [] : [...new Set(out.refusals.map((r) => r.rule))].sort();
+          expect({ layout, target, named }).toEqual({ layout, target, named: fired });
+        }
     });
   },
 );
