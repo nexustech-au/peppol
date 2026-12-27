@@ -1121,8 +1121,11 @@ function shaped(
   // An entry left out of a list (undefined, or a hole) is outside the types.
   if (value === undefined && !entry) return undefined;
   const { shape, term } = spec;
-  // "" is nothing given: absent, where the types let the key be left out.
-  if (value === "" && !entry && !spec.required && !spec.present) return undefined;
+  // "" is nothing given, in a string field (text, a code or a decimal): absent,
+  // where the types let the key be left out. An object, a list or a boolean
+  // given as "" is outside the types.
+  const stringField = typeof shape === "string" ? shape !== "boolean" : "oneOf" in shape;
+  if (value === "" && stringField && !entry && !spec.required && !spec.present) return undefined;
   const isObject = typeof value === "object" && value !== null && !Array.isArray(value);
   const fail = () => {
     bad(pointer, term);
@@ -2228,7 +2231,8 @@ export function toUbl(
   }
   const rowFor = (g: RateGroup): IRow => {
     const tax = g.items[0]?.tax as ResolvedTax;
-    const row: IRow = { ...tax, id: g.ref, base: format(round(g.base, 2)) };
+    // The items' sum, exact: each net has its currency's decimals at most.
+    const row: IRow = { ...tax, id: g.ref, base: format(g.base) };
     if (g.code === "O") delete row.percent;
     row.amount = format(g.gst);
     return row;
@@ -2679,7 +2683,7 @@ export function toUbl(
   let dueText = t.due;
   const totalD = dec(t.total);
   if (dueText === undefined && totalD !== undefined && decimalsOk) {
-    dueText = format(round(add(subtract(totalD, dec(t.paid) ?? ZERO), dec(t.rounding) ?? ZERO), 2));
+    dueText = format(add(subtract(totalD, dec(t.paid) ?? ZERO), dec(t.rounding) ?? ZERO));
     derive({
       ibt: "ibt-115",
       value: dueText,

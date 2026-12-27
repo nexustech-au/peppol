@@ -40,7 +40,7 @@ describe("kept fragments are checked as PINT A-NZ tests them", () => {
       });
 
   test("each finding points at the kept fragments it is on", () => {
-    const kase = CASES.find((k) => k.name === "two payees");
+    const kase = CASES.find((k) => k.name === "two payees (the schema refuses it)");
     const root = parseXml(kase?.xml ?? "");
     const placed = (kase?.kept ?? []).map((path, index) => ({ index, path, ...at(root, path) }));
     expect(keptChecks(root, placed, "pint-aunz@1.1.3").map((f) => f.pointers)).toEqual([

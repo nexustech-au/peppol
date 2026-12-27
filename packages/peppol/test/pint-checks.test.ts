@@ -266,6 +266,21 @@ describe("party identifiers", () => {
       }),
     );
     expect(gtin8.xml).toContain('<cbc:EndpointID schemeID="0088">96385074</cbc:EndpointID>');
+    // Any length, at any position: written when the check digit holds, else ibr-068.
+    for (const [value, good] of [
+      ["96385074", true],
+      ["96385075", false],
+      ["036000291452", true],
+      ["10614141000415", true],
+      ["10614141000416", false],
+    ] as const) {
+      const seller = outcome("payment", (d) => {
+        (d.supplier as Party).identifiers = [{ scheme: "0088", value }];
+      });
+      expect(seller).toEqual(
+        good ? [] : [["ibr-068", "invalid_value", ["/supplier/identifiers/0/value"]]],
+      );
+    }
   });
 
   test("an AU party's legal registration is its ABN, an NZ party's its NZBN", () => {

@@ -1185,6 +1185,71 @@ describe("refusals: every reason at once, no partial output", () => {
     const r = refused(bhd(), { target: "pint-aunz@1.1.3" });
     expect(r.refusals.length).toBeGreaterThan(0);
     expect(r.refusals.every((x) => x.reason === "too_many_decimals")).toBe(true);
+    // Four in CLF at 1.1.4, and one more is refused; in AUD, three is one too many.
+    const at = (currency: string, add: string) => {
+      const d = JSON.parse(
+        JSON.stringify(doc("payment")).replace(/"(-?\d+\.\d\d)"/g, `"$1${add}"`),
+      ) as BookkeeDocument;
+      d.currency = currency;
+      return d;
+    };
+    ok(at("CLF", "00"), { target: "pint-aunz@1.1.4" });
+    for (const [currency, add] of [
+      ["CLF", "000"],
+      ["BHD", "00"],
+      ["AUD", "0"],
+    ] as const) {
+      const over = refused(at(currency, add), { target: "pint-aunz@1.1.4" });
+      expect(over.refusals.length).toBeGreaterThan(0);
+      expect(over.refusals.every((x) => x.reason === "too_many_decimals")).toBe(true);
+    }
+  });
+
+  test("a row or due the library adds is the exact sum, never rounded", () => {
+    // BHD at 1.1.4 allows three decimals: two zero-rated lines of 1.001.
+    const zero = (strip: (d: BookkeeDocument) => void): BookkeeDocument =>
+      doc("payment", (d) => {
+        d.currency = "BHD";
+        d.tax_codes = [{ id: "Z", category: "GST", rate: "free", percent: "0" }];
+        const line = d.lines?.[0] as unknown as Record<string, unknown>;
+        d.lines = [1, 2].map((n) => ({
+          ...line,
+          id: String(n),
+          quantity: "1",
+          unit_price: "1.001",
+          net: "1.001",
+          tax: { code: "Z", amount: "0.000" },
+        })) as BookkeeDocument["lines"];
+        d.taxes = [{ code: "Z", base: "2.002", amount: "0.000" }];
+        d.totals = { lines: "2.002", net: "2.002", tax: "0.000", total: "2.002", due: "2.002" };
+        strip(d);
+      });
+    const target = "pint-aunz@1.1.4" as const;
+    for (const strip of [
+      () => {},
+      (d: BookkeeDocument) => {
+        delete d.taxes;
+      },
+      (d: BookkeeDocument) => {
+        delete (d.totals as { due?: string }).due;
+      },
+    ]) {
+      const xml = ok(zero(strip), { target }).xml;
+      expect(xml).toContain('<cbc:TaxableAmount currencyID="BHD">2.002</cbc:TaxableAmount>');
+      expect(xml).toContain('<cbc:PayableAmount currencyID="BHD">2.002</cbc:PayableAmount>');
+    }
+  });
+
+  test('"" is no value given in a string field only', () => {
+    for (const key of ["delivery", "taxes", "payment"]) {
+      const r = refused(
+        doc("payment", (d) => ((d as unknown as Record<string, unknown>)[key] = "")),
+      );
+      expect(r.refusals.map((x) => [x.reason, x.pointers])).toEqual([
+        ["invalid_value", [`/${key}`]],
+      ]);
+    }
+    ok(doc("payment", (d) => ((d as unknown as Record<string, unknown>).note = "")));
   });
 
   test("arithmetic refusals are the invoice's fault", () => {

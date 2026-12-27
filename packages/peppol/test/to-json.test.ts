@@ -215,7 +215,7 @@ describe("toJson maps the document", () => {
     // refuses it at its kept fragment.
     const back = toUbl(document, { target: "pint-aunz@1.1.4" });
     expect(back.ok ? [] : back.refusals.map((r) => [r.rule, r.pointers])).toContainEqual([
-      "ibt-125",
+      "unmapped",
       ["/ext/org.peppol/unmapped/2"],
     ]);
     const good = structuredClone(document);

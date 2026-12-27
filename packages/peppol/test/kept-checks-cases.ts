@@ -161,26 +161,35 @@ const issueTime = (time: string) => ({
 });
 
 export const CASES: KeptCase[] = [
+  c(
+    "an attached document with no file name",
+    withAdr(INVOICE, adr(`<cbc:ID>REF-1</cbc:ID>${attachment(PDF, 'mimeCode="application/pdf"')}`)),
+    both(["ibr-075"]),
+  ),
   // A kept time, read as the schema reads an xs:time.
   c("an issue time", issueTime("10:30:00"), both([])),
   c("an issue time with fractions and a zone", issueTime(" 10:30:00.25+10:00 "), both([])),
   c("an issue time at the day's end", issueTime("24:00:00Z"), both([])),
-  c("an issue time with no seconds (the schema refuses it)", issueTime("10:30"), both(["xs:time"])),
+  c(
+    "an issue time with no seconds (the schema refuses it)",
+    issueTime("10:30"),
+    both(["unmapped"]),
+  ),
   c(
     "an issue time past the day's end (the schema refuses it)",
     issueTime("24:00:00.5"),
-    both(["xs:time"]),
+    both(["unmapped"]),
   ),
-  c("an issue time of no hour (the schema refuses it)", issueTime("25:00:00"), both(["xs:time"])),
+  c("an issue time of no hour (the schema refuses it)", issueTime("25:00:00"), both(["unmapped"])),
   c(
     "an issue time in no zone (the schema refuses it)",
     issueTime("10:30:00+14:30"),
-    both(["xs:time"]),
+    both(["unmapped"]),
   ),
   c(
     "an issue time in a zone past its minutes (the schema refuses it)",
     issueTime("10:30:00-10:60"),
-    both(["xs:time"]),
+    both(["unmapped"]),
   ),
 
   // The payee.
@@ -301,7 +310,11 @@ export const CASES: KeptCase[] = [
     },
     both(["ibr-017"]),
   ),
-  c("two payees", withPayee(payee(PAYEE_NAME), payee(PAYEE_NAME)), both(["xsd"])),
+  c(
+    "two payees (the schema refuses it)",
+    withPayee(payee(PAYEE_NAME), payee(PAYEE_NAME)),
+    both(["unmapped"]),
+  ),
 
   // The tax representative.
   c("a tax representative", withRep(rep()), both([])),
@@ -369,10 +382,45 @@ export const CASES: KeptCase[] = [
     ),
     both(["ibr-120"]),
   ),
-  c("two tax representatives", withRep(rep(), rep()), both(["xsd"])),
+  c("two tax representatives (the schema refuses it)", withRep(rep(), rep()), both(["unmapped"])),
 
   // An additional document reference.
   c("a document reference", withAdr(INVOICE, adr("<cbc:ID>REF-1</cbc:ID>")), both([])),
+  // A time inside a kept fragment is read as the issue time is, by its schema type.
+  c(
+    "a document reference issued at a time",
+    withAdr(INVOICE, adr("<cbc:ID>REF-1</cbc:ID><cbc:IssueTime>23:59:59.999999</cbc:IssueTime>")),
+    both([]),
+  ),
+  c(
+    "a document reference issued at no time (the schema refuses it)",
+    withAdr(INVOICE, adr("<cbc:ID>REF-1</cbc:ID><cbc:IssueTime>10:30:00,5</cbc:IssueTime>")),
+    both(["unmapped"]),
+  ),
+  c(
+    "a line document reference issued at a time",
+    withLineRefs(
+      lineRef("130", "<cbc:ID>MTR-7</cbc:ID><cbc:IssueTime>24:00:00.000</cbc:IssueTime>"),
+    ),
+    both([]),
+  ),
+  c(
+    "a line document reference issued at no time (the schema refuses it)",
+    withLineRefs(
+      lineRef("130", "<cbc:ID>MTR-7</cbc:ID><cbc:IssueTime>\u00a010:30:00</cbc:IssueTime>"),
+    ),
+    both(["unmapped"]),
+  ),
+  c(
+    "a time that fails the schema beside an empty element (the schema refuses it)",
+    withAdr(
+      INVOICE,
+      adr(
+        "<cbc:ID>REF-1</cbc:ID><cbc:IssueTime>10:30</cbc:IssueTime><cbc:DocumentType></cbc:DocumentType>",
+      ),
+    ),
+    both(["unmapped"]),
+  ),
   c(
     "an attached document",
     withAdr(INVOICE, adr(`<cbc:ID>REF-1</cbc:ID>${attachment()}`)),
@@ -454,9 +502,9 @@ export const CASES: KeptCase[] = [
     both(["aligned-ibrp-cl-04", "ibr-cl-24"]),
   ),
   c(
-    "an attached document that isn't base64",
+    "an attached document that isn't base64 (the schema refuses it)",
     withAdr(INVOICE, adr(`<cbc:ID>REF-1</cbc:ID>${attachment("not base64!")}`)),
-    both(["ibt-125"]),
+    both(["unmapped"]),
   ),
   c(
     "an attached document with base64 padding",
@@ -562,6 +610,21 @@ export const CASES: KeptCase[] = [
   ),
   c("two price discounts", withDiscounts(discount(), discount()), both(["ibr-111"])),
   c(
+    "a price discount of no amount (the schema refuses it)",
+    withDiscounts(discount("")),
+    both(["unmapped"]),
+  ),
+  c(
+    "a price discount of no base (the schema refuses it)",
+    withDiscounts(discount("10.00", " ")),
+    both(["unmapped"]),
+  ),
+  c(
+    "a price discount that is neither (the schema refuses it)",
+    withDiscounts(discount().replace(">false<", "><")),
+    both(["unmapped"]),
+  ),
+  c(
     "a price discount on a base below zero",
     withDiscounts(discount("-90.95", "-1.00")),
     both(["ibr-028"]),
@@ -579,6 +642,11 @@ export const CASES: KeptCase[] = [
 
   // The tax currency.
   c("a tax currency and its total", withTaxCurrency(["NZD"], [taxTotal("30.00")]), both([])),
+  c(
+    "a tax currency total that is empty (the schema refuses it)",
+    withTaxCurrency(["NZD"], [taxTotal("")]),
+    both(["unmapped"]),
+  ),
   c(
     "a tax total in a currency of three decimals",
     withTaxCurrency(["BHD"], [taxTotal("3.001", "BHD")]),
@@ -641,7 +709,11 @@ export const CASES: KeptCase[] = [
     withTaxCurrency([""], [taxTotal("30.00")]),
     by(["ibr-053", "ibr-084", "ibr-cl-05"], ["ibr-053", "ibr-079", "ibr-084", "ibr-cl-05"]),
   ),
-  c("two tax currencies", withTaxCurrency(["NZD", "NZD"], [taxTotal("30.00")]), both(["xsd"])),
+  c(
+    "two tax currencies (the schema refuses it)",
+    withTaxCurrency(["NZD", "NZD"], [taxTotal("30.00")]),
+    both(["unmapped"]),
+  ),
   c(
     "two totals in the tax currency",
     withTaxCurrency(["NZD"], [taxTotal("30.00"), taxTotal("30.00")]),

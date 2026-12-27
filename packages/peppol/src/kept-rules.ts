@@ -129,6 +129,7 @@ const BY_PLACE: Readonly<Record<KeptPlace, readonly string[]>> = {
     "ibr-072",
     "ibr-cl-07",
     "ibr-074",
+    "ibr-075",
     "ibt-125",
     "ibr-cl-24",
     "aligned-ibrp-cl-04",
@@ -140,7 +141,10 @@ const BY_PLACE: Readonly<Record<KeptPlace, readonly string[]>> = {
 
 /**
  * The rules toUbl evaluates on a kept fragment at `path`, at each target
- * where the rule exists. A rule here is never refused under `unmapped` there.
+ * where the rule exists. A rule here is never refused under `unmapped` there
+ * for want of a check. "xsd", "xs:time" and "ibt-125" stand for the schema
+ * checks keptChecks makes (a second element, a time, base64), which refuse
+ * what fails under `unmapped` themselves.
  */
 export function keptEvaluated(path: string): ReadonlySet<string> {
   const place = keptPlace(path);

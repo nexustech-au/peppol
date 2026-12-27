@@ -10,6 +10,7 @@ import { type KeptPlace, keptPlace } from "./kept-rules";
 import { currencyDecimals, pintCodeLists } from "./pint-code-lists";
 import { identifierRule } from "./schemes";
 import type { Target } from "./targets";
+import { UBL_BASIC_KINDS } from "./ubl-schema";
 import { childrenNamed, NS, textOf, type XmlElement, xmlTrim } from "./xml/tree";
 
 /** A kept fragment as placed in the written document. */
@@ -72,6 +73,18 @@ function numberOf(value: string): number {
 /** The digits after the first point, as the rule counts them: trailing spaces too. */
 const decimalsOf = (text: string) =>
   text.slice(text.indexOf(".") + 1).length * Number(text.includes("."));
+
+/** The basic types an empty value fails the schema in (a time is checked as one). */
+const EMPTY_FAILS_SCHEMA: ReadonlySet<string> = new Set([
+  "Amount",
+  "Indicator",
+  "Date",
+  "Measure",
+  "Numeric",
+  "Percent",
+  "Rate",
+  "Quantity",
+]);
 
 /** The schemes whose identifier format rule an empty identifier fails, at 1.1.3, in place of ibr-079. */
 const FORMAT_SCHEMES = new Set("0088 0007 0192 0184 0208 0201 0210 9907 0211 9906 0151".split(" "));
@@ -151,12 +164,14 @@ export function keptChecks(
             return i === undefined ? [] : [i];
           });
     if (indexes.length === 0) return;
-    const entry = found.get(rule) ?? { rule, reason, pointers: [], message };
+    // Schema failures share the rule `unmapped`: each is told apart by its message.
+    const key = rule === "unmapped" ? `unmapped ${message}` : rule;
+    const entry = found.get(key) ?? { rule, reason, pointers: [], message };
     for (const i of indexes) {
       const pointer = `/ext/org.peppol/unmapped/${i}`;
       if (!entry.pointers.includes(pointer)) entry.pointers.push(pointer);
     }
-    found.set(rule, entry);
+    found.set(key, entry);
   };
   const kept = (place: KeptPlace) => placed.filter((p) => placeAt.get(p.index) === place);
   const docCurrency = cbc(root, "DocumentCurrencyCode")[0];
@@ -173,12 +188,24 @@ export function keptChecks(
     return chain;
   };
   for (const p of placed) {
-    const empty = subtree(p.el).find(
-      (el) =>
-        !el.children.some((c) => c.kind === "element") &&
-        normalizeSpace(textOf(el)) === "" &&
-        (v114 || !shadowed113(el, chainOf(el))),
+    const leaves = subtree(p.el).filter(
+      (el) => !el.children.some((c) => c.kind === "element") && normalizeSpace(textOf(el)) === "",
     );
+    // An empty number, indicator or date isn't one as the schema reads it, so
+    // the schema fails first (a time is read below).
+    const unreadable = leaves.find((el) =>
+      EMPTY_FAILS_SCHEMA.has(UBL_BASIC_KINDS[el.local] ?? "Text"),
+    );
+    if (unreadable !== undefined) {
+      fail(
+        "unmapped",
+        "invalid_value",
+        p.index,
+        `A kept fragment holds an empty ${unreadable.local}, which the schema can't read`,
+      );
+      continue;
+    }
+    const empty = leaves.find((el) => v114 || !shadowed113(el, chainOf(el)));
     if (empty !== undefined)
       fail(
         "ibr-079",
@@ -193,12 +220,12 @@ export function keptChecks(
     for (const el of subtree(p.el))
       if (
         el.ns === NS.cbc &&
-        el.local.endsWith("Time") &&
+        UBL_BASIC_KINDS[el.local] === "Time" &&
         !el.children.some((c) => c.kind === "element") &&
         !isTime(textOf(el))
       )
         fail(
-          "xs:time",
+          "unmapped",
           "invalid_value",
           p.index,
           `A kept ${el.local}, "${textOf(el)}", isn't a time as the schema reads one (hh:mm:ss)`,
@@ -267,7 +294,7 @@ export function keptChecks(
     const keptTotals = totals.filter((t) => indexOf.has(t));
     if (codes.length > 1)
       fail(
-        "xsd",
+        "unmapped",
         "invalid_value",
         keptCodes,
         "A kept tax currency code is a second one: the UBL schema allows one",
@@ -500,9 +527,11 @@ export function keptChecks(
         const mime = attrOf(object, "mimeCode");
         // One with no mimeCode fails the schema first (kept-fragments.ts checks it).
         if (mime === undefined) continue;
+        if (attrOf(object, "filename") === undefined)
+          fail("ibr-075", "missing_term", p.index, "A kept attached document has no file name");
         if (!isBase64(textOf(object)))
           fail(
-            "ibt-125",
+            "unmapped",
             "invalid_value",
             p.index,
             "A kept attached document isn't base64, which the schema needs",
@@ -587,7 +616,12 @@ export function keptChecks(
   // The payee.
   const payees = cac(root, "PayeeParty");
   if (payees.length > 1)
-    fail("xsd", "invalid_value", payees, "A kept payee is a second one: the UBL schema allows one");
+    fail(
+      "unmapped",
+      "invalid_value",
+      payees,
+      "A kept payee is a second one: the UBL schema allows one",
+    );
   const supplier = down(root, "cac:AccountingSupplierParty", "cac:Party")[0];
   for (const p of kept("payee")) {
     const names = down(p.el, "cac:PartyName", "cbc:Name");
@@ -663,7 +697,7 @@ export function keptChecks(
   const representatives = cac(root, "TaxRepresentativeParty");
   if (representatives.length > 1)
     fail(
-      "xsd",
+      "unmapped",
       "invalid_value",
       representatives,
       "A kept tax representative is a second one: the UBL schema allows one",
@@ -768,5 +802,9 @@ export function keptChecks(
       fail("ibr-111", "invalid_value", discounts, "A line's price has more than one discount");
   }
 
-  return [...found.values()];
+  // A document the schema fails gets no schematron, so a kept schema failure
+  // is named alone: the rules beside it don't fire.
+  const findings = [...found.values()];
+  const schema = findings.filter((f) => f.rule === "unmapped");
+  return schema.length > 0 ? schema : findings;
 }

@@ -53,6 +53,7 @@ import {
 } from "./document";
 import { PeppolXmlError } from "./errors";
 import { uncheckedKind } from "./kept-fragments";
+import { currencyDecimals } from "./pint-code-lists";
 import { type ConversionReport, type DerivedTerm, newReport } from "./report";
 import { bookkeeScheme, identifierRule } from "./schemes";
 import { CUSTOMIZATION_ID, isTarget, type Target } from "./targets";
@@ -1607,16 +1608,9 @@ function rawTextRules(
   if (
     name.endsWith("Amount") &&
     !name.endsWith("PriceAmount") &&
-    ((at113 && counts(2)) || (at114 && counts(rawDecimals(currency))))
+    ((at113 && counts(currencyDecimals(currency, "pint-aunz@1.1.3"))) ||
+      (at114 && counts(currencyDecimals(currency, "pint-aunz@1.1.4"))))
   )
     rules.push("aligned-ibrp-005");
   return rules;
-}
-
-/** The decimals aligned-ibrp-005 allows at 1.1.4, as PINT's u:currencyDecimals gives them. */
-function rawDecimals(currency: string | undefined): number {
-  const code = xmlTrim(currency ?? "").toUpperCase();
-  if (["BHD", "IQD", "JOD", "KWD", "LYD", "OMR", "TND"].includes(code)) return 3;
-  if (["CLF", "UYW"].includes(code)) return 4;
-  return 2;
 }
