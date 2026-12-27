@@ -100,6 +100,7 @@ export const KEPT_READS: Readonly<Record<string, RegExp>> = (() => {
     "aligned-ibrp-sr-43": references,
     "ibr-017": /^\/supplier(\/|$)/,
     "ibr-092": references,
+    "ibr-093": /^\/totals(\/paid)?$/,
     // The price, or what it is derived from.
     "aligned-ibrp-004": /^\/lines\/\d+\/(unit_price|base_quantity|net|quantity)(\/|$)/,
     // A kept base quantity beside its line's unit, price and net.
@@ -849,6 +850,34 @@ export function keptChecks(
       "A kept payee is a second one: the UBL schema allows one",
     );
   const supplier = down(root, "cac:AccountingSupplierParty", "cac:Party")[0];
+  // A kept prepaid payment needs the prepaid amount (ibr-093), as observed with
+  // the validator, whatever the payment holds.
+  const prepaid = cac(root, "LegalMonetaryTotal").some((t) => cbc(t, "PrepaidAmount").length > 0);
+  if (!prepaid)
+    for (const p of kept("prepaid-payment"))
+      fail(
+        "ibr-093",
+        "missing_term",
+        p.index,
+        "A kept prepaid payment needs the prepaid amount (ibt-113, totals.paid)",
+      );
+
+  // A kept payee's address, and the seller's registration address: an ISO 3166
+  // country (ibr-cl-14), as the tax representative's.
+  for (const [place, at, whose] of [
+    ["payee", ["cac:PostalAddress"], "payee"],
+    ["registration-address", [], "seller's registration address"],
+  ] as const)
+    for (const p of kept(place))
+      for (const country of down(p.el, ...at, "cac:Country", "cbc:IdentificationCode"))
+        if (!onList(lists.country, textOf(country)))
+          fail(
+            "ibr-cl-14",
+            "invalid_value",
+            p.index,
+            `The kept ${whose}'s country, "${textOf(country)}", isn't an ISO 3166 code`,
+          );
+
   for (const p of kept("payee")) {
     const names = down(p.el, "cac:PartyName", "cbc:Name");
     const ids = down(p.el, "cac:PartyIdentification", "cbc:ID");

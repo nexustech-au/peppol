@@ -18,7 +18,10 @@ export type KeptPlace =
   | "document-reference"
   | "price-discount"
   | "charge-category"
-  | "despatch-line";
+  | "despatch-line"
+  | "registration-address"
+  | "prepaid-payment"
+  | "line-tax-total";
 
 const N = "(?:\\[\\d+\\])?";
 
@@ -37,6 +40,12 @@ const PLACES: readonly [KeptPlace, string][] = [
   ["charge-category", `R/cac:AllowanceCharge${N}/cac:TaxCategory${N}`],
   ["charge-category", `L/cac:AllowanceCharge${N}/cac:TaxCategory${N}`],
   ["despatch-line", `L/cac:DespatchLineReference${N}`],
+  ["prepaid-payment", `R/cac:PrepaidPayment${N}`],
+  ["line-tax-total", `L/cac:TaxTotal${N}`],
+  [
+    "registration-address",
+    `R/cac:AccountingSupplierParty${N}/cac:Party${N}/cac:PartyLegalEntity${N}/cac:RegistrationAddress${N}`,
+  ],
 ];
 
 /** The place a kept fragment's path names, or undefined for one checked nowhere in particular. */
@@ -114,7 +123,7 @@ const BY_PLACE: Readonly<Record<KeptPlace, readonly string[]>> = {
   "period-code": ["aligned-ibrp-cl-02", "ibr-sr-49", "aligned-ibrp-006"],
   classification: ["ibr-065", "ibr-cl-13"],
   "line-reference": ["aligned-ibrp-060", "ibr-089", "ibr-sr-68", "ibr-cl-07"],
-  payee: ["ibr-017", "ibr-105", "ibr-106", "ibr-sr-19", ...IDENTIFIERS],
+  payee: ["ibr-017", "ibr-105", "ibr-106", "ibr-sr-19", "ibr-cl-14", ...IDENTIFIERS],
   "tax-representative": [
     "ibr-018",
     "ibr-019",
@@ -173,6 +182,11 @@ const BY_PLACE: Readonly<Record<KeptPlace, readonly string[]>> = {
   ],
   "charge-category": CATEGORY_RULES,
   "despatch-line": ["ibr-092", "ibr-cl-07"],
+  "registration-address": ["ibr-cl-14"],
+  "prepaid-payment": ["ibr-093"],
+  // A line's tax amount counts as one in the tax currency (ibr-053): it can
+  // only meet the rule, as observed with the validator.
+  "line-tax-total": ["ibr-053"],
 };
 
 /**

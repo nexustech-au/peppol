@@ -312,6 +312,81 @@ export const SECOND_TOTALS = [
   },
 ];
 
+const ADDRESS = (code: string, local = "PostalAddress") =>
+  `<cac:${local}><cbc:CityName>Sydney</cbc:CityName><cac:Country><cbc:IdentificationCode>${code}</cbc:IdentificationCode></cac:Country></cac:${local}>`;
+/** INVOICE with the seller's registration address, kept. */
+const withRegistration = (code: string) => ({
+  xml: INVOICE.replace(
+    /(<cac:AccountingSupplierParty>(?:(?!<\/cac:PartyLegalEntity>)[\s\S])*<cbc:CompanyID[^>]*>[^<]*<\/cbc:CompanyID>)/,
+    `$1${ADDRESS(code, "RegistrationAddress")}`,
+  ),
+  kept: [
+    "/Invoice/cac:AccountingSupplierParty[1]/cac:Party[1]/cac:PartyLegalEntity[1]/cac:RegistrationAddress[1]",
+  ],
+});
+const COUNTRY_CASES: KeptCase[] = [
+  c("a payee's address in AU", withPayee(payee(PAYEE_NAME + ADDRESS("AU"))), both([])),
+  c(
+    "a payee's address with spaces around AU",
+    withPayee(payee(PAYEE_NAME + ADDRESS(" AU"))),
+    both([]),
+  ),
+  c("a payee's address in XX", withPayee(payee(PAYEE_NAME + ADDRESS("XX"))), both(["ibr-cl-14"])),
+  c("a payee's address in au", withPayee(payee(PAYEE_NAME + ADDRESS("au"))), both(["ibr-cl-14"])),
+  c("a registration address in AU", withRegistration("AU"), both([])),
+  c("a registration address in XX", withRegistration("XX"), both(["ibr-cl-14"])),
+];
+
+/** INVOICE with a prepaid payment kept, and the prepaid amount if `paid`. */
+const withPrepaid = (paid: boolean) => {
+  const xml = before(
+    INVOICE,
+    "<cac:TaxTotal>",
+    '<cac:PrepaidPayment><cbc:ID>PP-1</cbc:ID><cbc:PaidAmount currencyID="AUD">5.00</cbc:PaidAmount></cac:PrepaidPayment>',
+  );
+  return {
+    xml: paid
+      ? before(
+          xml,
+          "<cbc:PayableAmount",
+          '<cbc:PrepaidAmount currencyID="AUD">0.00</cbc:PrepaidAmount>',
+        )
+      : xml,
+    kept: ["/Invoice/cac:PrepaidPayment[1]"],
+  };
+};
+/** INVOICE in tax currency NZD (kept), with a tax total kept on line 1 in `currency`. */
+const withLineTotal = (currency: string | undefined) => {
+  const code = INVOICE.replace(
+    /(<cbc:DocumentCurrencyCode>[^<]*<\/cbc:DocumentCurrencyCode>)/,
+    "$1<cbc:TaxCurrencyCode>NZD</cbc:TaxCurrencyCode>",
+  );
+  return currency === undefined
+    ? { xml: code, kept: ["/Invoice/cbc:TaxCurrencyCode[1]"] }
+    : {
+        xml: before(
+          code,
+          "<cac:Item>",
+          `<cac:TaxTotal><cbc:TaxAmount currencyID="${currency}">1.00</cbc:TaxAmount></cac:TaxTotal>`,
+        ),
+        kept: ["/Invoice/cbc:TaxCurrencyCode[1]", "/Invoice/cac:InvoiceLine[1]/cac:TaxTotal[1]"],
+      };
+};
+const TOTAL_CASES: KeptCase[] = [
+  c("a prepaid payment with no prepaid amount", withPrepaid(false), both(["ibr-093"])),
+  c("a prepaid payment beside the prepaid amount", withPrepaid(true), both([])),
+  c(
+    "a tax currency with no tax total in it",
+    withLineTotal(undefined),
+    both(["ibr-053", "ibr-084", "aligned-ibrp-022"]),
+  ),
+  c(
+    "a tax currency whose only tax amount is a line's",
+    withLineTotal("NZD"),
+    both(["ibr-084", "aligned-ibrp-022"]),
+  ),
+];
+
 const DESPATCH_CASES: KeptCase[] = [
   c("a line despatch reference", withDespatchLine("<cbc:ID>D-9</cbc:ID>"), both([])),
   c(
@@ -458,6 +533,8 @@ const CATEGORY_CASES: KeptCase[] = [
 ];
 
 export const CASES: KeptCase[] = [
+  ...TOTAL_CASES,
+  ...COUNTRY_CASES,
   ...DESPATCH_CASES,
   ...CATEGORY_CASES,
   // An exemption reason on a standard or zero-rated GST row.
