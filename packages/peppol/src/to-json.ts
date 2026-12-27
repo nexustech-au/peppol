@@ -54,7 +54,7 @@ import {
 import { PeppolXmlError } from "./errors";
 import { gstDecimals } from "./gst-decimals";
 import { categoryFailures } from "./kept-categories";
-import { keptUnchecked, type ReachMemo, schemaFailures } from "./kept-fragments";
+import { elementMismatch, keptUnchecked, type ReachMemo, schemaFailures } from "./kept-fragments";
 import { currencyDecimals, pintCodeLists } from "./pint-code-lists";
 import { PUBLISHED_RULES } from "./published-rules";
 import { type ConversionReport, type DerivedTerm, newReport } from "./report";
@@ -1157,6 +1157,18 @@ export function toJson(xml: string | Uint8Array, options: ToJsonOptions = {}): T
   // A kept fragment that carries what the library doesn't check is refused by toUbl.
   const reach: ReachMemo = new Map();
   unmapped.forEach((fragment, index) => {
+    // One toUbl can't write as its path names it, such as an attribute in a
+    // namespace (xsi:schemaLocation on the root) or with a non-ASCII name.
+    if (elementMismatch(fragment)) {
+      report.warnings.push({
+        code: "W_UNMAPPED_REFUSED",
+        rule: "unmapped",
+        detail: `The kept fragment at ${fragment.path} isn't one toUbl writes there: it is kept as received, and toUbl refuses it`,
+        pointer: `/ext/org.peppol/unmapped/${index}`,
+        path: fragment.path,
+      });
+      return;
+    }
     const schema = schemaFailures(fragment);
     if (schema.length > 0) {
       report.warnings.push({

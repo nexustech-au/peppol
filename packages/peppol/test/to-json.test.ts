@@ -601,6 +601,33 @@ describe("toJson maps the document", () => {
     expect(toJson(back.xml).document.supplier).toEqual(document.supplier);
   });
 
+  test("an attribute toUbl can't write as its path names, such as xsi:schemaLocation, is warned of", () => {
+    const xml = edit(
+      edit(
+        INVOICE,
+        '<Invoice xmlns="urn:oasis:names:specification:ubl:schema:xsd:Invoice-2"',
+        '<Invoice xmlns="urn:oasis:names:specification:ubl:schema:xsd:Invoice-2" ' +
+          'xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:schemaLocation="urn:x x.xsd"',
+      ),
+      "<cbc:ID>INV-1004</cbc:ID>",
+      '<cbc:ID é="1">INV-1004</cbc:ID>',
+    );
+    const { document, report } = toJson(xml);
+    const kept = document.ext?.["org.peppol"]?.unmapped ?? [];
+    expect(kept.map((u) => u.path)).toEqual([
+      "/Invoice/@Q{http://www.w3.org/2001/XMLSchema-instance}schemaLocation",
+      "/Invoice/cbc:ID[1]/@é",
+    ]);
+    expect(report.warnings.map((w) => [w.code, w.rule, w.pointer])).toEqual([
+      ["W_UNMAPPED_REFUSED", "unmapped", "/ext/org.peppol/unmapped/0"],
+      ["W_UNMAPPED_REFUSED", "unmapped", "/ext/org.peppol/unmapped/1"],
+    ]);
+    expect(unmappedRefusals(document)).toEqual([
+      ["/ext/org.peppol/unmapped/0"],
+      ["/ext/org.peppol/unmapped/1"],
+    ]);
+  });
+
   test("a blank schemeID counts as none, and is kept as received", () => {
     const xml = edit(
       INVOICE,

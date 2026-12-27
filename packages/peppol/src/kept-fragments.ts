@@ -203,7 +203,10 @@ const COVERAGE: readonly CoveredRule[] = [
 /**
  * The highest position a rule's pattern tests, plus one: a node's index is
  * only compared with a pattern's position or with 1, so every index from
- * this one up reaches the same rules (see shapeOf).
+ * this one up reaches the same rules (see shapeOf). A test that reads
+ * anything else of a node (such as how many siblings it has, for last())
+ * must have shapeOf hold that too, or the memo would give one shape's
+ * rules to another.
  */
 const INDEX_CAP =
   1 +
