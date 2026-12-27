@@ -65,7 +65,12 @@ import {
 import { KEPT_READS, keptChecks } from "./kept-checks";
 import { keptCountFindings } from "./kept-counts";
 import { keptExistsFindings } from "./kept-exists";
-import { elementMismatch, keptUnchecked, schemaFailures } from "./kept-fragments";
+import {
+  elementMismatch,
+  keptUnchecked,
+  schemaFailures,
+  secondStandardRate,
+} from "./kept-fragments";
 import { keptValueFindings } from "./kept-values";
 import { isNzbnEndpoint, SCHEME_ABN, SCHEME_GLN } from "./participant";
 import { currencyDecimals, pintCodeLists } from "./pint-code-lists";
@@ -1294,7 +1299,73 @@ type IDoc = Omit<BookkeeDocument, "lines" | "allowances_charges" | "taxes" | "to
  * clock, no network. Pass `target`, or `conversionDate` to pick the version
  * mandatory that day.
  */
+/**
+ * Each document allowance or charge (its index, from 0) given a second
+ * standard rate in GST by a kept fragment: the fragment's index.
+ */
+function secondCategoriesOf(document: unknown): Map<number, number> {
+  const found = new Map<number, number>();
+  const kept = valueAt(valueAt(valueAt(document, "ext"), "org.peppol"), "unmapped");
+  const acs = valueAt(document, "allowances_charges");
+  const codes = valueAt(document, "tax_codes");
+  (Array.isArray(kept) ? kept : []).forEach((fragment, k) => {
+    const [path, xml] = [valueAt(fragment, "path"), valueAt(fragment, "xml")];
+    if (typeof path !== "string" || typeof xml !== "string") return;
+    const n = secondStandardRate({ path, xml }, (index) => {
+      const code = valueAt(valueAt(Array.isArray(acs) ? acs[index] : undefined, "tax"), "code");
+      const entry = (Array.isArray(codes) ? codes : []).find((c) => valueAt(c, "id") === code);
+      const percent = valueAt(entry, "percent");
+      return typeof percent === "string" ? percent : undefined;
+    });
+    if (n !== undefined && !found.has(n)) found.set(n, k);
+  });
+  return found;
+}
+
+/** Whether this conversion refuses a second standard rate (see toUbl). */
+let refuseSecond = false;
+
+/**
+ * Convert a Bookkee document to PINT A-NZ UBL, or refuse it.
+ *
+ * A document allowance or charge with a second standard rate in GST, kept as
+ * received, is read by its first category and written with both. Only when
+ * that reading fails a check is it refused instead, under ibt-095 or ibt-102
+ * at the kept category: the JSON holds one category an allowance or charge,
+ * and choosing the other would be the library's choice. What reads the
+ * code is then not checked beside it.
+ */
 export function toUbl(
+  document: BookkeeDocument,
+  optionsGiven: ToUblOptions | null = {},
+): ToUblResult | Refusal {
+  // The pass for a value left out keeps the mode it was called in.
+  if (secondPass) return convert(document, optionsGiven);
+  const first = convert(document, optionsGiven);
+  if (first.ok || secondCategoriesOf(document).size === 0) return first;
+  refuseSecond = true;
+  let second: ToUblResult | Refusal;
+  try {
+    second = convert(document, optionsGiven);
+  } finally {
+    refuseSecond = false;
+  }
+  // Refused instead only where reading the first category is why: the
+  // second run's other refusals are fewer, and all the first run's. (It
+  // always refuses: the second category is refused in it.)
+  const key = (r: RefusalEntry) => `${r.rule} ${r.reason} ${r.pointers.join(" ")}`;
+  const before = new Set(first.refusals.map(key));
+  const others = (second as Refusal).refusals.filter((r) => !isSecondCategory(r));
+  return others.length < first.refusals.length && others.every((r) => before.has(key(r)))
+    ? second
+    : first;
+}
+
+/** The refusal of a second standard rate on a document allowance or charge. */
+const isSecondCategory = (r: RefusalEntry) =>
+  (r.rule === "ibt-095" || r.rule === "ibt-102") && r.message.includes("has two tax categories");
+
+function convert(
   document: BookkeeDocument,
   optionsGiven: ToUblOptions | null = {},
 ): ToUblResult | Refusal {
@@ -1583,6 +1654,9 @@ export function toUbl(
   // Each item's GST as given, which its code doesn't change.
   const lineGst = (given.lines ?? []).map((line) => line?.tax?.amount);
   const acGst = (given.allowances_charges ?? []).map((ac) => ac?.tax?.amount);
+  // Each document allowance or charge with a second standard rate kept as
+  // received, refused when reading its first fails a check (see toUbl).
+  const secondCategories = refuseSecond ? secondCategoriesOf(given) : new Map<number, number>();
   const doc: IDoc = {
     ...given,
     lines: given.lines?.map((line, i) => {
@@ -1603,6 +1677,22 @@ export function toUbl(
     allowances_charges: given.allowances_charges?.map((ac, i) => {
       const at = `/allowances_charges/${i}/tax`;
       const kind = ac.kind === "charge" ? "charge" : "allowance";
+      // A second tax category, kept as received: UBL and PINT A-NZ accept
+      // it, but the JSON holds one an allowance or charge, and choosing one
+      // would be the library's choice. Its code isn't read, so nothing
+      // that reads it is checked.
+      const second = secondCategories.get(i);
+      if (second !== undefined) {
+        refuse(
+          kind === "charge" ? "ibt-102" : "ibt-095",
+          "invalid_value",
+          [`/ext/org.peppol/unmapped/${second}`, at],
+          `Document ${kind} ${i + 1} has two tax categories: the JSON holds one ${kind === "charge" ? "a charge" : "an allowance"}, so it is refused rather than one being dropped`,
+        );
+        asSource();
+        const { tax: _t, ...rest } = ac;
+        return rest;
+      }
       if (ac.tax === undefined && !refusedUnder(at)) {
         refuse(
           kind === "charge" ? "aligned-ibrp-037-aunz" : "aligned-ibrp-032-aunz",
@@ -1752,7 +1842,8 @@ export function toUbl(
   // checks (see kept-fragments.ts): one whose element isn't what its path
   // names, or that carries a figure, category, scheme, date or code of
   // another kind, is refused under `unmapped`, and read no further.
-  const keptRefused = new Set<number>();
+  // A second category on a document allowance or charge refused above.
+  const keptRefused = new Set<number>(secondCategories.values());
   // Those refused because the schema fails them: the validator reads nothing past that.
   const keptSchemaFailed = new Set<number>();
   (peppol?.unmapped ?? []).forEach((fragment, i) => {

@@ -547,6 +547,66 @@ describe.skipIf(!READY)(
       }
     });
 
+    test("a second standard rate on a document allowance or charge: written where its first holds, refused alone where it doesn't", () => {
+      const category = (percent: string) =>
+        `<cac:TaxCategory><cbc:ID>S</cbc:ID><cbc:Percent>${percent}</cbc:Percent><cac:TaxScheme><cbc:ID>GST</cbc:ID></cac:TaxScheme></cac:TaxCategory>`;
+      // ACS's allowance (10.00) or charge (15.00), its categories replaced:
+      // the 10% row counts it either way, as the validator matches any.
+      const on = (amount: string, categories: string[]) =>
+        edit(
+          ACS,
+          new RegExp(
+            `(<cbc:Amount currencyID="AUD">${amount.replace(".", "\\.")}</cbc:Amount>[\\s\\S]*?)<cac:TaxCategory>[\\s\\S]*?</cac:TaxCategory>`,
+          ),
+          `$1${categories.join("")}`,
+        );
+      for (const [amount, term, pointer] of [
+        ["10.00", "ibt-095", "/allowances_charges/0/tax"],
+        ["15.00", "ibt-102", "/allowances_charges/1/tax"],
+      ] as const) {
+        // S10 first, S20 kept: read by its first, written with both, and it passes.
+        const holds = on(amount, [category("10"), category("20")]);
+        for (const target of TARGETS) expect(validate(holds, target).ok).toBe(true);
+        const json = toJson(holds);
+        expect(json.document.ext?.["org.peppol"]?.unmapped?.map((f) => f.path)).toEqual([
+          `/Invoice/cac:AllowanceCharge[${amount === "10.00" ? 1 : 2}]/cac:TaxCategory[2]`,
+        ]);
+        for (const target of TARGETS) {
+          const out = toUbl(json.document, { target });
+          if (!out.ok) throw new Error(JSON.stringify(out.refusals));
+          expect(validate(out.xml, target).ok).toBe(true);
+          expect(out.xml).toContain("<cbc:Percent>20</cbc:Percent>");
+        }
+        // S20 first, S10 kept: read by its first, the rows don't hold. Refused
+        // at the kept category alone, not under the sums that read it.
+        const fails = on(amount, [category("20"), category("10")]);
+        for (const target of TARGETS) expect(validate(fails, target).ok).toBe(true);
+        for (const target of TARGETS) {
+          const back = toUbl(toJson(fails).document, { target });
+          expect(back.ok ? [] : back.refusals.map((r) => [r.rule, r.reason, r.pointers])).toEqual([
+            [term, "invalid_value", ["/ext/org.peppol/unmapped/0", pointer]],
+          ]);
+          if (!back.ok)
+            expect(back.refusals[0]?.message).toBe(
+              `Document ${term === "ibt-095" ? "allowance 1" : "charge 2"} has two tax categories: the JSON holds one ${term === "ibt-095" ? "an allowance" : "a charge"}, so it is refused rather than one being dropped`,
+            );
+        }
+      }
+      // Refused for another reason only: that refusal, and the second
+      // category isn't named. Beside a failing first category, both.
+      const unrelated = (xml: string) => {
+        const { document } = toJson(xml);
+        document.number = "";
+        const back = toUbl(document, { target: "pint-aunz@1.1.4" });
+        return back.ok ? [] : back.refusals.map((r) => r.rule);
+      };
+      expect(unrelated(on("10.00", [category("10"), category("20")]))).toEqual(["ibt-001"]);
+      expect(unrelated(on("10.00", [category("20"), category("10")]))).toEqual([
+        "ibt-095",
+        "ibt-001",
+      ]);
+    });
+
     test("no official example's kept fragment is warned as one toUbl refuses", () => {
       for (const example of officialExamples())
         expect({

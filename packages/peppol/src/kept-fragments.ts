@@ -13,6 +13,7 @@
 // refuses a fragment with any, or one the schema refuses, under `unmapped`,
 // and toJson warns of it.
 
+import { compare, parseDecimal } from "./decimal";
 import { COUNTED_RULES } from "./kept-counts";
 import { EXISTS_RULE_IDS } from "./kept-exists";
 import { keptEvaluated } from "./kept-rules";
@@ -673,4 +674,51 @@ export function uncheckedRules(
       !EXISTS_RULE_IDS.has(id) &&
       !valueRulesAt(fragment.path).has(id),
   );
+}
+
+/**
+ * The document allowance or charge (its index, from 0) that a kept fragment
+ * gives a second standard rate in GST, at a percent other than its own
+ * code's (`percentOf`), or `undefined`. UBL and PINT A-NZ accept one; the
+ * JSON holds one category an allowance or charge, read by its first, so
+ * toUbl refuses it where that reading fails a check (see toUbl). Any other
+ * second category is written in place and judged by PINT A-NZ's rules there.
+ */
+export function secondStandardRate(
+  fragment: KeptFragment,
+  percentOf: (index: number) => string | undefined,
+): number | undefined {
+  const m =
+    /^\/(?:Invoice|CreditNote)\/cac:AllowanceCharge\[(\d+)\]\/cac:TaxCategory\[(\d+)\]$/.exec(
+      fragment.path,
+    );
+  if (m === null || Number(m[2]) < 2) return undefined;
+  let el: XmlElement;
+  try {
+    el = parseXml(fragment.xml);
+  } catch {
+    return undefined;
+  }
+  const index = Number(m[1]) - 1;
+  const [id] = childrenNamed(el, NS.cbc, "ID");
+  const [scheme] = childrenNamed(el, NS.cac, "TaxScheme");
+  const [schemeId] = scheme === undefined ? [] : childrenNamed(scheme, NS.cbc, "ID");
+  const [percentEl] = childrenNamed(el, NS.cbc, "Percent");
+  const percent = percentEl === undefined ? null : parseDecimal(xmlTrim(textOf(percentEl)));
+  const own = percentOf(index);
+  const ownPercent = own === undefined ? null : parseDecimal(own);
+  if (
+    el.ns !== NS.cac ||
+    el.local !== "TaxCategory" ||
+    id === undefined ||
+    xmlTrim(textOf(id)) !== "S" ||
+    schemeId === undefined ||
+    xmlTrim(textOf(schemeId)).toUpperCase() !== "GST" ||
+    percent === null ||
+    percent.units <= 0n ||
+    ownPercent === null ||
+    compare(percent, ownPercent) === 0
+  )
+    return undefined;
+  return index;
 }
