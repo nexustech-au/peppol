@@ -818,6 +818,8 @@ describe("refusals: every reason at once, no partial output", () => {
       ["ibt-005", "missing_term", ["/currency"]],
       ["ibr-006", "missing_term", ["/supplier/name"]],
       ["ibr-007", "buyer_name_missing", ["/buyer/name"]],
+      ["ibr-009", "missing_term", ["/supplier/address/country"]],
+      ["ibr-011", "missing_term", ["/buyer/address/country"]],
     ]);
     for (const x of r.refusals) expect(x.kind).toBe("structural");
     // ibr-006 fires, naming ibt-027.
@@ -1632,20 +1634,21 @@ describe("derivations", () => {
     expect(out.xml).toContain('<cbc:EndpointID schemeID="0151">99000000032</cbc:EndpointID>');
   });
 
-  test("a buyer with an NZBN and no ABN gets it as legal registration, and NZ as its country", () => {
+  test("a buyer with an NZBN and no ABN gets it as legal registration; its country is as given", () => {
     const d = doc("payment", (x) => {
       x.buyer = {
         name: "Kauri Cafe Limited",
         identifiers: [{ scheme: "NZ:NZBN", value: "9429000000017" }],
         endpoint: { scheme: "0088", value: "9429000000017" },
+        address: { country: "NZ" },
       };
     });
     const out = ok(d);
     expect(out.xml).toContain('<cbc:CompanyID schemeID="0088">9429000000017</cbc:CompanyID>');
-    expect(out.report.derived.find((x) => x.ibt === "ibt-055")?.value).toBe("NZ");
+    expect(out.report.derived.find((x) => x.ibt === "ibt-055")).toBeUndefined();
   });
 
-  test("countries come from the ABN or NZBN when none is printed; a conflicting one is refused", () => {
+  test("a country is never taken from the ABN or NZBN: absent, it is refused; a conflicting one is refused", () => {
     // A printed country is a given figure: one that differs from the ABN's is
     // refused, never overwritten.
     const conflict = refused(
@@ -1674,21 +1677,30 @@ describe("derivations", () => {
       }),
     );
     expect(rules(lower)).toEqual(["ibr-cl-14:invalid_value", "ibt-040:invalid_value"]);
-    const out = ok(
-      doc("payment", (d) => {
-        delete d.supplier?.address?.country;
+    // An absent country or address is refused under the rule that fires,
+    // whatever ABN or NZBN the party has.
+    const absent = (f: (d: BookkeeDocument) => void) => refusalsOf(refused(doc("payment", f)));
+    expect(absent((d) => delete d.supplier?.address?.country)).toEqual([
+      ["ibr-009", "missing_term", ["/supplier/address/country"]],
+    ]);
+    expect(absent((d) => delete d.supplier?.address)).toEqual([
+      ["ibr-008", "missing_term", ["/supplier/address"]],
+    ]);
+    expect(absent((d) => delete d.buyer?.address?.country)).toEqual([
+      ["ibr-011", "missing_term", ["/buyer/address/country"]],
+    ]);
+    expect(absent((d) => delete d.buyer?.address)).toEqual([
+      ["ibr-010", "missing_term", ["/buyer/address"]],
+    ]);
+    expect(
+      absent((d) => {
+        delete d.supplier?.address;
         delete d.buyer?.address;
       }),
-    );
-    expect(
-      out.report.derived
-        .filter((x) => x.ibt === "ibt-040" || x.ibt === "ibt-055")
-        .map((x) => x.value),
-    ).toEqual(["AU", "AU"]);
-    // A buyer with no address gets a PostalAddress holding only its country.
-    expect(out.xml).toMatch(
-      /<cac:AccountingCustomerParty>[\s\S]*<cac:PostalAddress>\s*<cac:Country>/,
-    );
+    ).toEqual([
+      ["ibr-008", "missing_term", ["/supplier/address"]],
+      ["ibr-010", "missing_term", ["/buyer/address"]],
+    ]);
     // With no ABN or NZBN, the printed country stands; with none at all, it is refused.
     const foreign = ok(
       doc("payment", (d) => {
@@ -1706,9 +1718,9 @@ describe("derivations", () => {
         d.buyer = { name: "Somebody", endpoint: { scheme: "9925", value: "BE0123456789" } };
       }),
     );
-    expect(refusalsOf(none)).toEqual([["ibr-010", "missing_term", ["/buyer/address/country"]]]);
+    expect(refusalsOf(none)).toEqual([["ibr-010", "missing_term", ["/buyer/address"]]]);
     expect(none.refusals[0]?.message).toBe(
-      "The buyer country (ibt-055) is missing and can't be derived",
+      "The buyer postal address (ibg-08) is missing and can't be derived",
     );
   });
 
@@ -3697,6 +3709,7 @@ describe("the rule that fires: renamed rules, row sums, blank strings and remove
         d.buyer = {
           name: "Kauri Cafe Limited",
           identifiers: [{ scheme: "NZ:NZBN", value: "9429000000017" }],
+          address: { country: "NZ" },
         };
       }),
     );
@@ -4117,7 +4130,7 @@ describe("one rate's codes merged; the rules that fire", () => {
     expect(refusalsOf(fromTaxId)).toEqual([
       ["ibt-048", "invalid_value", ["/buyer/tax_id/scheme"]],
       ["ibr-080", "buyer_address_missing", ["/buyer/endpoint", "/buyer/tax_id"]],
-      ["ibr-010", "missing_term", ["/buyer/address/country"]],
+      ["ibr-010", "missing_term", ["/buyer/address"]],
     ]);
     expect(fromTaxId.refusals[0]?.message).toBe(
       "The buyer's tax id (ibt-048) is its GST registration: an NZBN belongs in identifiers",
@@ -4127,6 +4140,7 @@ describe("one rate's codes merged; the rules that fire", () => {
         d.buyer = {
           name: "Totara Supplies Limited",
           identifiers: [{ scheme: "NZ:NZBN", value: "9429041234563" }],
+          address: { country: "NZ" },
         };
       }),
     );
@@ -4143,6 +4157,7 @@ describe("one rate's codes merged; the rules that fire", () => {
             d.buyer = {
               name: "Totara Supplies Limited",
               identifiers: [{ scheme: "NZ:NZBN", value: " 9429 0412 34563 " }],
+              address: { country: "NZ" },
             };
           }),
         ),
@@ -4214,7 +4229,7 @@ describe("one rate's codes merged; the rules that fire", () => {
           }),
         ),
       ),
-    ).toEqual(["ibr-009", "missing_term", ["/supplier/address/country"], term("ibt-040")]);
+    ).toEqual(["ibr-008", "missing_term", ["/supplier/address"], term("ibg-05")]);
     expect(
       one(
         refused(
@@ -4223,7 +4238,7 @@ describe("one rate's codes merged; the rules that fire", () => {
           }),
         ),
       ),
-    ).toEqual(["ibr-010", "missing_term", ["/buyer/address/country"], term("ibt-055")]);
+    ).toEqual(["ibr-010", "missing_term", ["/buyer/address"], term("ibg-08")]);
     expect(one(refused(doc("payment", (d) => drop(d.totals, "net"))))).toEqual([
       "ibr-013",
       "missing_term",

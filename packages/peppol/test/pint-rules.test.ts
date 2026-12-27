@@ -1053,6 +1053,7 @@ describe("written documents the validator passes, at both targets", () => {
     d.buyer = {
       name: "Totara Supplies Limited",
       identifiers: [{ scheme: "NZ:NZBN", value: "9429041234563" }],
+      address: { country: "NZ" },
     };
     const xml = written(d);
     // The address the library builds from it is its digits.

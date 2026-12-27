@@ -66,7 +66,11 @@ function base(): BookkeeDocument {
     ...d.supplier,
     tax_id: { scheme: "AU:ABN", value: "51100000170" },
   } as typeof d.supplier;
-  d.buyer = { name: "Example Buyer Pty Ltd", tax_id: { scheme: "AU:ABN", value: "89111111111" } };
+  d.buyer = {
+    name: "Example Buyer Pty Ltd",
+    tax_id: { scheme: "AU:ABN", value: "89111111111" },
+    address: { country: "AU" },
+  };
   delete d.taxes;
   delete d.allowances_charges;
   return d;

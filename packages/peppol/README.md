@@ -127,7 +127,6 @@ if (result.ok) {
 | Buyer address (ibt-049)               | The buyer's ABN (`0151`), else its NZBN (`0088`) from its identifiers, as its digits.                                                                                         |
 | Legal ids (ibt-030, ibt-047)          | The party's ABN, else its NZBN. PINT A-NZ requires them.                                                                                                                      |
 | Seller GST id (ibt-031)               | `tax_id.value` as given: the ABN, or the ABN and GST branch as 14 digits. Left out when all is `O`, unless it's the only seller id. An `AU:GST_BRANCH` identifier is refused. |
-| Countries (ibt-040, ibt-055)          | The ABN (AU) or NZBN (NZ) the party is keyed by, when no country is printed. One that differs is refused.                                                                     |
 | Payment means (ibt-081 to ibt-083)    | `30` (credit transfer) for an account with an id and no code, or for BPAY; `ZZZ` for a wallet.                                                                                |
 | Note (ibt-022)                        | Several notes, joined with a blank line.                                                                                                                                      |
 | Line id (ibt-126)                     | The line's position.                                                                                                                                                          |
@@ -246,7 +245,7 @@ Some valid tax invoices are very light: a long description of the work, one pric
 - **No tax code**: a line with none is refused (`aligned-ibrp-050-aunz`, naming ibt-151). None is inferred from the GST shown, from a page that shows no GST, or from the supplier's country.
 - **One figure**: a line that gives only its total is refused as missing its net and GST (`ibt-131`). The GST is never worked out from a rate.
 - **Missing totals**: the GST-exclusive total, GST total and total are required (`ibr-013`, `ibt-110`, `ibr-014`; `ibt-112` with no amount due either).
-- **Countries**: a printed country that differs from the one the party's ABN or NZBN implies is refused (`ibt-040`, `ibt-055`), not overwritten.
+- **Countries**: a party's address and country are never taken from its ABN or NZBN. With no seller address the document is refused under `ibr-008`, with no seller country `ibr-009`, with no buyer address `ibr-010` and with no buyer country `ibr-011`. A printed country that differs from the one the party's ABN or NZBN implies is refused (`ibt-040`, `ibt-055`), not overwritten.
 
 ```ts
 const plumber = toUbl(

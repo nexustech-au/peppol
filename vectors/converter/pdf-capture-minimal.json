@@ -2,7 +2,7 @@
   "$comment": "Converter test vector for @nexustech/au-einvoice. CC0-1.0: no rights reserved. Every party, number and address is fictitious; the ABNs are valid check-digit examples.",
   "license": "CC0-1.0",
   "name": "pdf-capture-minimal",
-  "description": "A typical PDF capture: no line ids or unit codes, no electronic addresses, no buyer address, and n/a as the buyer reference. The buyer's ABN gives its electronic address and legal registration.",
+  "description": "A typical PDF capture: no line ids or unit codes, no electronic addresses, a buyer address of its country only, and n/a as the buyer reference. The buyer's ABN gives its electronic address and legal registration.",
   "covers": [
     "ibt-010",
     "ibt-034",
@@ -44,6 +44,9 @@
       "tax_id": {
         "scheme": "AU:ABN",
         "value": "99000000032"
+      },
+      "address": {
+        "country": "AU"
       }
     },
     "tax_codes": [
@@ -102,7 +105,6 @@
       "ibt-049",
       "ibt-030",
       "ibt-047",
-      "ibt-055",
       "ibt-126",
       "ibt-130",
       "ibt-126",

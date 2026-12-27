@@ -33,11 +33,15 @@
         "lines": ["12 Wharf St"],
         "locality": "Pyrmont",
         "region": "NSW",
-        "postcode": "2009"
+        "postcode": "2009",
+        "country": "AU"
       }
     },
     "buyer": {
       "name": "Example Cafe Pty Ltd",
+      "address": {
+        "country": "AU"
+      },
       "tax_id": {
         "scheme": "AU:ABN",
         "value": "99000000032"
@@ -129,8 +133,6 @@
       "ibt-049",
       "ibt-030",
       "ibt-047",
-      "ibt-040",
-      "ibt-055",
       "ibt-081",
       "ibt-022",
       "ibt-126",

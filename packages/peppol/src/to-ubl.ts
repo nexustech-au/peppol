@@ -3278,8 +3278,12 @@ export function toUbl(
     "the identifier that keys the supplier",
   );
   const sellerCountryKnown = sellerCountry !== undefined;
+  // No country is taken from an identifier: an absent address is ibr-008,
+  // an absent country ibr-009 (for the buyer, ibr-010 and ibr-011).
   if (!sellerCountryKnown && !omitSellerEndpoint) {
-    missing("ibt-040", "/supplier/address/country", "The seller country", "ibr-009");
+    if (doc.supplier?.address === undefined)
+      missing("ibg-05", "/supplier/address", "The seller postal address", "ibr-008");
+    else missing("ibt-040", "/supplier/address/country", "The seller country", "ibr-009");
   }
   const buyerCountry = countryFor(
     doc.buyer,
@@ -3288,8 +3292,11 @@ export function toUbl(
     [buyerLegal],
     "the identifier used for ibt-047",
   );
-  if (buyerCountry === undefined)
-    missing("ibt-055", "/buyer/address/country", "The buyer country", "ibr-010");
+  if (buyerCountry === undefined) {
+    if (doc.buyer?.address === undefined)
+      missing("ibg-08", "/buyer/address", "The buyer postal address", "ibr-010");
+    else missing("ibt-055", "/buyer/address/country", "The buyer country", "ibr-011");
+  }
 
   // --- Party identifiers, as PINT A-NZ checks them ------------------------------
   // The legal registration an AU party needs is its ABN (0151), an NZ
@@ -3381,7 +3388,10 @@ export function toUbl(
       missing("ibt-080", "/delivery/location/address/country", "The delivery country", "ibr-057");
   }
 
-  /** A party's country: from its ABN (AU) or NZBN (NZ), else as printed. */
+  /**
+   * A party's country, as printed. One that conflicts with the party's ABN
+   * (AU) or NZBN (NZ) is refused; none is never taken from them.
+   */
   function countryFor(
     party: Party | undefined,
     ptr: string,
@@ -3392,25 +3402,16 @@ export function toUbl(
     const printed = party?.address?.country;
     const keyedBy = refs.find((ref) => ref !== undefined && countryOfIdentifier(ref) !== undefined);
     const keyed = keyedBy === undefined ? undefined : countryOfIdentifier(keyedBy);
-    if (keyed === undefined || keyed === printed) return printed;
-    if (printed !== undefined) {
-      // A printed country is a given figure: one that conflicts is refused.
-      const by = keyedBy as Ref;
-      refuse(
-        ibt,
-        "invalid_value",
-        [`${ptr}/address/country`, by.pointer],
-        `The printed country ${printed} differs from ${from}, which is ${keyed}`,
-      );
-      return printed;
-    }
-    derive({
+    if (keyed === undefined || printed === undefined || keyed === printed) return printed;
+    // A printed country is a given figure: one that conflicts is refused.
+    const by = keyedBy as Ref;
+    refuse(
       ibt,
-      value: keyed,
-      reason: `Country from ${from}`,
-      pointer: `${ptr}/address/country`,
-    });
-    return keyed;
+      "invalid_value",
+      [`${ptr}/address/country`, by.pointer],
+      `The printed country ${printed} differs from ${from}, which is ${keyed}`,
+    );
+    return printed;
   }
 
   const buyerReference = doc.references?.buyer_reference;

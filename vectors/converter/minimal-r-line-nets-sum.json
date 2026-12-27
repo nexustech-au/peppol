@@ -31,6 +31,9 @@
       "tax_id": {
         "scheme": "AU:ABN",
         "value": "99000000032"
+      },
+      "address": {
+        "country": "AU"
       }
     },
     "notes": [
@@ -88,7 +91,6 @@
       "ibt-049",
       "ibt-030",
       "ibt-047",
-      "ibt-055",
       "ibt-022",
       "ibt-126",
       "ibt-130",
