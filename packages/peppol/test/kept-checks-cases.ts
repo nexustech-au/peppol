@@ -160,7 +160,64 @@ const issueTime = (time: string) => ({
   kept: ["/Invoice/cbc:IssueTime[1]"],
 });
 
+const MULTI_RATE = (toUbl(document("multi-rate"), { target: T114 }) as ToUblResult).xml;
+
+/** `base` with `xml` after the percent of its `category` row, kept there. */
+const onRow = (base: string, category: string, xml: string, local: string) => {
+  const rows = base.split("<cac:TaxSubtotal>");
+  const n = rows.findIndex((r, i) => i > 0 && r.includes(`<cbc:ID>${category}</cbc:ID>`));
+  rows[n] = (rows[n] as string).replace(/(<\/cbc:Percent>)/, `$1${xml}`);
+  return {
+    xml: rows.join("<cac:TaxSubtotal>"),
+    kept: [`/Invoice/cac:TaxTotal[1]/cac:TaxSubtotal[${n}]/cac:TaxCategory[1]/cbc:${local}[1]`],
+  };
+};
+
 export const CASES: KeptCase[] = [
+  // An exemption reason on a standard or zero-rated GST row.
+  c(
+    "an exemption reason on a standard-rated row",
+    onRow(
+      INVOICE,
+      "S",
+      "<cbc:TaxExemptionReason>Reason</cbc:TaxExemptionReason>",
+      "TaxExemptionReason",
+    ),
+    both(["aligned-ibrp-s-10-aunz"]),
+  ),
+  c(
+    "an exemption reason on a standard-rated row beside a zero-rated one",
+    onRow(
+      MULTI_RATE,
+      "S",
+      "<cbc:TaxExemptionReason>Reason</cbc:TaxExemptionReason>",
+      "TaxExemptionReason",
+    ),
+    both(["aligned-ibrp-s-10-aunz"]),
+  ),
+  c(
+    "an exemption reason on a standard-rated line, which no rule reads",
+    {
+      xml: INVOICE.replace(
+        /(<cac:ClassifiedTaxCategory>\s*<cbc:ID>S<\/cbc:ID>\s*<cbc:Percent>[^<]*<\/cbc:Percent>)/,
+        "$1<cbc:TaxExemptionReason>Reason</cbc:TaxExemptionReason>",
+      ),
+      kept: [
+        "/Invoice/cac:InvoiceLine[1]/cac:Item[1]/cac:ClassifiedTaxCategory[1]/cbc:TaxExemptionReason[1]",
+      ],
+    },
+    both([]),
+  ),
+  c(
+    "an exemption reason code on a zero-rated row",
+    onRow(
+      MULTI_RATE,
+      "Z",
+      "<cbc:TaxExemptionReasonCode>VATEX-X</cbc:TaxExemptionReasonCode>",
+      "TaxExemptionReasonCode",
+    ),
+    both(["aligned-ibrp-z-10-aunz"]),
+  ),
   c(
     "an attached document with no file name",
     withAdr(INVOICE, adr(`<cbc:ID>REF-1</cbc:ID>${attachment(PDF, 'mimeCode="application/pdf"')}`)),

@@ -10,7 +10,7 @@ import { type KeptPlace, keptPlace } from "./kept-rules";
 import { currencyDecimals, pintCodeLists } from "./pint-code-lists";
 import { identifierRule } from "./schemes";
 import type { Target } from "./targets";
-import { UBL_AGGREGATE_TYPES, UBL_BASIC_KINDS, UBL_MODELS } from "./ubl-schema";
+import { UBL_BASIC_KINDS } from "./ubl-schema";
 import { childrenNamed, NS, textOf, type XmlElement, xmlTrim } from "./xml/tree";
 
 /** A kept fragment as placed in the written document. */
@@ -214,6 +214,33 @@ export function keptChecks(
         `A kept fragment holds an empty ${empty.local}: PINT A-NZ refuses an empty element`,
       );
   }
+
+  // An exemption reason on a standard or zero-rated GST row (s-10, z-10).
+  for (const p of placed)
+    for (const el of subtree(p.el)) {
+      if (el.local !== "TaxExemptionReason" && el.local !== "TaxExemptionReasonCode") continue;
+      // Its ancestors, the root first: the root's TaxTotal, a TaxSubtotal and its TaxCategory.
+      const chain = chainOf(el);
+      const category = chain.at(-1) as XmlElement;
+      if (
+        chain.length !== 4 ||
+        chain
+          .slice(1)
+          .map((e) => e.local)
+          .join("/") !== "TaxTotal/TaxSubtotal/TaxCategory"
+      )
+        continue;
+      const scheme = cac(category, "TaxScheme").flatMap((s) => cbc(s, "ID"));
+      if (!scheme.some((id) => normalizeSpace(textOf(id)).toUpperCase() === "GST")) continue;
+      const id = normalizeSpace(cbc(category, "ID").map(textOf).join(""));
+      if (id === "S" || id === "Z")
+        fail(
+          id === "S" ? "aligned-ibrp-s-10-aunz" : "aligned-ibrp-z-10-aunz",
+          "invalid_value",
+          p.index,
+          `A kept tax exemption reason is on a ${id === "S" ? "standard" : "zero"}-rated GST row, which has none`,
+        );
+    }
 
   // A kept time is an xs:time, as the schema reads one.
   for (const p of placed)
