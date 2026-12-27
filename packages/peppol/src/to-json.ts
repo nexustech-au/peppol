@@ -6,7 +6,6 @@ import { isValidAbn, isValidNzGstNumber, parseGstBranchNumber } from "@nexustech
 import { checkArithmetic, lineNetHolds, lineNetOf } from "./arithmetic";
 import { decodeBase64, sha256Hex } from "./bytes";
 import {
-  currencyMinorUnits,
   SELF_BILLED_TYPE_CODES,
   TAX_RATE_BY_CATEGORY,
   type TaxCategoryCode,
@@ -52,7 +51,7 @@ import {
   type UnmappedFragment,
 } from "./document";
 import { PeppolXmlError } from "./errors";
-import { uncheckedKind } from "./kept-fragments";
+import { schemaFailures, uncheckedKind } from "./kept-fragments";
 import { currencyDecimals } from "./pint-code-lists";
 import { type ConversionReport, type DerivedTerm, newReport } from "./report";
 import { bookkeeScheme, identifierRule } from "./schemes";
@@ -677,10 +676,22 @@ export function toJson(xml: string | Uint8Array, options: ToJsonOptions = {}): T
     }
   }
 
-  const minor = currency === undefined ? undefined : currencyMinorUnits(currency);
-  report.derived.push(
-    ...allocateGst(codes.list, lines, allowancesCharges, taxes, minor ?? 2, warn),
-  );
+  // Each item's GST is derived to the decimals the document prints its own GST
+  // with (its breakdown and total), else its line nets, else two: never more
+  // or fewer than the figures it is checked against.
+  const decimalsOf = (values: readonly (string | undefined)[]) => {
+    const counts = values.flatMap((v) => {
+      if (v === undefined || parseDecimal(v) === null) return [];
+      const point = xmlTrim(v).indexOf(".");
+      return [point === -1 ? 0 : xmlTrim(v).length - point - 1];
+    });
+    return counts.length === 0 ? undefined : Math.max(...counts);
+  };
+  const scale =
+    decimalsOf([...taxes.map((t) => t.amount), totals?.tax]) ??
+    decimalsOf(lines.map((l) => l.net)) ??
+    2;
+  report.derived.push(...allocateGst(codes.list, lines, allowancesCharges, taxes, scale, warn));
 
   const document = tidy<BookkeeDocument>({
     $schema: BOOKKEE_SCHEMA,
@@ -941,6 +952,17 @@ export function toJson(xml: string | Uint8Array, options: ToJsonOptions = {}): T
   const unmapped = collectUnmapped(r, offList);
   // A kept fragment that carries what the library doesn't check is refused by toUbl.
   unmapped.forEach((fragment, index) => {
+    const schema = schemaFailures(fragment);
+    if (schema.length > 0) {
+      report.warnings.push({
+        code: "W_UNMAPPED_REFUSED",
+        rule: "unmapped",
+        detail: `The kept fragment at ${fragment.path} isn't what the UBL 2.1 schema allows (${schema.join("; ")}): it is kept as received, and toUbl refuses it`,
+        pointer: `/ext/org.peppol/unmapped/${index}`,
+        path: fragment.path,
+      });
+      return;
+    }
     const kind = uncheckedKind(fragment);
     if (kind !== undefined)
       report.warnings.push({
@@ -1339,8 +1361,9 @@ interface GstItem {
  * Write each item's GST (`tax.amount`), which UBL doesn't carry.
  *
  * Z, E, G and O items get 0. For each standard rate (the codes with its
- * category, rate and percent), each item's GST is its net × the percent ÷ 100, rounded half away from zero to the currency's
- * minor unit. Lines and document allowances and charges are allocated alike:
+ * category, rate and percent), each item's GST is its net × the percent ÷ 100, rounded half away from zero to
+ * the decimals the document prints its GST with (`scale`; a "cent" below is one
+ * of its last unit). Lines and document allowances and charges are allocated alike:
  * an allowance counts against the row, a charge for it. While the items'
  * signed sum is off the rate's breakdown GST (the sum of its rows), a cent is
  * moved on one item at a time: the items whose rounding remainder lies

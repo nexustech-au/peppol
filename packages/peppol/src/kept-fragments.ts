@@ -10,6 +10,7 @@
 
 import { parseXml } from "./xml/parse";
 import { childrenNamed, NS, stepName, textOf, type XmlElement, xmlTrim } from "./xml/tree";
+import { attributeProblems, childProblems, parentType, schemaProblems } from "./xsd";
 
 /** A kept fragment as toJson keeps it. */
 export interface KeptFragment {
@@ -166,17 +167,24 @@ function elementOf(fragment: KeptFragment): XmlElement | undefined {
 
 /** The path's last step, without its index: the element it names. */
 function lastStep(path: string): string {
-  const step = path.slice(path.lastIndexOf("/") + 1);
-  return step.replace(/\[\d+\]$/, "");
+  return pathSteps(path).at(-1) ?? "";
 }
 
 /**
- * True when a kept element isn't the element its path names, such as a
- * TaxSubtotal kept at /Invoice/cac:TaxTotal[2]: it would be written under the
- * wrong parent. False for an attribute, and for a fragment that isn't
- * well-formed (placing it warns).
+ * True when a kept fragment isn't what its path names: an element other
+ * than the one its last step names, such as a TaxSubtotal kept at
+ * /Invoice/cac:TaxTotal[2], which would be written under the wrong parent;
+ * or an attribute other than the one its path names. False for a fragment
+ * that isn't a well-formed element or one attribute (placing it warns).
  */
 export function elementMismatch(fragment: KeptFragment): boolean {
+  if (typeof fragment?.path !== "string" || typeof fragment.xml !== "string") return false;
+  const at = fragment.path.lastIndexOf("/@");
+  if (at !== -1) {
+    // An attribute is written from its xml: that must be the attribute the path names.
+    const attribute = attributeOf(fragment.xml);
+    return attribute !== undefined && attribute.name !== fragment.path.slice(at + 2);
+  }
   const el = elementOf(fragment);
   if (el === undefined) return false;
   const rootNs = rootOf(fragment.path) === "CreditNote" ? NS.creditNote : NS.invoice;
@@ -262,4 +270,67 @@ export function uncheckedKind(fragment: KeptFragment): Carried | undefined {
   if (el === undefined || elementMismatch(fragment)) return undefined;
   if (holdsOtherScheme(el) || keptKind(fragment) !== undefined) return undefined;
   return firstCarried(carriedIn(el));
+}
+
+/** A kept attribute's name and value, as its xml gives them, or undefined. */
+function attributeOf(xml: string): { name: string; value: string } | undefined {
+  const m = /^[ \t\n\r]*([^\s=]+)[ \t\n\r]*=[ \t\n\r]*(?:"([^"]*)"|'([^']*)')[ \t\n\r]*$/.exec(xml);
+  if (m === null) return undefined;
+  const raw = (m[2] ?? m[3]) as string;
+  // A value with a < or a reference other than the five predefined or a
+  // character one isn't well-formed: placing it warns.
+  if (/<|&(?!(?:lt|gt|amp|quot|apos|#[0-9]+|#x[0-9A-Fa-f]+);)/.test(raw)) return undefined;
+  return { name: m[1] as string, value: decodeEntities(raw) };
+}
+
+const PREDEFINED: Readonly<Record<string, string>> = {
+  lt: "<",
+  gt: ">",
+  amp: "&",
+  quot: '"',
+  apos: "'",
+};
+function decodeEntities(raw: string): string {
+  return raw.replace(/&(#x[0-9A-Fa-f]+|#[0-9]+|[a-z]+);/g, (_, ref: string) =>
+    ref.startsWith("#x")
+      ? String.fromCodePoint(Number.parseInt(ref.slice(2), 16))
+      : ref.startsWith("#")
+        ? String.fromCodePoint(Number(ref.slice(1)))
+        : (PREDEFINED[ref] as string),
+  );
+}
+
+/**
+ * What the UBL 2.1 schema refuses in a kept fragment, judged alone (see
+ * xsd.ts): a child its element can't hold, too few or too many of one,
+ * children out of schema order, an attribute it doesn't take, a value not of
+ * its type. Each as a path and what is wrong. The content of a time
+ * (xs:time) or a binary object (ibt-125) isn't judged here. Empty for a
+ * fragment that isn't what its path names, or isn't well-formed.
+ */
+export function schemaFailures(fragment: KeptFragment): string[] {
+  if (elementMismatch(fragment)) return [];
+  if (typeof fragment?.path !== "string" || typeof fragment.xml !== "string") return [];
+  const at = fragment.path.lastIndexOf("/@");
+  if (at !== -1) {
+    const attribute = attributeOf(fragment.xml);
+    if (attribute === undefined) return [];
+    return attributeProblems(lastStep(fragment.path.slice(0, at)), attribute.name, attribute.value);
+  }
+  const el = elementOf(fragment);
+  if (el === undefined) return [];
+  const steps = pathSteps(fragment.path);
+  const type = parentType(steps.slice(0, -1));
+  const name = steps.at(-1) as string;
+  return [...(type === undefined ? [] : childProblems(type, name)), ...schemaProblems(el)];
+}
+
+/** A path's steps, each a qualified name with no index; a Q{…} name may hold a /. */
+function pathSteps(path: string): string[] {
+  return (path.match(/Q\{[^}]*\}[^/]*|[^/]+/g) ?? []).map((s) => s.replace(/\[\d+\]$/, ""));
+}
+
+/** The indexes of the kept fragments the UBL 2.1 schema refuses (see schemaFailures). */
+export function keptSchemaFailures(fragments: readonly KeptFragment[]): number[] {
+  return fragments.flatMap((f, i) => (schemaFailures(f).length > 0 ? [i] : []));
 }

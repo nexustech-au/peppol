@@ -417,7 +417,10 @@ describe("kept fragments the rules test", () => {
           refused(keep("/Invoice/cac:InvoiceLine[1]/cac:AllowanceCharge", allowance("0")), options),
         ),
       ).toEqual([["unmapped", "invalid_value", at]]);
-    expect(ok(keep("/Invoice/@foo", 'foo="bar"')).ok).toBe(true);
+    // An attribute the schema doesn't declare on the root fails it: refused under unmapped.
+    expect(refusalsOf(refused(keep("/Invoice/@foo", 'foo="bar"')))).toEqual([
+      ["unmapped", "invalid_value", ["/ext/org.peppol/unmapped/0"]],
+    ]);
   });
 
   test("a tax total in another currency with a breakdown, read by toJson: aligned-ibrp-021", () => {

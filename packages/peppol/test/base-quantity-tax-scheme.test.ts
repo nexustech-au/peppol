@@ -116,12 +116,23 @@ describe("base quantity as {value, unit, unit_code}", () => {
     ]);
   });
 
-  test("a kept base quantity PINT can't hold is refused on the way back: ibr-087, or ibt-149 where the schema fails first", () => {
+  test("a kept base quantity PINT can't hold is refused on the way back: ibr-087, or unmapped, alone, where the schema fails first", () => {
+    for (const base of ["lots", "1e2"]) {
+      const { document: doc } = toJson(withBase(base));
+      expect(doc.lines?.[0]).not.toHaveProperty("base_quantity");
+      expect(refused(doc).refusals).toEqual([
+        {
+          rule: "unmapped",
+          reason: "invalid_value",
+          kind: "structural",
+          pointers: ["/ext/org.peppol/unmapped/0"],
+          message: `The kept fragment at /Invoice/cac:InvoiceLine[1]/cac:Price[1]/cbc:BaseQuantity[1] isn't what the UBL 2.1 schema allows: cbc:BaseQuantity: not a decimal`,
+        },
+      ]);
+    }
     for (const [base, rule, must] of [
       ["0", "ibr-087", "above zero"],
       ["-1", "ibr-087", "above zero"],
-      ["lots", "ibt-149", "a decimal"],
-      ["1e2", "ibt-149", "a decimal"],
     ] as const) {
       const { document: doc } = toJson(withBase(base));
       expect(doc.lines?.[0]).not.toHaveProperty("base_quantity");
@@ -220,8 +231,9 @@ describe("base quantity as {value, unit, unit_code}", () => {
     expect(rules(wrong.doc)).toEqual(["aligned-ibrp-053"]);
     // A unit other than the quantity's: ibr-088.
     expect(rules(kept(at, ' unitCode="KGM"', "100").doc)).toEqual(["ibr-088"]);
-    // Not a decimal as XML reads it, a no-break space included: ibt-149, the price unchecked.
-    expect(rules(kept(at, ' unitCode="EA"', "100\u00a0").doc)).toEqual(["ibt-149"]);
+    // Not a decimal as XML reads it, a no-break space included: the schema fails it,
+    // so it is refused under unmapped, the price unchecked.
+    expect(rules(kept(at, ' unitCode="EA"', "100\u00a0").doc)).toEqual(["unmapped"]);
     // A second base quantity beside the line's own: the schema allows one.
     const second = kept(at, ' unitCode="EA"', "100");
     second.line.base_quantity = { value: "100" };
@@ -558,7 +570,7 @@ describe("taxes other than GST are refused (tax_not_gst)", () => {
     const kept = (indicator: string) => (id: string) =>
       `<cac:AllowanceCharge ${NS_ATTRS}><cbc:ChargeIndicator>${indicator}</cbc:ChargeIndicator><cbc:Amount currencyID="AUD">0.00</cbc:Amount>${category(id).replace(` ${NS_ATTRS}`, "")}</cac:AllowanceCharge>`;
     const keptLine = (id: string) =>
-      `<cac:InvoiceLine ${NS_ATTRS}><cbc:ID>9</cbc:ID><cac:Item><cbc:Name>Extra</cbc:Name>${classified(id).replace(` ${NS_ATTRS}`, "")}</cac:Item></cac:InvoiceLine>`;
+      `<cac:InvoiceLine ${NS_ATTRS}><cbc:ID>9</cbc:ID><cbc:LineExtensionAmount currencyID="AUD">0.00</cbc:LineExtensionAmount><cac:Item><cbc:Name>Extra</cbc:Name>${classified(id).replace(` ${NS_ATTRS}`, "")}</cac:Item></cac:InvoiceLine>`;
     const F = "/ext/org.peppol/unmapped/0";
     // A whole allowance or charge kept: PINT's row rules count it in its category's row,
     // which the library doesn't sum, so it is refused (`unmapped`).

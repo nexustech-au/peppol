@@ -663,7 +663,7 @@ describe.skipIf(!READY)(
       }
     });
 
-    test("a base quantity that isn't a decimal fails the schema first: refused as ibt-149", () => {
+    test("a base quantity that isn't a decimal fails the schema first: refused under unmapped, alone", () => {
       for (const base of ["lots", "1e2"]) {
         const xml = withBase(base);
         for (const target of TARGETS)
@@ -673,7 +673,7 @@ describe.skipIf(!READY)(
           });
         const out = toUbl(toJson(xml).document, { target: "pint-aunz@1.1.4" });
         if (out.ok) throw new Error("expected a refusal");
-        expect(out.refusals.map((r) => r.rule)).toEqual(["ibt-149"]);
+        expect(out.refusals.map((r) => r.rule)).toEqual(["unmapped"]);
       }
     });
   },

@@ -3012,16 +3012,14 @@ describe("what toUbl writes", () => {
         "org.peppol": {
           unmapped: [
             {
-              path: "/Invoice/cac:Delivery[1]/cbc:Note[1]",
-              xml: '<cbc:Note xmlns:cbc="urn:oasis:names:specification:ubl:schema:xsd:CommonBasicComponents-2">Leave at the gate</cbc:Note>',
+              path: "/Invoice/cac:Delivery[1]/cbc:ID[1]",
+              xml: '<cbc:ID xmlns:cbc="urn:oasis:names:specification:ubl:schema:xsd:CommonBasicComponents-2">GATE-1</cbc:ID>',
             },
             { path: "/Invoice/cbc:Nope[1]/@a", xml: 'a="1"' },
             { path: "/Invoice/cbc:ID[1]/@a", xml: "not an attribute" },
             { path: "/Invoice/cbc:ID[1]/@a", xml: 'a="&bad;"' },
             { path: "/Invoice/cbc:Note[1]", xml: "<unclosed>" },
-            { path: "/Invoice/cbc:ID[1]/@Q{urn:x}b", xml: 'Q{urn:x}b="2"' },
-            { path: "/Invoice/cbc:ID[1]/@xml:lang", xml: 'xml:lang="en"' },
-            { path: "/Invoice/cbc:ID[1]/@c", xml: 'c="&lt;3"' },
+            { path: "/Invoice/cbc:ID[1]/@schemeName", xml: 'schemeName="&lt;3"' },
           ],
         },
       };
@@ -3034,27 +3032,47 @@ describe("what toUbl writes", () => {
       ["W_UNMAPPED_NOT_PLACED", "/ext/org.peppol/unmapped/3"],
       ["W_UNMAPPED_NOT_PLACED", "/ext/org.peppol/unmapped/4"],
     ]);
-    expect(out.xml).toContain('<cbc:ID ns1:b="2" xml:lang="en" c="&lt;3">INV-1004</cbc:ID>');
-    expect(out.report.preserved_unmapped).toBe(8);
+    expect(out.xml).toContain('<cbc:ID schemeName="&lt;3">INV-1004</cbc:ID>');
+    expect(out.report.preserved_unmapped).toBe(6);
   });
 
-  test("unknown elements go after the known ones, in their order", () => {
-    const d = doc("payment", (x) => {
-      x.ext = {
-        "org.peppol": {
-          unmapped: [
-            { path: "/Invoice/Q{urn:x}Z[1]", xml: '<Z xmlns="urn:x">z</Z>' },
-            {
-              path: "/Invoice/cac:AccountingSupplierParty[1]/cac:Party[1]/Q{urn:x}A[1]",
-              xml: '<A xmlns="urn:x">1</A>',
-            },
-          ],
-        },
-      };
-    });
-    const out = ok(d);
-    expect(out.xml.trimEnd().endsWith("<ns1:Z>z</ns1:Z>\n</Invoice>")).toBe(true);
-    expect(out.xml).toMatch(/<\/cac:PartyLegalEntity>\s*<ns1:A>1<\/ns1:A>\s*<\/cac:Party>/);
+  test("a kept attribute the UBL 2.1 schema doesn't declare there is refused, as the validator's schema step fails it", () => {
+    for (const [name, xml] of [
+      ["Q{urn:x}b", 'Q{urn:x}b="2"'],
+      ["xml:lang", 'xml:lang="en"'],
+      ["c", 'c="3"'],
+    ] as const) {
+      const d = doc("payment", (x) => {
+        x.ext = { "org.peppol": { unmapped: [{ path: `/Invoice/cbc:ID[1]/@${name}`, xml }] } };
+      });
+      const result = toUbl(d, TARGET);
+      expect(result.ok ? [] : refusalsOf(result)).toEqual([
+        ["unmapped", "invalid_value", ["/ext/org.peppol/unmapped/0"]],
+      ]);
+    }
+  });
+
+  test("an element its parent can't hold, as the UBL 2.1 schema has it, is refused, not written last", () => {
+    for (const [path, xml] of [
+      ["/Invoice/Q{urn:x}Z[1]", '<Z xmlns="urn:x">z</Z>'],
+      [
+        "/Invoice/cac:AccountingSupplierParty[1]/cac:Party[1]/Q{urn:x}A[1]",
+        '<A xmlns="urn:x">1</A>',
+      ],
+      [
+        "/Invoice/cac:Delivery[1]/cbc:Note[1]",
+        '<cbc:Note xmlns:cbc="urn:oasis:names:specification:ubl:schema:xsd:CommonBasicComponents-2">Leave at the gate</cbc:Note>',
+      ],
+    ] as const) {
+      const d = doc("payment", (x) => {
+        x.ext = { "org.peppol": { unmapped: [{ path, xml }] } };
+      });
+      const result = toUbl(d, TARGET);
+      expect([path, result.ok ? [] : refusalsOf(result)]).toEqual([
+        path,
+        [["unmapped", "invalid_value", ["/ext/org.peppol/unmapped/0"]]],
+      ]);
+    }
   });
 });
 

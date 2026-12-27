@@ -6,6 +6,7 @@ import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { BOOKKEE_VERSION, type TaxBreakdown } from "../src/document";
 import { PeppolXmlError } from "../src/errors";
+import { TARGETS } from "../src/targets";
 import { toJson } from "../src/to-json";
 import { type ToUblResult, toUbl } from "../src/to-ubl";
 import { HAVE_ARTEFACTS, officialExamples, VECTORS } from "./helpers";
@@ -208,15 +209,28 @@ describe("toJson maps the document", () => {
       },
     ]);
     expect(new TextDecoder().decode(files[0]?.bytes)).toBe("%PDF-1.4 fictitious");
-    expect(report.warnings.map((w) => w.code)).toEqual(["W_ATTACHMENT_NOT_BASE64"]);
+    expect(report.warnings.map((w) => [w.code, w.path])).toEqual([
+      ["W_ATTACHMENT_NOT_BASE64", undefined],
+      // The second has no mimeCode, which the UBL 2.1 schema requires.
+      ["W_UNMAPPED_REFUSED", report.warnings[1]?.path],
+    ]);
+    expect(report.warnings[1]?.detail).toContain("@mimeCode: required");
     // The ADRs themselves are kept in UBL form, so the UBL can be rebuilt.
     expect(report.preserved_unmapped).toBe(3);
-    // Written back, the one that isn't base64 fails the schema, so toUbl
-    // refuses it at its kept fragment.
+    // Written back, the one with no mimeCode and the one that isn't base64
+    // fail the schema, so toUbl refuses each at its kept fragment.
     const back = toUbl(document, { target: "pint-aunz@1.1.4" });
-    expect(back.ok ? [] : back.refusals.map((r) => [r.rule, r.pointers])).toContainEqual([
+    expect(back.ok ? [] : back.refusals.map((r) => [r.rule, r.pointers])).toEqual([
+      ["unmapped", ["/ext/org.peppol/unmapped/1"]],
+      ["unmapped", ["/ext/org.peppol/unmapped/2"]],
+    ]);
+    // Without it, the one that isn't base64 is refused at its own.
+    const one = structuredClone(document);
+    one.ext?.["org.peppol"]?.unmapped?.splice(1, 1);
+    const notBase64 = toUbl(one, { target: "pint-aunz@1.1.4" });
+    expect(notBase64.ok ? [] : notBase64.refusals.map((r) => [r.rule, r.pointers])).toContainEqual([
       "unmapped",
-      ["/ext/org.peppol/unmapped/2"],
+      ["/ext/org.peppol/unmapped/1"],
     ]);
     const good = structuredClone(document);
     good.ext?.["org.peppol"]?.unmapped?.splice(1, 2);
@@ -479,12 +493,12 @@ describe("toJson maps the document", () => {
     expect(back.xml).toContain('<cbc:PaymentMeansCode name="BPAY">ZZZ</cbc:PaymentMeansCode>');
   });
 
-  test("a legal registration with no scheme, and an unknown element and attribute, are kept", () => {
+  test("a legal registration with no scheme, and an attribute it has no field for, are kept", () => {
     const parties = ubl("parties");
     const xml = edit(
       parties,
       '<cbc:CompanyID schemeID="0151">51824753556</cbc:CompanyID>',
-      '<cbc:CompanyID foo="bar">ACN 004 085 616</cbc:CompanyID><q:Extra xmlns:q="urn:example">x</q:Extra>',
+      '<cbc:CompanyID schemeName="x">ACN 004 085 616</cbc:CompanyID>',
     );
     const { document } = toJson(xml);
     expect(document.supplier?.identifiers?.find((i) => i.legal)).toEqual({
@@ -493,12 +507,8 @@ describe("toJson maps the document", () => {
     });
     expect(document.ext?.["org.peppol"]?.unmapped).toEqual([
       {
-        path: "/Invoice/cac:AccountingSupplierParty[1]/cac:Party[1]/cac:PartyLegalEntity[1]/cbc:CompanyID[1]/@foo",
-        xml: 'foo="bar"',
-      },
-      {
-        path: "/Invoice/cac:AccountingSupplierParty[1]/cac:Party[1]/cac:PartyLegalEntity[1]/Q{urn:example}Extra[1]",
-        xml: '<ns1:Extra xmlns:ns1="urn:example">x</ns1:Extra>',
+        path: "/Invoice/cac:AccountingSupplierParty[1]/cac:Party[1]/cac:PartyLegalEntity[1]/cbc:CompanyID[1]/@schemeName",
+        xml: 'schemeName="x"',
       },
     ]);
     // An AU seller's legal registration is its ABN (aligned-ibr-001-aunz).
@@ -506,14 +516,13 @@ describe("toJson maps the document", () => {
     expect(refused.ok ? [] : refused.refusals.map((r) => [r.rule, r.pointers])).toEqual([
       ["aligned-ibr-001-aunz", ["/supplier/identifiers/1/scheme"]],
     ]);
-    // With its ABN as the legal registration, the kept attribute and element are written.
+    // With its ABN as the legal registration, the kept attribute is written.
     const legal = document.supplier?.identifiers?.find((i) => i.legal);
     if (legal !== undefined) Object.assign(legal, { scheme: "AU:ABN", value: "51824753556" });
     const back = toUbl(document, { target: "pint-aunz@1.1.4" }) as ToUblResult;
     expect(back.xml).toContain(
-      '<cbc:CompanyID schemeID="0151" foo="bar">51824753556</cbc:CompanyID>',
+      '<cbc:CompanyID schemeID="0151" schemeName="x">51824753556</cbc:CompanyID>',
     );
-    expect(back.xml).toContain(">x</ns1:Extra>");
   });
 
   test("a seller identifier with no schemeID is an identifier with no scheme, with no warning", () => {
@@ -1100,6 +1109,19 @@ describe("toJson: base quantity and line nets", () => {
       expect(document.lines?.[0]).not.toHaveProperty("base_quantity");
       expect(document.ext?.["org.peppol"]?.unmapped?.map((u) => u.path)).toEqual([path]);
       // The net check is skipped: the formula needs a base quantity above zero.
+      // One that isn't a decimal fails the schema too: toUbl refuses it.
+      const schema =
+        base === "lots"
+          ? [
+              {
+                code: "W_UNMAPPED_REFUSED",
+                rule: "unmapped",
+                detail: `The kept fragment at ${path} isn't what the UBL 2.1 schema allows (cbc:BaseQuantity: not a decimal): it is kept as received, and toUbl refuses it`,
+                pointer: "/ext/org.peppol/unmapped/0",
+                path,
+              },
+            ]
+          : [];
       expect(report.warnings).toEqual([
         {
           code: "W_BASE_QUANTITY",
@@ -1108,6 +1130,7 @@ describe("toJson: base quantity and line nets", () => {
           pointer: "/lines/0",
           path,
         },
+        ...schema,
       ]);
       expect(document.ext?.["org.peppol"]?.unmapped?.[0]?.xml).toContain(
         `unitCode="EA">${base}</cbc:BaseQuantity>`,
@@ -1690,5 +1713,29 @@ describe("toJson: a cent moved keeps each item's GST of its net's sign", () => {
     );
     expect(only.lines).toEqual([undefined]);
     expect(only.lineGst.map((w) => w.code)).toEqual(["W_LINE_GST"]);
+  });
+});
+
+describe("an item's GST is derived to the decimals the document prints its GST with", () => {
+  const source = readFileSync(new URL("converter/out/allowances-charges.xml", VECTORS), "utf8");
+  const inCurrency = (code: string) =>
+    source
+      .replace(/currencyID="AUD"/g, `currencyID="${code}"`)
+      .replace("<cbc:DocumentCurrencyCode>AUD", `<cbc:DocumentCurrencyCode>${code}`);
+
+  test("two decimals as printed, whatever the currency's minor unit, so the document is written", () => {
+    for (const code of ["JPY", "BHD", "CLF"]) {
+      const { document } = toJson(inCurrency(code));
+      expect(document.lines?.map((l) => l.tax?.amount)).toEqual(["10.00", "5.50"]);
+      for (const target of TARGETS) expect(toUbl(document, { target }).ok).toBe(true);
+    }
+  });
+
+  test("whole units, for a document that prints its GST in whole units", () => {
+    const whole = inCurrency("JPY").replace(/(currencyID="JPY">-?\d+)\.00</g, "$1<");
+    const { document } = toJson(whole);
+    expect(document.taxes?.[0]?.amount).toBe("16");
+    // 10 and 6 rounded, with an allowance of -1 and a charge of 2: a yen moved to meet the row's 16.
+    expect(document.lines?.map((l) => l.tax?.amount)).toEqual(["10", "5"]);
   });
 });

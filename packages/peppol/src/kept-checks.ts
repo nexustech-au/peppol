@@ -215,24 +215,6 @@ export function keptChecks(
       );
   }
 
-  // A kept element its parent's schema type has no place for (a credit
-  // note's ProjectReference, say) fails the schema.
-  for (const p of placed) {
-    const prefix = p.el.ns === NS.cac ? "cac" : p.el.ns === NS.cbc ? "cbc" : undefined;
-    const parentType =
-      p.parent === root ? `${root.local}Type` : UBL_AGGREGATE_TYPES[`cac:${p.parent.local}`];
-    const model = parentType === undefined ? undefined : UBL_MODELS[parentType];
-    if (prefix === undefined || model === undefined) continue;
-    const allowed = model.split(" ").map((step) => step.replace(/[?*+]$/, ""));
-    if (!allowed.includes(`${prefix}:${p.el.local}`))
-      fail(
-        "unmapped",
-        "invalid_value",
-        p.index,
-        `A kept ${p.el.local} has no place in a ${p.parent.local}, as the schema reads one`,
-      );
-  }
-
   // A kept time is an xs:time, as the schema reads one.
   for (const p of placed)
     for (const el of subtree(p.el))
@@ -542,17 +524,8 @@ export function keptChecks(
       }
       schemes(ref, p.index);
       for (const object of subtree(ref).filter((el) => el.local.endsWith("BinaryObject"))) {
-        const mime = attrOf(object, "mimeCode");
-        // The schema needs a mimeCode: one with none fails it first.
-        if (mime === undefined) {
-          fail(
-            "unmapped",
-            "invalid_value",
-            p.index,
-            "A kept attached document has no media type (mimeCode), which the schema needs",
-          );
-          continue;
-        }
+        // The schema needs a mimeCode: one with none was refused before writing (xsd.ts).
+        const mime = attrOf(object, "mimeCode") as string;
         if (attrOf(object, "filename") === undefined)
           fail("ibr-075", "missing_term", p.index, "A kept attached document has no file name");
         if (!isBase64(textOf(object)))

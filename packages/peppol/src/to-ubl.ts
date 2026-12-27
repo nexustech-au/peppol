@@ -63,7 +63,7 @@ import {
   resolveItem,
 } from "./items";
 import { keptChecks } from "./kept-checks";
-import { type Carried, elementMismatch, uncheckedKind } from "./kept-fragments";
+import { type Carried, elementMismatch, schemaFailures, uncheckedKind } from "./kept-fragments";
 import { isNzbnEndpoint, SCHEME_ABN, SCHEME_GLN } from "./participant";
 import { currencyDecimals, pintCodeLists } from "./pint-code-lists";
 import {
@@ -1713,6 +1713,8 @@ export function toUbl(
   // names, or that carries a figure, category, scheme, date or code of
   // another kind, is refused under `unmapped`, and read no further.
   const keptRefused = new Set<number>();
+  // Those refused because the schema fails them: the validator reads nothing past that.
+  const keptSchemaFailed = new Set<number>();
   (peppol?.unmapped ?? []).forEach((fragment, i) => {
     const pointer = `/ext/org.peppol/unmapped/${i}`;
     if (elementMismatch(fragment)) {
@@ -1722,6 +1724,20 @@ export function toUbl(
         "invalid_value",
         [pointer],
         `The kept fragment at ${fragment.path} isn't the element its path names: it would be written in the wrong place`,
+      );
+      return;
+    }
+    // The validator runs no rule on a document the schema refuses: a fragment
+    // that fails it is refused once, under `unmapped`, and checked no further.
+    const schema = schemaFailures(fragment);
+    if (schema.length > 0) {
+      keptRefused.add(i);
+      keptSchemaFailed.add(i);
+      refuse(
+        "unmapped",
+        "invalid_value",
+        [pointer],
+        `The kept fragment at ${fragment.path} isn't what the UBL 2.1 schema allows: ${schema.join("; ")}`,
       );
       return;
     }
@@ -1755,7 +1771,12 @@ export function toUbl(
     `^/${keptRoot}/cac:${keptRoot}Line\\[(\\d+)\\]/cac:Price\\[1\\]/cbc:BaseQuantity\\[\\d+\\]$`,
   );
   (peppol?.unmapped ?? []).forEach((fragment, i) => {
-    if (keptRefused.has(i)) return;
+    if (keptRefused.has(i)) {
+      // A base quantity the schema fails leaves its line's price and net unchecked too.
+      const refusedLine = keptSchemaFailed.has(i) ? basePath.exec(fragment.path) : null;
+      if (refusedLine !== null) keptBaseLines.add(Number(refusedLine[1]) - 1);
+      return;
+    }
     const pointer = `/ext/org.peppol/unmapped/${i}`;
     let el: XmlElement;
     try {
@@ -1776,11 +1797,10 @@ export function toUbl(
       refuse(rule, "invalid_value", at, `Line ${n}'s kept base quantity (ibt-149) ${message}`);
     };
     const printed = xmlTrim(textOf(el));
-    // Not a decimal fails the schema first (ibt-149); zero or below, ibr-087.
-    const value = isDecimalString(printed) ? parseDecimal(printed) : null;
+    // A decimal: one that isn't fails the schema, refused above. Zero or below, ibr-087.
+    const value = parseDecimal(printed) as Decimal;
     if (given?.base_quantity !== undefined || keptBase.has(n - 1) || keptBaseLines.has(n - 1))
       refuseBase("ibt-149", "is a second one: PINT A-NZ allows one");
-    else if (value === null) refuseBase("ibt-149", `is "${printed}"; it must be a decimal`);
     else if (value.units <= 0n) refuseBase("ibr-087", `is "${printed}"; it must be above zero`);
     else {
       keptBase.set(n - 1, printed);
@@ -4255,7 +4275,10 @@ export function toUbl(
       warnings: externalWarnings(),
     };
   }
-  sortTree(root, isCreditNote ? "CreditNoteType" : "InvoiceType");
+  // A kept element is placed among its parent's children, and kept as it is
+  // inside: one in an order the schema refuses was refused before this.
+  const keptElements = new Set([...placed.values()].map((p) => p.el));
+  sortTree(root, isCreditNote ? "CreditNoteType" : "InvoiceType", keptElements);
   const paths: Record<string, string> = {};
   walkPaths(root, `/${rootName}`, rootNs, (el, path) => {
     const pointer = b.pointers.get(el);
@@ -4415,10 +4438,9 @@ function inGst(category: XmlElement): boolean {
  * A category in another scheme beside one in GST passes 050, 032 and 037, and a
  * line's own allowance or charge has no tax rule: neither is refused.
  *
- * Before those, a fragment that would be written wrong is refused under
- * `unmapped` (invalid_value): an element other than the one its path names,
- * or an allowance or charge whose ChargeIndicator isn't an xs:boolean, which
- * the schema refuses.
+ * A fragment that would be written wrong is refused under `unmapped` before
+ * this: an element other than the one its path names, or one the schema
+ * refuses, such as a ChargeIndicator that isn't an xs:boolean.
  *
  * Whatever its scheme, a kept category whose ID isn't S, Z, E, G or O is
  * refused under aligned-ibrp-cl-01-aunz, which reads every one. A category
@@ -4451,27 +4473,6 @@ function keptNotGst(
       return; // Placing it warns.
     }
     const pointer = `/ext/org.peppol/unmapped/${i}`;
-    const indicators: string[] = [];
-    const acsIn = (node: XmlElement) => {
-      if (node.ns === NS.cac && node.local === "AllowanceCharge") {
-        const [indicator] = childrenNamed(node, NS.cbc, "ChargeIndicator");
-        const flag = indicator === undefined ? undefined : xmlTrim(textOf(indicator));
-        if (flag === undefined || !["true", "false", "1", "0"].includes(flag))
-          indicators.push(flag === undefined ? "none" : `"${flag}"`);
-      }
-      for (const c of node.children) if (c.kind === "element") acsIn(c);
-    };
-    acsIn(el);
-    if (indicators.length > 0) {
-      out.push({
-        rule: "unmapped",
-        reason: "invalid_value",
-        kind: "structural",
-        pointers: [pointer],
-        message: `The kept fragment at ${path} has an allowance or charge whose ChargeIndicator (${indicators.join(", ")}) isn't true, false, 1 or 0`,
-      });
-      return;
-    }
     const isA = (local: string) => el.ns === NS.cac && el.local === local;
     const offList = new Set<string>();
     const categoriesIn = (node: XmlElement) => {
@@ -4732,16 +4733,9 @@ function placeFragments(
         );
         return;
       }
-      const name = match[1] as string;
-      let ns = "";
-      let local = name;
-      if (name.startsWith("Q{")) {
-        ns = name.slice(2, name.indexOf("}"));
-        local = name.slice(name.indexOf("}") + 1);
-      } else if (name.startsWith("xml:")) {
-        ns = NS.xml;
-        local = name.slice(4);
-      }
+      // In no namespace: one in another (Q{…} or xml:) fails the schema, refused before this.
+      const ns = "";
+      const local = match[1] as string;
       let value: string;
       try {
         value = parseXml(`<a v="${match[2]}"/>`).attrs[0]?.value ?? "";
@@ -4796,8 +4790,11 @@ const ORDER: ReadonlyMap<string, readonly string[]> = new Map(
 );
 const ELEMENT_TYPE: ReadonlyMap<string, string> = new Map(Object.entries(UBL_AGGREGATE_TYPES));
 
-/** Put children in UBL schema order; elements the order doesn't know go last, in their order. */
-function sortTree(el: XmlElement, type?: string): void {
+/**
+ * Put children in UBL schema order; elements the order doesn't know go last,
+ * in their order. Inside a kept element nothing is moved.
+ */
+function sortTree(el: XmlElement, type: string | undefined, kept: ReadonlySet<XmlElement>): void {
   const order = type === undefined ? undefined : ORDER.get(type);
   if (order !== undefined) {
     const rank = (child: XmlElement) => {
@@ -4814,7 +4811,7 @@ function sortTree(el: XmlElement, type?: string): void {
   for (const child of el.children) {
     if (child.kind !== "element") continue;
     const childType = ELEMENT_TYPE.get(stepName(child, ""));
-    if (childType !== undefined) sortTree(child, childType);
+    if (childType !== undefined && !kept.has(child)) sortTree(child, childType, kept);
   }
 }
 
