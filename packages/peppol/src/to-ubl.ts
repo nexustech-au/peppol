@@ -3717,8 +3717,11 @@ export function toUbl(
     // The kept fragments are read with the document written as far as it can
     // be. One that fails the schema is named alone among the kept refusals:
     // the validator then runs no schematron.
-    const kept = keptFindings(document, refusals, options);
-    const schemaFails = kept.some((r) => r.rule === "unmapped");
+    // A kept fragment the schema refuses, before writing or after, leaves no
+    // kept rule to name, on any fragment; the schema's own findings stay.
+    const found = keptFindings(document, refusals, options);
+    const schemaFails = keptSchemaFailed.size > 0 || found.some((r) => r.rule === "unmapped");
+    const kept = schemaFails ? found.filter((r) => r.rule === "unmapped") : found;
     // Each refusal at the code its items and rows read, once.
     const seen = new Set<string>();
     const out: RefusalEntry[] = [];

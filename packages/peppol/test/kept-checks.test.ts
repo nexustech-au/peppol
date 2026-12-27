@@ -105,6 +105,15 @@ describe("a refusal of the caller's fields hides no kept finding", () => {
     expect(rules).toContain("decimal");
     expect(rules).not.toContain("aligned-ibrp-004");
   });
+  test("a fragment the schema refuses before writing hides every kept rule, on any fragment", () => {
+    const kase = CASES.find((k) => k.name === "a document reference with a blank id");
+    const xml = (kase?.xml ?? "").replace(
+      "<cac:AdditionalDocumentReference>",
+      '<cac:AdditionalDocumentReference><cbc:ID foo="x">REF-2</cbc:ID></cac:AdditionalDocumentReference><cac:AdditionalDocumentReference>',
+    );
+    const out = toUbl(toJson(xml).document, { target: "pint-aunz@1.1.4" });
+    expect(out.ok ? [] : out.refusals.map((r) => r.rule)).toEqual(["unmapped"]);
+  });
   test("an empty kept indicator fails the schema, so its indicator rule isn't named", () => {
     expect(through("a price discount that is neither (the schema refuses it)", false)).toEqual([
       "unmapped",
