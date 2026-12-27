@@ -227,8 +227,13 @@ describe("converter vectors (vectors/converter)", () => {
       expect({ path, pointer, reached }).toEqual({ path, pointer, reached: true });
     }
 
-    // JSON → UBL → JSON is equal but for derived terms.
-    const back = toJson(result.xml).document;
+    // JSON → UBL → JSON is equal but for derived terms, toUbl's or toJson's
+    // (an item's total, the net plus its GST, say).
+    const read = toJson(result.xml);
+    const back = read.document;
+    const readDerived = read.report.derived.flatMap((d) =>
+      d.pointer === undefined ? [] : [d.pointer],
+    );
     const before = leaves(vector.document);
     const after = leaves(back);
     const hasWallet = (vector.document.payment?.means ?? []).some((m) => m.wallet !== undefined);
@@ -240,7 +245,10 @@ describe("converter vectors (vectors/converter)", () => {
     const differences: string[] = [];
     for (const [k, v] of before)
       if (after.get(k) !== v && !allowed(k)) differences.push(`${k}: ${v} → ${after.get(k)}`);
-    for (const [k, v] of after) if (!before.has(k) && !allowed(k)) differences.push(`+${k}: ${v}`);
+    // toJson's own derived terms may be added, never changed.
+    for (const [k, v] of after)
+      if (!before.has(k) && !allowed(k) && !readDerived.includes(k))
+        differences.push(`+${k}: ${v}`);
     expect(differences).toEqual([]);
 
     // Converting the output again gives the same UBL (stable).

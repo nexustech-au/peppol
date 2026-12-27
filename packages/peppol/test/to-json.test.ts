@@ -105,6 +105,7 @@ describe("toJson maps the document", () => {
         unit_price: "89.95",
         tax: { code: "S10", amount: "17.99" },
         net: "179.90",
+        total: "197.89",
       },
     ]);
     expect(document.taxes).toEqual([{ code: "S10", base: "179.90", amount: "17.99" }]);
@@ -117,6 +118,7 @@ describe("toJson maps the document", () => {
         reason: "net × 10%, rounded half away from zero",
         pointer: "/lines/0/tax/amount",
       },
+      { ibt: "total", value: "197.89", reason: "The net plus its GST", pointer: "/lines/0/total" },
     ]);
     expect(report.direction).toBe("ubl_to_bookkee");
     expect(report.target).toBe("pint-aunz@1.1.4");
@@ -1430,7 +1432,8 @@ describe("toJson: lines carry the item", () => {
       net: "60.00",
     });
     expect(line).not.toHaveProperty("item");
-    expect(line).not.toHaveProperty("total");
+    // Its total is derived: the net plus its GST.
+    expect(line?.total).toBe("66.00");
     expect(report.preserved_unmapped).toBe(0);
   });
 
@@ -1580,7 +1583,8 @@ describe("toJson: tax codes by reference", () => {
         "The percent is printed as 10 and 10.00, one rate: one tax code, with the tax breakdown's text",
       pointer: "/tax_codes/1/percent",
     });
-    expect(report.derived).toHaveLength(11);
+    // And each item's total, the net plus its GST.
+    expect(report.derived.filter((d) => d.ibt !== "total")).toHaveLength(11);
   });
 
   test("an O's percent is kept unmapped, not on its code", () => {
@@ -1608,22 +1612,8 @@ describe("toJson: tax codes by reference", () => {
   });
 });
 
-describe("toJson: line GST, allocated to the breakdown", () => {
-  test("rounded GST that sums to the row is written as is", () => {
-    const r = gst(
-      invoice({
-        lines: [
-          { ...S10, net: "10.03" },
-          { ...S10, net: "10.04" },
-        ],
-        rows: [{ ...S10, base: "20.07", amount: "2.00" }],
-      }),
-    );
-    expect(r.lines).toEqual(["1.00", "1.00"]);
-    expect(r.lineGst).toEqual([]);
-  });
-
-  test("a cent is moved on the line with the largest rounding remainder", () => {
+describe("toJson: each item's GST is its net × its percent, rounded, and its total the net plus that", () => {
+  test("each item's own, never moved to meet the row: within a unit an item of it, as toUbl checks", () => {
     const r = gst(
       invoice({
         lines: [
@@ -1634,87 +1624,67 @@ describe("toJson: line GST, allocated to the breakdown", () => {
         rows: [{ ...S10, base: "30.13", amount: "3.02" }],
       }),
     );
-    // 1.003, 1.004 and 1.006 round to 1.00, 1.00 and 1.01; the row needs a cent more.
-    expect(r.lines).toEqual(["1.00", "1.01", "1.01"]);
-    expect(r.derived).toEqual([
-      {
-        ibt: "tax.amount",
-        value: "1.00",
-        reason: "net × 10%, rounded half away from zero",
-        pointer: "/lines/0/tax/amount",
-      },
-      {
-        ibt: "tax.amount",
-        value: "1.01",
-        reason:
-          "net × 10%, rounded half away from zero, then moved a cent so the items at S10 sum to the breakdown GST 3.02",
-        pointer: "/lines/1/tax/amount",
-      },
-      {
-        ibt: "tax.amount",
-        value: "1.01",
-        reason: "net × 10%, rounded half away from zero",
-        pointer: "/lines/2/tax/amount",
-      },
-    ]);
-  });
-
-  test("a tie is broken by line order, in either direction", () => {
-    const up = gst(
+    // 1.003, 1.004 and 1.006 round to 1.00, 1.00 and 1.01: 3.01, a cent from the row's 3.02.
+    expect(r.lines).toEqual(["1.00", "1.00", "1.01"]);
+    expect(r.lineGst).toEqual([]);
+    expect(r.derived).toEqual(
+      (
+        [
+          ["0", "1.00", "11.03"],
+          ["1", "1.00", "11.04"],
+          ["2", "1.01", "11.07"],
+        ] as const
+      ).flatMap(([i, gst, total]) => [
+        {
+          ibt: "tax.amount",
+          value: gst,
+          reason: "net × 10%, rounded half away from zero",
+          pointer: `/lines/${i}/tax/amount`,
+        },
+        {
+          ibt: "total",
+          value: total,
+          reason: "The net plus its GST",
+          pointer: `/lines/${i}/total`,
+        },
+      ]),
+    );
+    const { document } = toJson(
       invoice({
-        lines: [
-          { ...S10, net: "0.14" },
-          { ...S10, net: "0.14" },
-        ],
-        rows: [{ ...S10, base: "0.28", amount: "0.03" }],
+        lines: [{ ...S10, net: "10.03" }],
+        rows: [{ ...S10, base: "10.03", amount: "1.00" }],
       }),
     );
-    expect(up.lines).toEqual(["0.02", "0.01"]);
-    const down = gst(
-      invoice({
-        lines: [
-          { ...S10, net: "0.05" },
-          { ...S10, net: "0.05" },
-          { ...S10, net: "0.05" },
-        ],
-        rows: [{ ...S10, base: "0.15", amount: "0.02" }],
-      }),
-    );
-    expect(down.lines).toEqual(["0.00", "0.01", "0.01"]);
-    expect(down.lineGst).toEqual([]);
+    expect([
+      document.lines?.[0]?.net,
+      document.lines?.[0]?.tax,
+      document.lines?.[0]?.total,
+    ]).toEqual(["10.03", { code: "S10", amount: "1.00" }, "11.03"]);
   });
 
-  test("a document allowance at the rate comes off the row and takes part in the allocation", () => {
-    const r = gst(
-      invoice({
-        lines: [{ ...S10, net: "100.04" }],
-        acs: [{ ...S10, charge: false, amount: "0.05" }],
-        rows: [{ ...S10, base: "99.99", amount: "10.00" }],
-      }),
-    );
-    // 10.004 rounds to 10.00 and the allowance's 0.005 to 0.01: 9.99. The
-    // allowance's remainder is the larger, so its GST moves to 0.00.
-    expect(r.lines).toEqual(["10.00"]);
-    expect(r.acs).toEqual(["0.00"]);
-    expect(r.derived.map((d) => d.pointer)).toEqual([
-      "/lines/0/tax/amount",
-      "/allowances_charges/0/tax/amount",
-    ]);
-  });
-
-  test("a document charge at the rate adds to the row", () => {
+  test("a document allowance or charge at the rate: its own GST and total, the allowance off the row", () => {
     const r = gst(
       invoice({
         lines: [{ ...S10, net: "100.00" }],
-        acs: [{ ...S10, charge: true, amount: "15.00" }],
-        rows: [{ ...S10, base: "115.00", amount: "11.50" }],
+        acs: [
+          { ...S10, charge: false, amount: "0.05" },
+          { ...S10, charge: true, amount: "15.00" },
+        ],
+        rows: [{ ...S10, base: "114.95", amount: "11.49" }],
       }),
     );
+    // 0.005 rounds to 0.01: 10.00 − 0.01 + 1.50 is 11.49.
     expect(r.lines).toEqual(["10.00"]);
-    expect(r.acs).toEqual(["1.50"]);
+    expect(r.acs).toEqual(["0.01", "1.50"]);
+    expect(r.lineGst).toEqual([]);
+    expect(r.derived.filter((d) => d.ibt === "total").map((d) => [d.pointer, d.value])).toEqual([
+      ["/lines/0/total", "110.00"],
+      ["/allowances_charges/0/total", "0.06"],
+      ["/allowances_charges/1/total", "16.50"],
+    ]);
   });
 
-  test("a row that can't be met within a cent an item is a warning, and the lines keep their net only", () => {
+  test("a row more than a unit an item from its items' GST is warned, as toUbl refuses it; the GST is still the items' own", () => {
     const xml = invoice({
       lines: [
         { ...S10, net: "100.00" },
@@ -1726,27 +1696,67 @@ describe("toJson: line GST, allocated to the breakdown", () => {
       ],
     });
     const r = gst(xml);
-    expect(r.lines).toEqual([undefined, "0.00"]);
+    expect(r.lines).toEqual(["10.00", "0.00"]);
     expect(r.lineGst).toEqual([
       {
         code: "W_LINE_GST",
         detail:
-          "The GST of the items at S10, each rounded, sums to 10.00; it can't be made the breakdown's 12.00 by moving at most one cent an item, keeping each of its net's sign, so their GST is not written",
+          "The GST of the items at S10, each its net × its percent rounded, sums to 10.00; the breakdown's is 12.00, more than 0.01 an item away (1 item), which toUbl refuses",
         pointer: "/taxes/1",
       },
     ]);
-    expect(r.derived.map((d) => d.pointer)).toEqual(["/lines/1/tax/amount"]);
-    expect(toJson(xml).document.lines?.[0]?.tax).toEqual({ code: "S10" });
+    // Two lines 0.01 each, at 0.00: a row of -0.01 is a unit an item away, and holds.
+    const S15 = { id: "S", percent: "15" };
+    const near = gst(
+      invoice({
+        lines: [
+          { ...S15, net: "0.01" },
+          { ...S15, net: "0.01" },
+        ],
+        rows: [{ ...S15, base: "0.02", amount: "-0.01" }],
+      }),
+    );
+    expect(near.lines).toEqual(["0.00", "0.00"]);
+    expect(near.lineGst).toEqual([]);
   });
 
-  test("a rate whose items' GST can't be worked out gets none, with a warning at its row or code", () => {
+  test("the row's allowance is toUbl's: one minor unit an item at each target, 0.001 in BHD at 1.1.4", () => {
+    // 10.000 × 10% is 1.000; the row's 1.005 is 0.005 off: within 0.01 at
+    // 1.1.3, more than 0.001 at 1.1.4.
+    const xml = invoice({
+      currency: "BHD",
+      lines: [{ ...S10, net: "10.000" }],
+      rows: [{ ...S10, base: "10.000", amount: "1.005" }],
+    });
+    const detail = (target?: (typeof TARGETS)[number]) =>
+      toJson(xml, target === undefined ? {} : { target })
+        .report.warnings.filter((w) => w.code === "W_LINE_GST")
+        .map((w) => w.detail);
+    const atRow =
+      "The GST of the items at S10, each its net × its percent rounded, sums to 1.000; the breakdown's is 1.005, more than 0.001 an item away (1 item), which toUbl refuses";
+    expect(detail()).toEqual([`${atRow} at pint-aunz@1.1.4`]);
+    expect(detail("pint-aunz@1.1.4")).toEqual([atRow]);
+    expect(detail("pint-aunz@1.1.3")).toEqual([]);
+    // toUbl's own check, at each target.
+    const { document } = toJson(xml);
+    const ibt117 = (target: (typeof TARGETS)[number]) => {
+      const back = toUbl(document, { target });
+      return back.ok
+        ? []
+        : back.refusals.filter((x) => x.rule === "ibt-117").map((x) => x.pointers[0]);
+    };
+    expect(ibt117("pint-aunz@1.1.4")).toEqual(["/taxes/0/amount"]);
+    expect(ibt117("pint-aunz@1.1.3")).toEqual([]);
+  });
+
+  test("a code whose items' GST can't be worked out gets none, with a warning at its row or code", () => {
     // A standard rate with no percent: at the code, with no row.
     const noPercent = gst(invoice({ lines: [{ id: "S", net: "10.00" }], rows: [] }));
     expect(noPercent.lines).toEqual([undefined]);
     expect(noPercent.lineGst.map((w) => [w.detail, w.pointer])).toEqual([
       ["Tax code S has no percent: its items' GST is not written", "/tax_codes/0"],
     ]);
-    // An item with no net: at the rate's row.
+    // An item with no net: at the code's row.
     const noNet = gst(
       edit(
         invoice({
@@ -1764,17 +1774,15 @@ describe("toJson: line GST, allocated to the breakdown", () => {
     expect(noNet.lineGst.map((w) => [w.detail, w.pointer])).toEqual([
       ["An item at S10 has no net: its items' GST is not written", "/taxes/0"],
     ]);
-    // A row's GST that isn't a number.
+    // A row's GST that isn't a number: the items' own, and toUbl refuses the row.
     const badRow = gst(
       invoice({
         lines: [{ ...S10, net: "10.00" }],
         rows: [{ ...S10, base: "10.00", amount: "1.0x" }],
       }),
     );
-    expect(badRow.lines).toEqual([undefined]);
-    expect(badRow.lineGst.map((w) => [w.detail, w.pointer])).toEqual([
-      ["The breakdown GST at S10 is not a number: its items' GST is not written", "/taxes/0"],
-    ]);
+    expect(badRow.lines).toEqual(["1.00"]);
+    expect(badRow.lineGst).toEqual([]);
   });
 
   test("a tax scheme other than GST is kept as received, and a category with no id is kept as printed", () => {
@@ -1825,24 +1833,10 @@ describe("toJson: line GST, allocated to the breakdown", () => {
     ]);
   });
 
-  test("a cent may move against an item's rounding: each stays within 0.01 of net × percent rounded, as toUbl checks", () => {
-    // 1.006 rounds to 1.01; 1.02 is a cent from that.
-    const r = gst(
-      invoice({
-        lines: [{ ...S10, net: "10.06" }],
-        rows: [{ ...S10, base: "10.06", amount: "1.02" }],
-      }),
-    );
-    expect(r.lines).toEqual(["1.02"]);
-    expect(r.lineGst).toEqual([]);
-  });
-
-  test("a rate with no breakdown row keeps the rounded GST", () => {
+  test("with no breakdown row, the same: net × percent, rounded", () => {
     const r = gst(invoice({ lines: [{ ...S10, net: "10.05" }], rows: [] }));
     expect(r.lines).toEqual(["1.01"]);
-    expect(r.derived[0]?.reason).toBe(
-      "net × 10%, rounded half away from zero; no breakdown row at S10 to match",
-    );
+    expect(r.derived[0]?.reason).toBe("net × 10%, rounded half away from zero");
   });
 
   test("GST is rounded to the currency's minor unit", () => {
@@ -1853,19 +1847,16 @@ describe("toJson: line GST, allocated to the breakdown", () => {
           { ...S10, net: "1005" },
           { ...S10, net: "1003" },
         ],
-        rows: [{ ...S10, base: "2008", amount: "200" }],
+        rows: [{ ...S10, base: "2008", amount: "201" }],
       }),
     );
-    // 100.5 and 100.3 round to 101 and 100; the row is 200.
-    expect(r.lines).toEqual(["100", "100"]);
+    // 100.5 and 100.3 round to 101 and 100; the row is 201.
+    expect(r.lines).toEqual(["101", "100"]);
+    expect(r.lineGst).toEqual([]);
   });
-});
 
-describe("toJson: a cent moved keeps each item's GST of its net's sign", () => {
-  const S15 = { id: "S", percent: "15" };
-
-  test("a document toUbl wrote: the cent goes where it keeps the sign, and toUbl takes it back", () => {
-    // S15; a line of 0.01 with GST 0.00, one of -0.25 with GST -0.05.
+  test("a document toUbl wrote reads back to its own GST, each of its net's sign, and toUbl takes it back", () => {
+    // S15; a line of 0.01 with GST 0.00, one of -0.25 with GST -0.04 (-0.0375 rounded).
     const v = JSON.parse(readFileSync(new URL("converter/payment.json", VECTORS), "utf8"));
     const d = structuredClone(v.document);
     d.tax_codes = [{ id: "S15", category: "GST", rate: "standard", percent: "15" }];
@@ -1879,65 +1870,13 @@ describe("toJson: a cent moved keeps each item's GST of its net's sign", () => {
     const written = toUbl(d, { target: "pint-aunz@1.1.4" });
     if (!written.ok) throw new Error(JSON.stringify(written.refusals));
     const { document, report } = toJson(written.xml);
-    const lineGst = report.warnings.filter((w) => w.code === "W_LINE_GST");
-    const pairs = (document.lines ?? []).map((l) => [l.net, l.tax.amount]);
-    // 0.0015 rounds to 0.00 and -0.0375 to -0.04: the cent goes to the
-    // negative line, never to the positive one as -0.01.
-    expect(lineGst).toEqual([]);
-    expect(pairs).toEqual([
-      ["0.01", "0.00"],
-      ["-0.25", "-0.05"],
+    expect(report.warnings.filter((w) => w.code === "W_LINE_GST")).toEqual([]);
+    expect((document.lines ?? []).map((l) => [l.net, l.tax.amount, l.total])).toEqual([
+      ["0.01", "0.00", "0.01"],
+      ["-0.25", "-0.04", "-0.29"],
     ]);
-    for (const [net, gst] of pairs) {
-      const n = Math.sign(Number(net));
-      const g = Math.sign(Number(gst));
-      expect(g === 0 || g === n).toBe(true);
-    }
     const again = toUbl(document, { target: "pint-aunz@1.1.4" });
     expect(again.ok ? [] : again.refusals).toEqual([]);
-  });
-
-  test("a row met only by flipping an item's sign, or a zero net's GST, is warned and not written", () => {
-    // Two lines of 0.01, each 0.00 rounded; the row's -0.01 would make one -0.01.
-    const flip = gst(
-      invoice({
-        lines: [
-          { ...S15, net: "0.01" },
-          { ...S15, net: "0.01" },
-        ],
-        rows: [{ ...S15, base: "0.02", amount: "-0.01" }],
-      }),
-    );
-    expect(flip.lines).toEqual([undefined, undefined]);
-    expect(flip.lineGst).toEqual([
-      {
-        code: "W_LINE_GST",
-        detail:
-          "The GST of the items at S15, each rounded, sums to 0.00; it can't be made the breakdown's -0.01 by moving at most one cent an item, keeping each of its net's sign, so their GST is not written",
-        pointer: "/taxes/0",
-      },
-    ]);
-    // A net of 0.00 never gets a cent: here the other line takes it.
-    const zero = gst(
-      invoice({
-        lines: [
-          { ...S15, net: "0.00" },
-          { ...S15, net: "0.10" },
-        ],
-        rows: [{ ...S15, base: "0.10", amount: "0.01" }],
-      }),
-    );
-    expect(zero.lines).toEqual(["0.00", "0.01"]);
-    expect(zero.lineGst).toEqual([]);
-    // Only a zero net to take it: warned.
-    const only = gst(
-      invoice({
-        lines: [{ ...S15, net: "0.00" }],
-        rows: [{ ...S15, base: "0.00", amount: "0.01" }],
-      }),
-    );
-    expect(only.lines).toEqual([undefined]);
-    expect(only.lineGst.map((w) => w.code)).toEqual(["W_LINE_GST"]);
   });
 });
 
@@ -1960,7 +1899,13 @@ describe("an item's GST is derived to the decimals the document prints its GST w
     const whole = inCurrency("JPY").replace(/(currencyID="JPY">-?\d+)\.00</g, "$1<");
     const { document } = toJson(whole);
     expect(document.taxes?.[0]?.amount).toBe("16");
-    // 10 and 6 rounded, with an allowance of -1 and a charge of 2: a yen moved to meet the row's 16.
-    expect(document.lines?.map((l) => l.tax?.amount)).toEqual(["10", "5"]);
+    // 10 and 5.5 rounded, each its own: with an allowance of -1 and a charge
+    // of 2, 17. That's a yen from the row's 16, more than the 0.01 an item
+    // toUbl allows in any currency, so it's warned.
+    const { report } = toJson(whole);
+    expect(document.lines?.map((l) => l.tax?.amount)).toEqual(["10", "6"]);
+    expect(report.warnings.filter((w) => w.code === "W_LINE_GST").map((w) => w.detail)).toEqual([
+      "The GST of the items at S10, each its net × its percent rounded, sums to 17; the breakdown's is 16, more than 0.01 an item away (4 items), which toUbl refuses",
+    ]);
   });
 });

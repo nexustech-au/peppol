@@ -730,7 +730,15 @@ export function toJson(xml: string | Uint8Array, options: ToJsonOptions = {}): T
     decimalsOf([...taxes.map((t) => t.amount), totals?.tax]) ??
     decimalsOf(lines.map((l) => l.net)) ??
     2;
-  report.derived.push(...allocateGst(codes.list, lines, allowancesCharges, taxes, scale, warn));
+  // toUbl's allowance for a row: one minor unit an item, at each target in
+  // scope (0.01 in AUD; 0.001 in BHD at 1.1.4).
+  const minors = (options.target === undefined ? TARGETS : [options.target]).map((target) => ({
+    target,
+    minor: currencyDecimals(currency, target),
+  }));
+  report.derived.push(
+    ...allocateGst(codes.list, lines, allowancesCharges, taxes, scale, minors, warn),
+  );
 
   const document = tidy<BookkeeDocument>({
     $schema: BOOKKEE_SCHEMA,
@@ -1600,40 +1608,31 @@ interface GstItem {
 }
 
 /**
- * Write each item's GST (`tax.amount`), which UBL doesn't carry.
- *
- * Z, E, G and O items get 0. For each standard rate (the codes with its
- * category, rate and percent), each item's GST is its net × the percent ÷ 100, rounded half away from zero to
- * the decimals the document prints its GST with (`scale`; a "cent" below is one
- * of its last unit). Lines and document allowances and charges are allocated alike:
- * an allowance counts against the row, a charge for it. While the items'
- * signed sum is off the rate's breakdown GST (the sum of its rows), a cent is
- * moved on one item at a time: the items whose rounding remainder lies
- * furthest in the direction needed go first, ties by order (lines in line
- * order, then allowances and charges in document order). No item moves more
- * than one cent, so each stays within one cent of net × percent rounded, as
- * toUbl checks. When that can't reach the row, `W_LINE_GST` is
- * warned at the row and the rate's items are left with no GST. A code with
- * no breakdown row keeps the rounded figures; one with no percent, or an
- * item with no net, gets none (`W_LINE_GST`). Codes of another category get
- * none, and no warning beyond W_TAX_CATEGORY.
+ * Each item's GST and total. For a code in GST with a percent (its category,
+ * rate and percent), an item's GST is its net × the percent ÷ 100, rounded
+ * half away from zero to the decimals the document prints its GST with
+ * (`scale`; a "unit" below is one of its last), and its total is the net plus
+ * that: never moved to meet a row, as toUbl checks each item against its own
+ * net × percent. A code in a zero category gives each item a GST of 0. Where a
+ * code's row is more than one minor unit an item from its items' signed sum,
+ * at the currency's decimals at the target, as toUbl allows (an
+ * allowance counts against it), toUbl refuses it, and `W_LINE_GST` is warned
+ * at the row. A code with no percent, or an item with no net, gets no GST
+ * (`W_LINE_GST`). Codes of another category get none, and no warning beyond
+ * W_TAX_CATEGORY.
  */
-/** -1, 0 or 1. */
-function signOf(d: Decimal): number {
-  return d.units < 0n ? -1 : d.units > 0n ? 1 : 0;
-}
-
 function allocateGst(
   codes: readonly TaxCode[],
-  lines: readonly Line[],
-  acs: readonly AllowanceCharge[],
+  lines: Line[],
+  acs: AllowanceCharge[],
   taxes: readonly TaxBreakdown[],
   scale: number,
+  minors: readonly { target: Target; minor: number }[],
   warn: Warn,
 ): DerivedTerm[] {
   const dec = (v: string | undefined) =>
     v === undefined ? undefined : (parseDecimal(v) ?? undefined);
-  const items: GstItem[] = [];
+  const items: (GstItem & { holder: { total?: string }; at: string })[] = [];
   lines.forEach((line, i) => {
     if (line.tax !== undefined)
       items.push({
@@ -1641,6 +1640,8 @@ function allocateGst(
         pointer: `/lines/${i}/tax/amount`,
         net: dec(line.net),
         sign: 1n,
+        holder: line,
+        at: `/lines/${i}`,
       });
   });
   acs.forEach((ac, i) => {
@@ -1650,115 +1651,82 @@ function allocateGst(
         pointer: `/allowances_charges/${i}/tax/amount`,
         net: dec(ac.amount),
         sign: ac.kind === "allowance" ? -1n : 1n,
+        holder: ac,
+        at: `/allowances_charges/${i}`,
       });
   });
-  const cent: Decimal = { units: 1n, scale };
   const derived: DerivedTerm[] = [];
-  const write = (item: GstItem, value: Decimal, reason: string) => {
-    item.tax.amount = format(value);
+  const write = (item: (typeof items)[number], gst: Decimal, reason: string) => {
+    item.tax.amount = format(gst);
     derived.push({ ibt: "tax.amount", value: item.tax.amount, reason, pointer: item.pointer });
-  };
-
-  // Codes of one category and percent ("10" and "10.00" alike) are one rate:
-  // their items and rows are matched together, at the first code.
-  const rateOf = (c: TaxCode) =>
-    `${c.category}|${c.rate ?? ""}|${c.percent === undefined ? "" : canonicalPercent(c.percent)}`;
-  const done = new Set<string>();
-  codes.forEach((code, codeIndex) => {
-    if (done.has(rateOf(code))) return;
-    done.add(rateOf(code));
-    const ids = new Set(codes.filter((c) => rateOf(c) === rateOf(code)).map((c) => c.id));
-    const members = items.filter((item) => ids.has(item.tax.code));
-    if (members.length === 0 || code.category !== "GST") return;
-    if (code.rate !== "standard") {
-      for (const item of members)
-        write(item, round({ units: 0n, scale: 0 }, scale), `${code.rate} (${code.id}): no GST`);
-      return;
-    }
-    const rows = taxes.flatMap((row, i) => (ids.has(row.code) ? [i] : []));
-    const pointer = rows.length > 0 ? `/taxes/${rows[0]}` : `/tax_codes/${codeIndex}`;
-    const percent = dec(code.percent);
-    if (percent === undefined) {
-      warn(
-        "W_LINE_GST",
-        `Tax code ${code.id} has no percent: its items' GST is not written`,
-        pointer,
-      );
-      return;
-    }
-    if (members.some((item) => item.net === undefined)) {
-      warn(
-        "W_LINE_GST",
-        `An item at ${code.id} has no net: its items' GST is not written`,
-        pointer,
-      );
-      return;
-    }
-    // net × percent ÷ 100, exactly: the percent's scale grows by 2.
-    const exact = members.map((item) => {
-      const product = multiply(item.net as Decimal, percent);
-      return { units: product.units, scale: product.scale + 2 };
+    if (item.holder.total !== undefined || item.net === undefined) return;
+    item.holder.total = format(add(item.net, gst));
+    derived.push({
+      ibt: "total",
+      value: item.holder.total,
+      reason: "The net plus its GST",
+      pointer: `${item.at}/total`,
     });
-    const rounded = exact.map((e) => round(e, scale));
-    const formula = `net × ${code.percent}%, rounded half away from zero`;
-    if (rows.length === 0) {
-      for (const [i, item] of members.entries())
-        write(item, rounded[i] as Decimal, `${formula}; no breakdown row at ${code.id} to match`);
-      return;
-    }
-    const rowAmounts = rows.map((i) => dec(taxes[i]?.amount));
-    if (rowAmounts.some((d) => d === undefined)) {
-      warn(
-        "W_LINE_GST",
-        `The breakdown GST at ${code.id} is not a number: its items' GST is not written`,
-        pointer,
-      );
-      return;
-    }
-    const target = sum(rowAmounts as Decimal[]);
-    const times = (d: Decimal, k: bigint): Decimal => ({ units: d.units * k, scale: d.scale });
-    const roundedSum = sum(rounded.map((d, i) => times(d, (members[i] as GstItem).sign)));
-    const gap = subtract(target, roundedSum);
-    const gapCents = round(gap, scale);
-    const needed = gapCents.units < 0n ? -gapCents.units : gapCents.units;
-    const direction = gapCents.units < 0n ? -1n : 1n;
-    // How far each item's rounding fell short in the direction needed.
-    const shortfall = members.map((item, i) =>
-      times(subtract(exact[i] as Decimal, rounded[i] as Decimal), direction * item.sign),
-    );
-    // A cent moved never gives an item a GST of the opposite sign to its net,
-    // which toUbl refuses: only items whose moved GST is 0 or of the net's sign.
-    const movedTo = (i: number) =>
-      add(rounded[i] as Decimal, times(cent, direction * (members[i] as GstItem).sign));
-    const sameSign = (i: number) => {
-      const net = signOf((members[i] as GstItem).net as Decimal);
-      const gst = signOf(movedTo(i));
-      return gst === 0 || gst === net;
-    };
-    const order = members
-      .map((_, i) => i)
-      .filter(sameSign)
-      .sort((a, b) => compare(shortfall[b] as Decimal, shortfall[a] as Decimal) || a - b);
-    if (compare(gapCents, gap) !== 0 || needed > BigInt(order.length)) {
-      warn(
-        "W_LINE_GST",
-        `The GST of the items at ${code.id}, each rounded, sums to ${format(roundedSum)}; it can't be made the breakdown's ${format(target)} by moving at most one cent an item, keeping each of its net's sign, so their GST is not written`,
-        pointer,
-      );
-      return;
-    }
-    const moved = new Set(order.slice(0, Number(needed)));
-    members.forEach((item, i) => {
-      if (!moved.has(i)) {
-        write(item, rounded[i] as Decimal, formula);
+  };
+  codes.forEach((code, codeIndex) => {
+    const members = items.filter((item) => item.tax.code === code.id);
+    if (members.length === 0 || code.category !== "GST") return;
+    const rows = taxes.flatMap((row, i) => (row.code === code.id ? [i] : []));
+    const pointer = rows.length > 0 ? `/taxes/${rows[0]}` : `/tax_codes/${codeIndex}`;
+    let gsts: Decimal[];
+    let formula: string;
+    if (code.rate !== "standard") {
+      gsts = members.map(() => round({ units: 0n, scale: 0 }, scale));
+      formula = `${code.rate} (${code.id}): no GST`;
+    } else {
+      if (members.some((item) => item.net === undefined)) {
+        warn(
+          "W_LINE_GST",
+          `An item at ${code.id} has no net: its items' GST is not written`,
+          pointer,
+        );
         return;
       }
-      write(
-        item,
-        movedTo(i),
-        `${formula}, then moved a cent so the items at ${code.id} sum to the breakdown GST ${format(target)}`,
-      );
+      const percent = dec(code.percent);
+      if (percent === undefined) {
+        warn(
+          "W_LINE_GST",
+          `Tax code ${code.id} has no percent: its items' GST is not written`,
+          pointer,
+        );
+        return;
+      }
+      // net × percent ÷ 100, exactly: the percent's scale grows by 2.
+      gsts = members.map((item) => {
+        const product = multiply(item.net as Decimal, percent);
+        return round({ units: product.units, scale: product.scale + 2 }, scale);
+      });
+      formula = `net × ${code.percent}%, rounded half away from zero`;
+    }
+    members.forEach((item, i) => {
+      write(item, gsts[i] as Decimal, formula);
     });
+    // The row toUbl checks them against: within one minor unit an item of
+    // their sum, at the currency's decimals at the target.
+    const rowAmounts = rows.map((i) => dec(taxes[i]?.amount));
+    if (rows.length === 0 || rowAmounts.some((d) => d === undefined)) return;
+    const times = (d: Decimal, k: bigint): Decimal => ({ units: d.units * k, scale: d.scale });
+    const itemsSum = sum(gsts.map((d, i) => times(d, (members[i] as GstItem).sign)));
+    const row = sum(rowAmounts as Decimal[]);
+    const off = subtract(row, itemsSum);
+    const distance = off.units < 0n ? times(off, -1n) : off;
+    const refusing = minors.filter(
+      ({ minor }) => compare(distance, { units: BigInt(members.length), scale: minor }) > 0,
+    );
+    if (refusing.length === 0) return;
+    const units = [...new Set(refusing.map(({ minor }) => format({ units: 1n, scale: minor })))];
+    const where =
+      refusing.length === minors.length ? "" : ` at ${refusing.map((m) => m.target).join(" and ")}`;
+    warn(
+      "W_LINE_GST",
+      `The GST of the items at ${code.id}, each its net × its percent rounded, sums to ${format(itemsSum)}; the breakdown's is ${format(row)}, more than ${units.join(" or ")} an item away (${members.length} ${members.length === 1 ? "item" : "items"}), which toUbl refuses${where}`,
+      pointer,
+    );
   });
   return derived;
 }
