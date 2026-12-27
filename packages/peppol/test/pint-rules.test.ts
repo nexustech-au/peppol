@@ -1021,10 +1021,10 @@ describe("written documents the validator passes, at both targets", () => {
       { scheme: "AU:ABN", value: " 51824753556" },
       { scheme: "AU:ABN", value: "51824753556 ", legal: true },
     ];
-    (d.supplier as { endpoint: unknown }).endpoint = { scheme: "AU:ABN", value: " 51824753556 " };
+    (d.supplier as { endpoint: unknown }).endpoint = { scheme: "0151", value: " 51824753556 " };
     d.buyer = {
       name: "Totara Supplies Limited",
-      endpoint: { scheme: "NZ:NZBN", value: " 9429041234563 " },
+      endpoint: { scheme: "0088", value: " 9429041234563 " },
       identifiers: [
         { scheme: "NZ:NZBN", value: "9429041234563 " },
         { scheme: "NZ:NZBN", value: " 9429041234563", legal: true },
@@ -1119,7 +1119,7 @@ describe("an ABN or NZBN that isn't valid, or isn't its digits: refused under th
       { scheme: "AU:ABN", value: "51824753556" },
       { scheme: "AU:ABN", value: "51824753556", legal: true },
     ];
-    (d.supplier as { endpoint: unknown }).endpoint = { scheme: "AU:ABN", value: "51824753556" };
+    (d.supplier as { endpoint: unknown }).endpoint = { scheme: "0151", value: "51824753556" };
     const xml = written(d);
     expectPasses(xml);
     const BAD = "51824753557";
@@ -1163,7 +1163,7 @@ describe("an ABN or NZBN that isn't valid, or isn't its digits: refused under th
     const d = invoice([line("100.00")], [], totalsOf("100.00", "10.00", "110.00"));
     d.buyer = {
       name: "Totara Supplies Limited",
-      endpoint: { scheme: "NZ:NZBN", value: "9429041234563" },
+      endpoint: { scheme: "0088", value: "9429041234563" },
       identifiers: [
         { scheme: "NZ:NZBN", value: "9429041234563" },
         { scheme: "NZ:NZBN", value: "9429041234563", legal: true },

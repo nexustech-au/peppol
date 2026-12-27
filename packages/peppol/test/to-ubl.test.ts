@@ -1599,11 +1599,25 @@ describe("refusals: every reason at once, no partial output", () => {
   test("an electronic address with no EAS scheme", () => {
     const r = refused(
       doc("parties", (d) => {
-        d.supplier = { ...d.supplier, endpoint: { scheme: "AU:ACN", value: "004085616" } };
+        d.supplier = { ...d.supplier, endpoint: { scheme: "   ", value: "004085616" } };
         d.buyer = { ...d.buyer, endpoint: { value: "99000000032" } };
       }),
     );
     expect(rules(r)).toEqual(["ibr-062:invalid_value", "ibr-063:invalid_value"]);
+  });
+
+  test("an electronic address scheme is an EAS code as given: a scheme name is off the list", () => {
+    for (const scheme of ["AU:ABN", "NZ:NZBN", "GLN", "AU:ACN", "seller_assigned"]) {
+      const r = refused(
+        doc("parties", (d) => {
+          d.supplier = { ...d.supplier, endpoint: { scheme, value: "51824753556" } };
+        }),
+      );
+      expect([scheme, refusalsOf(r)]).toEqual([
+        scheme,
+        [["ibr-cl-25", "invalid_value", ["/supplier/endpoint/scheme"]]],
+      ]);
+    }
   });
 });
 
@@ -2482,7 +2496,7 @@ describe("values outside the types, and bad values", () => {
       [(d) => (line(d).buyer_item_id = 5), ["ibt-156", "/lines/0/buyer_item_id"]],
       [(d) => (line(d).barcode = 5), ["ibt-157", "/lines/0/barcode"]],
       [
-        (d) => (line(d).barcode = { scheme: "GTIN", value: 5 }),
+        (d) => (line(d).barcode = { scheme: "0160", value: 5 }),
         ["ibt-157", "/lines/0/barcode/value"],
       ],
       [(d) => (line(d).origin_country = 5), ["ibt-159", "/lines/0/origin_country"]],
@@ -2875,7 +2889,7 @@ describe("what toUbl writes", () => {
     const gtin = ok(
       doc(
         "lines-and-items",
-        (d) => ((d.lines?.[0] as Line).barcode = { scheme: "GTIN", value: "1" }),
+        (d) => ((d.lines?.[0] as Line).barcode = { scheme: "0160", value: "1" }),
       ),
     );
     expect(gtin.xml).toContain('<cbc:ID schemeID="0160">1</cbc:ID>');
@@ -3021,7 +3035,7 @@ describe("what toUbl writes", () => {
       d.supplier = {
         ...d.supplier,
         tax_id: { scheme: "AU:ABN", value: "51100000170001" },
-        endpoint: { scheme: "AU:ABN", value: "51100000170" },
+        endpoint: { scheme: "0151", value: "51100000170" },
         identifiers: [{ scheme: "AU:ABN", value: "51100000170", legal: true }],
       };
     });
@@ -4132,9 +4146,9 @@ describe("the rule that fires: renamed rules, row sums, blank strings and remove
     expect(at((l) => (l.barcode = { value: "09312345678907" }))).toEqual([
       ["ibr-064", "missing_term", [S]],
     ]);
-    // A scheme written with no schemeID is none.
+    // A scheme name is no ICD code, seller_assigned included.
     expect(at((l) => (l.barcode = { scheme: "seller_assigned", value: "1" }))).toEqual([
-      ["ibr-064", "missing_term", [S]],
+      ["ibr-cl-21", "invalid_value", [S]],
     ]);
     // A Bookkee name UBL has no code for, an unallocated ICD and a made-up scheme.
     for (const scheme of ["AU:ACN", "0092", "XYZ"])
@@ -4149,9 +4163,12 @@ describe("the rule that fires: renamed rules, row sums, blank strings and remove
         ),
       ).refusals[0]?.message,
     ).toBe("Line 1's standard id scheme XYZ (ibt-157) isn't an ISO 6523 ICD code");
-    // GTIN maps to 0160; an ICD code is taken as is.
-    for (const scheme of ["GTIN", "0160", "0088"])
+    // An ICD code is taken as given; a scheme name is none.
+    for (const scheme of ["0160", "0088"])
       ok(doc("lines-and-items", (d) => ((d.lines?.[0] as Line).barcode = { scheme, value: "1" })));
+    expect(at((l) => (l.barcode = { scheme: "GTIN", value: "1" }))).toEqual([
+      ["ibr-cl-21", "invalid_value", ["/lines/0/barcode/scheme"]],
+    ]);
     expect(at((l) => (l.origin_country = "UK"))).toEqual([
       ["ibr-cl-15", "invalid_value", ["/lines/0/origin_country"]],
     ]);
@@ -4952,7 +4969,7 @@ describe("the term named where the XSD fails first; ABNs and NZBNs as their digi
           { scheme: "AU:ABN", value: "51824753556\u00A0" },
         ];
         (d.supplier as { endpoint: unknown }).endpoint = {
-          scheme: "AU:ABN",
+          scheme: "0151",
           value: " 51 824 753 556 ",
         };
         d.buyer = {
@@ -4961,7 +4978,7 @@ describe("the term named where the XSD fails first; ABNs and NZBNs as their digi
             { scheme: "NZ:NZBN", value: "9429 0412 34563" },
             { scheme: "NZ:NZBN", value: "9429 041234563", legal: true },
           ],
-          endpoint: { scheme: "NZ:NZBN", value: "9429-0412-34563" },
+          endpoint: { scheme: "0088", value: "9429-0412-34563" },
           address: { country: "NZ" },
         };
       }),
@@ -4979,7 +4996,13 @@ describe("the term named where the XSD fails first; ABNs and NZBNs as their digi
       at("ibr-120", "/supplier/identifiers/0/value", "51 824 753 556", "ibt-029"),
       at("ibr-120", "/supplier/identifiers/1/value", "51-824-753-556", "ibt-030"),
       at("ibr-120", "/supplier/identifiers/2/value", "51824753556\u00A0", "ibt-029"),
-      at("ibr-068", "/buyer/endpoint/value", "9429-0412-34563", "ibt-049"),
+      // An address under 0088 is a GLN, whatever its shape.
+      [
+        "ibr-068",
+        "invalid_value",
+        ["/buyer/endpoint/value"],
+        "9429-0412-34563 (ibt-049) is written as given: give the GLN as its 13 digits, 9429041234563",
+      ],
       at("ibr-068", "/buyer/identifiers/0/value", "9429 0412 34563", "ibt-046"),
       at("ibr-068", "/buyer/identifiers/1/value", "9429 041234563", "ibt-047"),
     ]);
@@ -4987,7 +5010,7 @@ describe("the term named where the XSD fails first; ABNs and NZBNs as their digi
     const digits = ok(
       doc("payment", (d) => {
         (d.supplier as Party).identifiers = [{ scheme: "AU:ABN", value: ABN, legal: true }];
-        (d.supplier as { endpoint: unknown }).endpoint = { scheme: "AU:ABN", value: ABN };
+        (d.supplier as { endpoint: unknown }).endpoint = { scheme: "0151", value: ABN };
       }),
     );
     expect(digits.xml).toContain(`<cbc:EndpointID schemeID="0151">${ABN}</cbc:EndpointID>`);
@@ -5013,17 +5036,17 @@ describe("the term named where the XSD fails first; ABNs and NZBNs as their digi
   test("an ABN or NZBN that isn't valid: ibr-120 or ibr-068 at it", () => {
     const r = refused(
       doc("payment", (d) => {
-        (d.supplier as { endpoint: unknown }).endpoint = { scheme: "NZ:NZBN", value: "1" };
+        (d.supplier as { endpoint: unknown }).endpoint = { scheme: "0088", value: "1" };
         (d.supplier as Party).identifiers = [
           { scheme: "AU:ABN", value: "51824753557" },
           { scheme: "AU:ABN", value: "abc", legal: true },
         ];
-        (d.buyer as { endpoint: unknown }).endpoint = { scheme: "AU:ABN", value: "12" };
+        (d.buyer as { endpoint: unknown }).endpoint = { scheme: "0151", value: "12" };
         (d.buyer as Party).identifiers = [{ scheme: "NZ:NZBN", value: "9429041234564" }];
       }),
     );
     expect(r.refusals.map((x) => [x.rule, x.reason, x.pointers, x.message])).toEqual([
-      ["ibr-068", "invalid_value", ["/supplier/endpoint/value"], "1 (ibt-034) isn't a valid NZBN"],
+      ["ibr-068", "invalid_value", ["/supplier/endpoint/value"], "1 (ibt-034) isn't a valid GLN"],
       [
         "ibr-120",
         "invalid_value",
@@ -5333,5 +5356,31 @@ describe("mandatory fields refused at themselves, with no knock-ons", () => {
         [who === "supplier" ? "ibt-031" : "ibt-048", "missing_term", [`/${who}/tax_id/scheme`]],
       ]);
     }
+  });
+});
+
+describe("fields the contract leaves optional", () => {
+  test("a tracking entry, an attachment and an other reference may leave their fields out", () => {
+    const out = toUbl(
+      doc("payment", (d) => {
+        const line = d.lines?.[0];
+        if (line !== undefined) line.bookkeeping = { tracking: [{}, { category: "Region" }] };
+        d.attachments = [{}, { sha256: "0".repeat(64) }];
+        d.references = { ...d.references, others: [{}, { job: "J-1", nested: { a: 1 } }] };
+      }),
+      TARGET,
+    );
+    expect(out.ok ? [] : refusalsOf(out)).toEqual([]);
+    if (!out.ok) return;
+    expect(out.report.warnings.filter((w) => w.pointer === "/references/others")).toHaveLength(1);
+    const wrong = toUbl(
+      doc("payment", (d) => {
+        d.references = { ...d.references, others: ["x" as never] };
+      }),
+      TARGET,
+    );
+    expect(wrong.ok ? [] : refusalsOf(wrong)).toEqual([
+      ["type", "invalid_value", ["/references/others/0"]],
+    ]);
   });
 });

@@ -253,7 +253,7 @@ describe("party identifiers", () => {
     ]);
     const spacedGln = refused(
       doc("payment", (d) => {
-        (d.buyer as Party).endpoint = { scheme: "GLN", value: "930 000 000 0002" };
+        (d.buyer as Party).endpoint = { scheme: "0088", value: "930 000 000 0002" };
       }),
     );
     expect(spacedGln.refusals[0]?.message).toBe(

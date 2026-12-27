@@ -935,7 +935,7 @@ const bookkeepingShape = field("type", {
     project: text("type"),
     cost_centre: text("type"),
     tracking: field("type", {
-      list: field("type", { fields: { category: needed("type"), option: needed("type") } }),
+      list: field("type", { fields: { category: text("type"), option: text("type") } }),
     }),
   },
 });
@@ -1026,9 +1026,8 @@ export const DOCUMENT_SHAPE: Field = field("type", {
         receipt: text("ibt-015"),
         tender: text("ibt-017"),
         customer_account: text("ibt-046"),
-        others: field("type", {
-          list: field("type", { fields: { label: needed("type"), value: needed("type") } }),
-        }),
+        // Not written: an entry is any object.
+        others: field("type", { list: field("type", { fields: {} }) }),
       },
     }),
     delivery: field("ibg-13", {
@@ -1159,8 +1158,8 @@ export const DOCUMENT_SHAPE: Field = field("type", {
     attachments: field("ibg-24", {
       list: field("ibg-24", {
         fields: {
-          role: needed("ibg-24"),
-          media_type: needed("ibg-24"),
+          role: text("ibg-24"),
+          media_type: text("ibg-24"),
           sha256: text("ibg-24"),
           name: text("ibg-24"),
           render_layout: text("ibg-24"),
@@ -2251,9 +2250,9 @@ function convert(
     // An item's standard id names its ISO 6523 scheme (ibr-064, ibr-cl-21),
     // and its country of origin is an ISO 3166-1 code (ibr-cl-15).
     if (line.barcode !== undefined) {
-      // A Bookkee scheme name, such as GTIN, is written as its ICD code.
+      // An ICD code, as given: no scheme name is mapped to one.
       const scheme = line.barcode.scheme;
-      const icd = scheme === undefined ? "" : (icdFor(scheme) ?? scheme);
+      const icd = scheme ?? "";
       if (icd === "")
         missing("ibt-157", `${p}/barcode/scheme`, `Line ${i + 1}'s standard id scheme`, "ibr-064");
       else if (!lists.icd.has(icd))
@@ -3601,9 +3600,11 @@ function convert(
       if (id === undefined || typeof id.value !== "string" || typeof id.scheme !== "string")
         continue;
       // By the scheme it is written under: an ABN (0151), an NZBN, or
-      // another GLN (0088), given by name or by code.
-      const nzbn = id.scheme === "NZ:NZBN";
-      const icd = icdFor(id.scheme);
+      // another GLN (0088), given by name or by code; an electronic
+      // address's by its EAS code only.
+      const endpoint = id === party?.endpoint;
+      const nzbn = !endpoint && id.scheme === "NZ:NZBN";
+      const icd = endpoint ? id.scheme : icdFor(id.scheme);
       const abn = icd === SCHEME_ABN;
       const gln = !nzbn && icd === SCHEME_GLN;
       if (!abn && !nzbn && !gln) {
@@ -3744,8 +3745,9 @@ function convert(
   function endpointFor(party: Party | undefined, pointer: string): Ref | undefined {
     const ep = party?.endpoint;
     if (ep === undefined) return undefined;
-    const scheme = icdFor(ep.scheme);
-    if (scheme === null || scheme === "") {
+    // An EAS code, as given: no scheme name is mapped to one.
+    const scheme = ep.scheme ?? "";
+    if (scheme.trim() === "") {
       refuse(
         pointer === "/supplier" ? "ibr-062" : "ibr-063",
         "invalid_value",
@@ -4683,7 +4685,7 @@ function convert(
           b.group("cac:SellersItemIdentification", [b.leaf("cbc:ID", line.sku, `${p}/sku`)]),
           b.group("cac:StandardItemIdentification", [
             b.leaf("cbc:ID", std?.value, `${p}/barcode/value`, {
-              schemeID: std?.scheme === undefined ? undefined : (icdFor(std.scheme) ?? std.scheme),
+              schemeID: std?.scheme,
             }),
           ]),
           b.group("cac:OriginCountry", [

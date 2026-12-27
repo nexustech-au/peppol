@@ -101,7 +101,8 @@ export interface References {
   tender?: string;
   /** The supplier's account number for the buyer. */
   customer_account?: string;
-  others?: { label: string; value: string }[];
+  /** Other references, in any shape. Not written. */
+  others?: object[];
 }
 
 /** A delivery. */
@@ -161,8 +162,8 @@ export interface TaxBreakdown {
 
 /** A tracking category and option a ledger codes an item to. */
 export interface Tracking {
-  category: string;
-  option: string;
+  category?: string;
+  option?: string;
 }
 
 /** How the ledger codes an item. `toUbl` ignores it. */
@@ -234,7 +235,7 @@ export interface Line {
   buyer_item_id?: string;
   /**
    * The item's standard id (ibt-157): its scheme an ISO 6523 ICD code, such
-   * as `0160`, or `GTIN` (ibr-cl-21).
+   * as `0160` for a GTIN (ibr-cl-21). No scheme name is read as one.
    * @remarks The scheme is mandatory: `toUbl` refuses one with none under
    * ibr-064.
    */
@@ -352,8 +353,8 @@ export interface PrecedingInvoice {
 
 /** A file referenced by hash. */
 export interface Attachment {
-  role: "source" | "supporting" | "rendition";
-  media_type: string;
+  role?: string;
+  media_type?: string;
   sha256?: string;
   name?: string;
   render_layout?: string;
