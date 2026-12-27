@@ -11,6 +11,7 @@ import {
 } from "@nexustech/au-business";
 import {
   type ArithmeticFailure,
+  CO14_CREDIT_NOTE_113,
   categoryCode,
   checkArithmetic,
   lineNetHolds,
@@ -3170,6 +3171,9 @@ function convert(
           categoryCode(row) === undefined ||
           (categoryCode(row) === "S" && dec(row.percent) === undefined),
       ));
+  // 1.1.3's ibr-co-14 doesn't run on a credit note (its rule names the tax
+  // total "Taxtotal"): the library applies it anyway, as its own limit.
+  const co14Note = isCreditNote && target === "pint-aunz@1.1.3" ? CO14_CREDIT_NOTE_113 : "";
   // Rows kept in the tax total GST's rows are written to: ibr-co-14 sums every
   // row in it, another scheme's included (observed).
   const keptRows = (doc.ext?.["org.peppol"]?.unmapped ?? []).flatMap((fragment, i) => {
@@ -3222,7 +3226,6 @@ function convert(
       rowsComplete &&
       !(sole !== undefined && !soleFits) &&
       ownFailed.size === 0 &&
-      !(isCreditNote && target === "pint-aunz@1.1.3") &&
       rowAmounts.every((a) => a !== undefined)
     ) {
       const sum = (rowAmounts as Decimal[]).reduce((a, b) => add(a, b), ZERO);
@@ -3231,7 +3234,7 @@ function convert(
           "ibr-co-14",
           "arithmetic",
           ["/totals/tax", "/taxes", ...keptRows.map((row) => row.pointer)],
-          `The GST total is ${t.tax}; the rows in its tax total, the kept ones in another scheme included, sum to ${format(sum)}`,
+          `The GST total is ${t.tax}; the rows in its tax total, the kept ones in another scheme included, sum to ${format(sum)}${co14Note}`,
         );
     }
     for (const f of failures) {
@@ -3263,9 +3266,6 @@ function convert(
         // With an item's rate, from its code, in no row, the rows aren't all
         // known; a sole code's GST total too far off is refused already.
         if (!rowsComplete || (sole !== undefined && !soleFits) || ownFailed.size > 0) continue;
-        // 1.1.3's rule names a credit note's tax total "Taxtotal", so it never
-        // fires there (observed).
-        if (isCreditNote && target === "pint-aunz@1.1.3") continue;
         refuse(
           f.rule,
           "arithmetic",
@@ -3274,7 +3274,7 @@ function convert(
             ...(printedRows.length > 0 ? ["/taxes"] : []),
             ...addedRows.flatMap(itemsAt),
           ],
-          f.message,
+          `${f.message}${co14Note}`,
         );
         continue;
       }

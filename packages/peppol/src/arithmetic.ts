@@ -124,6 +124,13 @@ function sumOf(items: readonly LineAllowanceCharge[], kind: LineAllowanceCharge[
  * gap allowed in ibr-co-13, ibr-co-15 and ibr-co-16, 0.02 when not given. The
  * validator tests them exactly, so toUbl passes zero.
  */
+/**
+ * Said of ibr-co-14 on a credit note at 1.1.3, whose check doesn't run there:
+ * the library applies PINT A-NZ's rule anyway, as its own limit.
+ */
+export const CO14_CREDIT_NOTE_113 =
+  " (PINT A-NZ's ibr-co-14: 1.1.3's check doesn't run on a credit note, and the library applies it anyway)";
+
 export function checkArithmetic(
   doc: CheckedDocument,
   lineNets: readonly (Decimal | undefined)[],

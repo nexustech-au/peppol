@@ -1202,8 +1202,8 @@ describe("toJson maps the document", () => {
     expect(rules(breakdown("AUD") + bare("USD"), "USD")).toEqual([]);
   });
 
-  test("a credit note's tax total off its rows is warned under ibr-co-14 at 1.1.4 only", () => {
-    // Observed: 1.1.3 doesn't test a credit note's by ibr-co-14; with no target, what both fire.
+  test("a credit note's tax total off its rows is warned under ibr-co-14, at 1.1.3 as the library's limit", () => {
+    // 1.1.3's ibr-co-14 doesn't run on a credit note (observed); the library applies it anyway.
     const cn = ubl("credit-note-two-references");
     const off = cn.replace(
       /(<cac:TaxTotal>\s*<cbc:TaxAmount currencyID="AUD">)([^<]*)</,
@@ -1212,8 +1212,16 @@ describe("toJson maps the document", () => {
     const rules = (target?: "pint-aunz@1.1.3" | "pint-aunz@1.1.4") =>
       toJson(off, target === undefined ? {} : { target }).report.warnings.map((w) => w.rule);
     expect(rules("pint-aunz@1.1.4")).toContain("ibr-co-14");
-    expect(rules("pint-aunz@1.1.3")).not.toContain("ibr-co-14");
-    expect(rules()).not.toContain("ibr-co-14");
+    expect(rules("pint-aunz@1.1.3")).toContain("ibr-co-14");
+    expect(rules()).toContain("ibr-co-14");
+    const detail = (target?: "pint-aunz@1.1.3" | "pint-aunz@1.1.4") =>
+      toJson(off, target === undefined ? {} : { target }).report.warnings.find(
+        (w) => w.rule === "ibr-co-14",
+      )?.detail;
+    expect(detail("pint-aunz@1.1.3")).toEndWith(
+      "(PINT A-NZ's ibr-co-14: 1.1.3's check doesn't run on a credit note, and the library applies it anyway)",
+    );
+    expect(detail("pint-aunz@1.1.4")).not.toContain("1.1.3");
     expect(rules("pint-aunz@1.1.3")).toContain("ibr-co-15");
   });
 

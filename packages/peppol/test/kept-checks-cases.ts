@@ -35,6 +35,11 @@ export interface KeptCase {
   expect: Record<Target, string[]>;
   /** Of those, the ones keptChecks leaves to another check: a finding left out, never one added. */
   hidden?: string[];
+  /**
+   * Refused beyond what the validator fires, as the library's own documented
+   * limit: ibr-co-14 on a 1.1.3 credit note, whose check doesn't run there.
+   */
+  limit?: Partial<Record<Target, string[]>>;
 }
 
 const both = (rules: string[]): Record<Target, string[]> => ({
@@ -151,12 +156,14 @@ const c = (
   doc: { xml: string; kept: string[] },
   expect: Record<Target, string[]>,
   hidden?: string[],
+  limit?: KeptCase["limit"],
 ): KeptCase => ({
   name,
   xml: doc.xml,
   kept: doc.kept,
   expect,
   ...(hidden === undefined ? {} : { hidden }),
+  ...(limit === undefined ? {} : { limit }),
 });
 
 const issueTime = (time: string) => ({
@@ -385,7 +392,7 @@ const TOTAL_CASES: KeptCase[] = [
     both(["ibr-053", "ibr-084", "aligned-ibrp-022"]),
   ),
   c(
-    "a credit note's second tax total that isn't its breakdown's sum, not tested at 1.1.3",
+    "a credit note's second tax total that isn't its breakdown's sum, refused at 1.1.3 as the library's limit",
     {
       xml: before(
         CREDIT_NOTE,
@@ -412,6 +419,8 @@ const TOTAL_CASES: KeptCase[] = [
     },
     // toUbl's own checks: 021 on a breakdown, and the S rows' rules on the GST rows it writes.
     ["aligned-ibrp-021", "aligned-ibrp-047-aunz", "aligned-ibrp-048-aunz", "aligned-ibrp-051-aunz"],
+    // 1.1.3 doesn't run ibr-co-14 on a credit note; the library applies it anyway.
+    { "pint-aunz@1.1.3": ["ibr-co-14"] },
   ),
   c(
     "a tax currency whose only amount in it is a line breakdown row's",

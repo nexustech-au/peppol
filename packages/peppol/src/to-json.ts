@@ -3,7 +3,7 @@
  *
  */
 import { isValidAbn, isValidNzGstNumber, parseGstBranchNumber } from "@nexustech/au-business";
-import { checkArithmetic, lineNetHolds, lineNetOf } from "./arithmetic";
+import { CO14_CREDIT_NOTE_113, checkArithmetic, lineNetHolds, lineNetOf } from "./arithmetic";
 import { decodeBase64, sha256Hex } from "./bytes";
 import {
   SELF_BILLED_TYPE_CODES,
@@ -827,16 +827,15 @@ export function toJson(xml: string | Uint8Array, options: ToJsonOptions = {}): T
       `/allowances_charges/${index}/tax`,
     );
   }
+  // 1.1.3's ibr-co-14 doesn't run on a credit note: the library applies it
+  // anyway, as its own limit, and says so at 1.1.3 or with no target.
+  const co14Note = isCreditNote && options.target !== "pint-aunz@1.1.4" ? CO14_CREDIT_NOTE_113 : "";
   let mappedCo15: ReturnType<typeof checkArithmetic>[number] | undefined;
   for (const failure of checkArithmetic(document, nets, linesTotal, ZERO)) {
     const eight = /^aligned-ibrp-([szego])-08-aunz$/.exec(failure.rule);
     if (eight !== null && unsummed.has((eight[1] as string).toUpperCase())) continue;
     // Beside other taxes' rows, the rule sums every row in the tax total (below).
     if (failure.rule === "ibr-co-14" && otherInTotal.length > 0) continue;
-    // 1.1.3 doesn't test a credit note's tax total by ibr-co-14: with no target,
-    // only what both targets fire is warned.
-    if (failure.rule === "ibr-co-14" && isCreditNote && options.target !== "pint-aunz@1.1.4")
-      continue;
     if (failure.rule === "ibr-co-15") {
       mappedCo15 = failure;
       continue;
@@ -844,7 +843,7 @@ export function toJson(xml: string | Uint8Array, options: ToJsonOptions = {}): T
     report.warnings.push({
       code: "W_ARITH_TOTAL",
       rule: failure.rule,
-      detail: `[${failure.rule}] ${failure.message}`,
+      detail: `[${failure.rule}] ${failure.message}${failure.rule === "ibr-co-14" ? co14Note : ""}`,
       pointer: failure.pointers[0] as string,
     });
   }
@@ -854,12 +853,11 @@ export function toJson(xml: string | Uint8Array, options: ToJsonOptions = {}): T
     otherInTotal.length > 0 &&
     !taxHoldsWithOthers &&
     printedTax !== null &&
-    printedTax !== undefined &&
-    !(isCreditNote && options.target !== "pint-aunz@1.1.4")
+    printedTax !== undefined
   )
     warn(
       "W_ARITH_TOTAL",
-      `[ibr-co-14] The tax total, ${totals?.tax}, isn't the sum of every row in it, the other taxes' included`,
+      `[ibr-co-14] The tax total, ${totals?.tax}, isn't the sum of every row in it, the other taxes' included${co14Note}`,
       "/totals/tax",
       "ibr-co-14",
     );

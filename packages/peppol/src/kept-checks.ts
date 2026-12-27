@@ -4,6 +4,7 @@
 // fragment. Each check reads a value the way the rule does, so a value the
 // validator accepts is never refused.
 
+import { CO14_CREDIT_NOTE_113 } from "./arithmetic";
 import { add, compare, type Decimal, parseDecimal, subtract, XS_DECIMAL_PATTERN } from "./decimal";
 import { identifierFormatRule } from "./identifier-formats";
 import { CATEGORY_RULES, categoryFailures } from "./kept-categories";
@@ -507,10 +508,11 @@ export function keptChecks(
   // The tax currency: its code and the tax totals at the root.
   // A kept tax total with a breakdown: its tax is its own rows' sum (ibr-co-14),
   // whatever their currency, as observed with the validator. One with none
-  // isn't tested, nor is a credit note's at 1.1.3, whose rule names its tax
-  // total "Taxtotal" and so never fires there (observed).
-  const co14 = target !== "pint-aunz@1.1.3" || root.local !== "CreditNote";
-  for (const p of co14 ? kept("tax-total") : []) {
+  // isn't tested. A credit note's at 1.1.3 is tested too, though 1.1.3's
+  // check doesn't run there: the library's own limit.
+  const co14Note =
+    target === "pint-aunz@1.1.3" && root.local === "CreditNote" ? CO14_CREDIT_NOTE_113 : "";
+  for (const p of kept("tax-total")) {
     const rows = cac(p.el, "TaxSubtotal").flatMap((s) => cbc(s, "TaxAmount"));
     const total = cbc(p.el, "TaxAmount")[0];
     if (rows.length === 0 || total === undefined) continue;
@@ -523,7 +525,7 @@ export function keptChecks(
         "ibr-co-14",
         "arithmetic",
         p.index,
-        `A kept tax total's amount, ${xmlTrim(textOf(total))}, isn't the sum of its own breakdown's tax amounts`,
+        `A kept tax total's amount, ${xmlTrim(textOf(total))}, isn't the sum of its own breakdown's tax amounts${co14Note}`,
       );
   }
 

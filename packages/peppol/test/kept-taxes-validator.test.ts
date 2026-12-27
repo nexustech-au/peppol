@@ -972,8 +972,9 @@ describe.skipIf(!READY)(
 );
 
 describe.skipIf(!READY)("a credit note's tax total that isn't its breakdown's sum", () => {
-  // 1.1.3's ibr-co-14 never fires on a credit note: toUbl names what the
-  // validator fires on the same figures, at each target.
+  // toUbl names what the validator fires on the same figures, at each target,
+  // and ibr-co-14 at 1.1.3 too: 1.1.3's check doesn't run on a credit note
+  // (observed), and the library applies it anyway, as its documented limit.
   const vector = JSON.parse(
     readFileSync(new URL("converter/credit-note-two-references.json", VECTORS), "utf8"),
   );
@@ -998,7 +999,16 @@ describe.skipIf(!READY)("a credit note's tax total that isn't its breakdown's su
           /(<cbc:PayableAmount currencyID="AUD">)55\.00/,
           "$156.00",
         );
-      expect({ target, named }).toEqual({ target, named: validate(xml, target).all });
+      const fired = validate(xml, target).all;
+      const limit =
+        target === "pint-aunz@1.1.3" && !fired.includes("ibr-co-14") ? ["ibr-co-14"] : [];
+      expect({ target, named }).toEqual({ target, named: [...fired, ...limit].sort() });
+      if (target === "pint-aunz@1.1.3")
+        expect(
+          out.ok ? undefined : out.refusals.find((r) => r.rule === "ibr-co-14")?.message,
+        ).toEndWith(
+          "(PINT A-NZ's ibr-co-14: 1.1.3's check doesn't run on a credit note, and the library applies it anyway)",
+        );
       if (out.ok) expect(validate(out.xml, target).ok).toBe(true);
     }
   });
