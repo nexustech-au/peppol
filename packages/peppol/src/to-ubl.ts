@@ -810,6 +810,8 @@ const CARRIED_NAMES: Record<Carried, string> = {
   date: "a date",
   code: "a code or identifier scheme",
 };
+/** The document types. */
+const TYPES: ReadonlySet<string> = new Set(["invoice", "credit_note", "debit_note", "other"]);
 /** The PINT A-NZ tax categories (aligned-ibrp-cl-01-aunz). */
 const PINT_CATEGORIES: ReadonlySet<string> = new Set(["S", "Z", "E", "G", "O"]);
 
@@ -950,7 +952,8 @@ export const DOCUMENT_SHAPE: Field = field("type", {
     $schema: text("type"),
     bookkee: always("bookkee"),
     id: text("type"),
-    type: text("ibt-003"),
+    type: field("ibt-003", { oneOf: ["invoice", "credit_note", "debit_note", "other"] }),
+    type_code: text("ibt-003"),
     currency: text("ibt-005"),
     number: filled("ibt-001"),
     issue_date: filled("ibt-002"),
@@ -1129,7 +1132,7 @@ export const DOCUMENT_SHAPE: Field = field("type", {
           fields: {
             customizationId: text("ibt-024"),
             profileId: text("ibt-023"),
-            typeCode: text("ibt-003"),
+            typeCode: removed("ibt-003"),
             selfBilling: field("ibt-003", "boolean"),
             unmapped: field("type", {
               list: field("type", { fields: { path: always("type"), xml: always("type") } }),
@@ -1627,14 +1630,6 @@ export function toUbl(
 
   // --- What can be written at all -----------------------------------------
   const peppol = doc.ext?.["org.peppol"];
-  if (doc.type === "purchase_order" || doc.type === "delivery_docket") {
-    refuse(
-      "ibt-003",
-      "unsupported",
-      ["/type"],
-      `A ${doc.type} is not a PINT A-NZ invoice; Order and Despatch Advice are not supported in this version`,
-    );
-  }
   if (peppol?.selfBilling === true) {
     refuse(
       "ibt-024",
@@ -1647,10 +1642,20 @@ export function toUbl(
   if (doc.type === "invoice") typeCode = "380";
   else if (doc.type === "credit_note") typeCode = "381";
   else if (doc.type === "debit_note") typeCode = "383";
-  else if (doc.type === "other") typeCode = peppol?.typeCode?.trim();
-  if (typeCode === undefined && doc.type !== "purchase_order" && doc.type !== "delivery_docket") {
+  else if (doc.type === "other") typeCode = doc.type_code?.trim();
+  // A type outside the four is refused as such: no type code is missing too.
+  const typeKnown = doc.type === undefined || TYPES.has(doc.type);
+  if (doc.type === "other" && typeCode === undefined)
+    missing("ibt-003", "/type_code", "The type code of a document of type other", "ibr-004");
+  else if (typeCode === undefined && typeKnown)
     missing("ibt-003", "/type", "The document type code", "ibr-004");
-  }
+  if (doc.type !== "other" && doc.type_code !== undefined)
+    refuse(
+      "ibt-003",
+      "invalid_value",
+      ["/type_code"],
+      `type_code (ibt-003) applies only to type "other": this document's type, ${doc.type ?? "absent"}, gives its code`,
+    );
   const isCreditNote =
     doc.type === "credit_note" || (typeCode !== undefined && CREDIT_NOTE_TYPE_CODES.has(typeCode));
   // ibr-cl-01: only these type codes pass, per root.
@@ -1662,14 +1667,14 @@ export function toUbl(
         refuse(
           "ibr-cl-01",
           "unsupported",
-          ["/ext/org.peppol/typeCode"],
+          ["/type_code"],
           `Type code ${code} is self-billed; self-billed documents are received only, never written`,
         );
     } else if (!(isCreditNote ? CREDIT_NOTE_CODES : INVOICE_CODES).has(code)) {
       refuse(
         "ibr-cl-01",
         "invalid_value",
-        ["/ext/org.peppol/typeCode"],
+        ["/type_code"],
         `Type code ${code} is not a PINT A-NZ ${isCreditNote ? "credit note" : "invoice"} type code`,
       );
     }

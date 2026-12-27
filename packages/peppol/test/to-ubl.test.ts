@@ -734,39 +734,63 @@ describe("refusals: every reason at once, no partial output", () => {
   });
 
   test("documents that are not PINT billing", () => {
-    expect(rules(refused(doc("payment", (d) => (d.type = "purchase_order"))))).toEqual([
-      "ibt-003:unsupported",
-    ]);
-    expect(rules(refused(doc("payment", (d) => (d.type = "delivery_docket"))))).toEqual([
-      "ibt-003:unsupported",
-    ]);
+    // Only the four types: an order or a delivery docket is no type at all.
+    for (const type of ["purchase_order", "delivery_docket", "Invoice"])
+      expect(
+        refusalsOf(refused(doc("payment", (d) => ((d as { type: string }).type = type)))),
+      ).toEqual([["ibt-003", "invalid_value", ["/type"]]]);
     expect(
       rules(refused(doc("payment", (d) => (d.ext = { "org.peppol": { selfBilling: true } })))),
     ).toEqual(["ibt-024:unsupported"]);
     // No type code: ibr-004 fires, naming ibt-003.
     const noCode = refused(doc("payment", (d) => (d.type = "other")));
-    expect(refusalsOf(noCode)).toEqual([["ibr-004", "missing_term", ["/type"]]]);
+    expect(refusalsOf(noCode)).toEqual([["ibr-004", "missing_term", ["/type_code"]]]);
     expect(noCode.refusals[0]?.message).toBe(
-      "The document type code (ibt-003) is missing and can't be derived",
+      "The type code of a document of type other (ibt-003) is missing and can't be derived",
     );
+    // A type code for any other type: refused, as it applies only to other.
+    for (const type of ["invoice", "credit_note", "debit_note"] as const) {
+      const r = refused(
+        doc("payment", (d) => {
+          d.type = type;
+          d.type_code = "380";
+        }),
+      );
+      expect(refusalsOf(r)).toEqual([["ibt-003", "invalid_value", ["/type_code"]]]);
+      expect(r.refusals[0]?.message).toBe(
+        `type_code (ibt-003) applies only to type "other": this document's type, ${type}, gives its code`,
+      );
+    }
+    // The 0.2 place for it was removed.
+    expect(
+      refusalsOf(
+        refused(
+          doc("payment", (d) => {
+            d.type = "other";
+            d.type_code = "386";
+            d.ext = { "org.peppol": { typeCode: "386" } as never };
+          }),
+        ),
+      ),
+    ).toEqual([["ibt-003", "invalid_value", ["/ext/org.peppol/typeCode"]]]);
   });
 
   test("type codes ibr-cl-01 rejects are refused: self-billed ones as unsupported", () => {
     const withCode = (typeCode: string) =>
       doc("payment", (x) => {
         x.type = "other";
-        x.ext = { "org.peppol": { typeCode } };
+        x.type_code = typeCode;
       });
     // Self-billed invoice, credit note and debit note: received only.
     for (const code of ["389", "261", "527"]) {
       const r = refused(withCode(code));
       // The validator fires ibr-cl-01 on the code.
       expect(rules(r)).toEqual(["ibr-cl-01:unsupported"]);
-      expect(r.refusals[0]?.pointers).toEqual(["/ext/org.peppol/typeCode"]);
+      expect(r.refusals[0]?.pointers).toEqual(["/type_code"]);
     }
     // A self-billed document flagged as such is refused once, as ibt-024.
     const flagged = withCode("389");
-    flagged.ext = { "org.peppol": { typeCode: "389", selfBilling: true } };
+    flagged.ext = { "org.peppol": { selfBilling: true } };
     expect(rules(refused(flagged))).toEqual(["ibt-024:unsupported"]);
     // Spaces around a code are trimmed, for the root as for the check.
     expect(ok(withCode(" 381 ")).xml).toContain("<cbc:CreditNoteTypeCode>381<");
@@ -790,7 +814,7 @@ describe("refusals: every reason at once, no partial output", () => {
   test("an 'other' document keeps its type code; a credit-note code makes a CreditNote", () => {
     const d = doc("payment", (x) => {
       x.type = "other";
-      x.ext = { "org.peppol": { typeCode: "396" } };
+      x.type_code = "396";
     });
     const out = ok(d);
     expect(out.xml).toContain("<CreditNote ");
@@ -4238,7 +4262,7 @@ describe("one rate's codes merged; the rules that fire", () => {
     expect(one(refused(doc("payment", (d) => (d.type = "other"))))).toEqual([
       "ibr-004",
       "missing_term",
-      ["/type"],
+      ["/type_code"],
       term("ibt-003"),
     ]);
     expect(

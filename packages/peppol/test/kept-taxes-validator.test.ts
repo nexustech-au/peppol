@@ -455,7 +455,7 @@ describe.skipIf(!READY)(
       const typed = edit(PAYMENT, /(<cbc:InvoiceTypeCode>)([^<]+)</, `$1$2${NBSP}<`);
       for (const target of TARGETS)
         expect({ target, ok: validate(typed, target).ok }).toEqual({ target, ok: false });
-      expect(toJson(typed).document.ext?.["org.peppol"]?.typeCode).toBe(`380${NBSP}`);
+      expect(toJson(typed).document.type_code).toBe(`380${NBSP}`);
     });
 
     test("a kept category PINT A-NZ doesn't use is warned, refused back, and fires cl-01 in the source", () => {

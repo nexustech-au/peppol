@@ -163,7 +163,9 @@ describe("toJson maps the document", () => {
     expect(toJson(edit(INVOICE, ">380<", ">383<")).document.type).toBe("debit_note");
     const other = toJson(edit(INVOICE, ">380<", ">386<")).document;
     expect(other.type).toBe("other");
-    expect(other.ext?.["org.peppol"]?.typeCode).toBe("386");
+    expect(other.type_code).toBe("386");
+    expect(other.ext?.["org.peppol"]).not.toHaveProperty("typeCode");
+    expect(toJson(INVOICE).document).not.toHaveProperty("type_code");
   });
 
   test("self-billing and other specifications are flagged", () => {

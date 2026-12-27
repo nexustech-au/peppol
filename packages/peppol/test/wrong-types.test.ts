@@ -120,7 +120,8 @@ const DOCUMENT: Spec = obj("type", {
   $schema: S("type"),
   bookkee: S("bookkee"),
   id: S("type"),
-  type: S("ibt-003"),
+  type: oneOf("ibt-003", "invoice", "credit_note", "debit_note", "other"),
+  type_code: S("ibt-003"),
   currency: S("ibt-005"),
   number: S("ibt-001"),
   issue_date: S("ibt-002"),
@@ -278,7 +279,7 @@ const DOCUMENT: Spec = obj("type", {
     "org.peppol": obj("type", {
       customizationId: S("ibt-024"),
       profileId: S("ibt-023"),
-      typeCode: S("ibt-003"),
+      typeCode: R,
       selfBilling: B("ibt-003"),
       unmapped: list("type", obj("type", { path: S("type"), xml: S("type") })),
     }),
@@ -476,7 +477,6 @@ function base(): Doc {
     "org.peppol": {
       customizationId: "urn:example:customization",
       profileId: "urn:example:profile",
-      typeCode: "380",
       selfBilling: false,
       unmapped: [{ path: "/Invoice/cbc:Note[1]", xml: "<cbc:Note>x</cbc:Note>" }],
     },
@@ -555,7 +555,7 @@ const CASES = FIELDS.flatMap(({ pointer, kind, rule }) =>
 
 test("the table has every field and wrong type", () => {
   // Update with the table: a field left out of it shows here.
-  expect({ fields: FIELDS.length, cases: CASES.length }).toEqual({ fields: 250, cases: 1256 });
+  expect({ fields: FIELDS.length, cases: CASES.length }).toEqual({ fields: 250, cases: 1257 });
 });
 
 describe("a wrong-typed value is refused at its pointer, under its rule", () => {

@@ -16,9 +16,11 @@ export type DecimalString = string;
 /** A calendar date, YYYY-MM-DD. */
 export type IsoDate = string;
 
-/** The document type, as the receiver sees it. */
-export type DocumentType =
-  "invoice" | "credit_note" | "debit_note" | "other" | "purchase_order" | "delivery_docket";
+/**
+ * The document type (ibt-003): 380, 381 or 383, or for `other` the
+ * `type_code` given.
+ */
+export type DocumentType = "invoice" | "credit_note" | "debit_note" | "other";
 
 /** An identifier with its scheme (`AU:ABN`, `NZ:NZBN`, `GLN`, an ISO 6523 ICD code, ...). */
 export interface SchemedId {
@@ -336,8 +338,6 @@ export interface UnmappedFragment {
 export interface PeppolExtension {
   customizationId?: string;
   profileId?: string;
-  /** The UNCL1001 type code when `type` is "other". */
-  typeCode?: string;
   selfBilling?: boolean;
   unmapped?: UnmappedFragment[];
 }
@@ -349,6 +349,8 @@ export interface BookkeeDocument {
   bookkee: string;
   id?: string;
   type?: DocumentType;
+  /** The UNCL1001 type code (ibt-003), for `type` "other" only. */
+  type_code?: string;
   currency?: string;
   /** The invoice number (ibt-001). */
   number: string;

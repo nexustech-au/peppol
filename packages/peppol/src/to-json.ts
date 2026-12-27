@@ -255,7 +255,7 @@ export function toJson(xml: string | Uint8Array, options: ToJsonOptions = {}): T
   if (isInvoice && typeCode === "380") type = "invoice";
   else if (isInvoice && typeCode === "383") type = "debit_note";
   else if (isCreditNote && typeCode === "381") type = "credit_note";
-  else if (typeCode !== undefined) ext.typeCode = typeCode;
+  const typeOther = type === "other" ? typeCode : undefined;
 
   if (
     (typeCode !== undefined && SELF_BILLED_TYPE_CODES.has(typeCode)) ||
@@ -698,6 +698,7 @@ export function toJson(xml: string | Uint8Array, options: ToJsonOptions = {}): T
     bookkee: BOOKKEE_VERSION,
     id: options.id,
     type,
+    type_code: typeOther,
     currency,
     // Required in the type; a UBL with no ID (ibt-001) is read without one.
     number: number as string,
