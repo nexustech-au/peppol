@@ -5,7 +5,6 @@
   "description": "An NZ plumber's invoice with one line at 15%, with its GST: the GST-exclusive total, GST 15%, the total and the tax breakdown are printed.",
   "covers": ["ibg-25", "ibt-151"],
   "document": {
-    "$schema": "https://bookkee.dev/schema/invoice/v1",
     "bookkee": "0.3",
     "type": "invoice",
     "currency": "NZD",

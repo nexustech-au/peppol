@@ -5,7 +5,6 @@
   "description": "Values with <, >, &, quotes and ]]> give well-formed XML.",
   "covers": ["ibt-022", "ibt-027", "ibt-154"],
   "document": {
-    "$schema": "https://bookkee.dev/schema/invoice/v1",
     "bookkee": "0.3",
     "type": "invoice",
     "currency": "AUD",

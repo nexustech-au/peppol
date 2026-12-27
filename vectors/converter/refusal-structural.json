@@ -5,7 +5,6 @@
   "description": "Three structural faults at once: a line with no tax code, an amount with three decimals, and no ABN or NZBN for the seller.",
   "covers": ["ibt-034", "ibt-131", "ibt-151"],
   "document": {
-    "$schema": "https://bookkee.dev/schema/invoice/v1",
     "bookkee": "0.3",
     "type": "invoice",
     "currency": "AUD",

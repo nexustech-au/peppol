@@ -36,7 +36,6 @@ const line = (net = "100.00", code = "S10", gst = "10.00") => ({
 // biome-ignore lint/suspicious/noExplicitAny: documents are edited freely here.
 type Doc = any;
 const base = (): Doc => ({
-  $schema: "https://bookkee.dev/schema/invoice/v1",
   bookkee: "0.3",
   type: "invoice",
   currency: "AUD",

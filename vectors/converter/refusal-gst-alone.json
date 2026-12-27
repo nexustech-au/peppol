@@ -5,7 +5,6 @@
   "description": "A line with only its GST: with neither its net nor its total, its figures can't be worked out, and it is refused under its net's term (ibt-131).",
   "covers": ["ibt-131"],
   "document": {
-    "$schema": "https://bookkee.dev/schema/invoice/v1",
     "bookkee": "0.3",
     "type": "invoice",
     "currency": "AUD",

@@ -5,7 +5,6 @@
   "description": "A digital wallet with no address: refused (ibt-084).",
   "covers": ["ibt-084"],
   "document": {
-    "$schema": "https://bookkee.dev/schema/invoice/v1",
     "bookkee": "0.3",
     "type": "invoice",
     "currency": "AUD",

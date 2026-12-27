@@ -5,7 +5,6 @@
   "description": "A New Zealand supplier with an NZBN and no ABN: ibt-034 is 0088:<NZBN>.",
   "covers": ["ibt-030", "ibt-031", "ibt-034"],
   "document": {
-    "$schema": "https://bookkee.dev/schema/invoice/v1",
     "bookkee": "0.3",
     "type": "invoice",
     "currency": "AUD",

@@ -5,7 +5,6 @@
   "description": "No buyer ABN, NZBN or electronic address: refused (ibr-080, buyer_address_missing). toUbl doesn't take the business's own ABN from the caller.",
   "covers": ["ibt-049"],
   "document": {
-    "$schema": "https://bookkee.dev/schema/invoice/v1",
     "bookkee": "0.3",
     "type": "invoice",
     "currency": "AUD",

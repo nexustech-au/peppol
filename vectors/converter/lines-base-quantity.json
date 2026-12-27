@@ -5,7 +5,6 @@
   "description": "Prices for a base quantity (ibt-149, ibt-150): 250 screws at 12.00 per 100 is 30.00; 48 rolls at 36.00 per 24 is 72.00, its base quantity unit taken from the line; 300 cable ties at 15.00 with a base quantity of 100 and no price get the price 5.00 per 100.",
   "covers": ["ibt-129", "ibt-130", "ibt-131", "ibt-146", "ibt-149", "ibt-150"],
   "document": {
-    "$schema": "https://bookkee.dev/schema/invoice/v1",
     "bookkee": "0.3",
     "type": "invoice",
     "currency": "AUD",

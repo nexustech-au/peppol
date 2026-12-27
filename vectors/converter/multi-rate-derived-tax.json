@@ -5,7 +5,6 @@
   "description": "Two standard rates, a zero-rated line and a freight charge, each with its GST, and no tax breakdown: one row per category and rate, its taxable amount the sum of its items' nets and its GST that × its rate, rounded half away from zero. The tea's GST, 1.52, is 10.05 × 15% = 1.5075 rounded up a cent, as printed, within 0.01 of its rounded rate; its row's GST is 1.51, so the GST total is 2.62.",
   "covers": ["ibt-110", "ibt-116", "ibt-117", "ibt-118", "ibt-119"],
   "document": {
-    "$schema": "https://bookkee.dev/schema/invoice/v1",
     "bookkee": "0.3",
     "type": "invoice",
     "currency": "AUD",

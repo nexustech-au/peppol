@@ -290,7 +290,6 @@ export interface Totals {
   total: DecimalString;
   paid?: DecimalString;
   due?: DecimalString;
-  converted?: unknown;
 }
 
 /** A bank or other account to pay into. */
@@ -378,7 +377,6 @@ export interface PeppolExtension {
 
 /** A Bookkee JSON document. */
 export interface BookkeeDocument {
-  $schema?: string;
   /** The schema version: "0.3". Any other is refused. */
   bookkee: string;
   id?: string;
@@ -411,7 +409,5 @@ export interface BookkeeDocument {
   ext?: { "org.peppol"?: PeppolExtension; [key: string]: unknown };
 }
 
-/** The schema URI toJson writes. */
-export const BOOKKEE_SCHEMA = "https://bookkee.dev/schema/invoice/v1";
 /** The schema version toJson writes. */
 export const BOOKKEE_VERSION = "0.3";

@@ -5,7 +5,6 @@
   "description": "A digital wallet: written as code ZZZ, the text \"USDC on ethereum\", the address as the account and the memo as the payment id.",
   "covers": ["ibt-081", "ibt-082", "ibt-083", "ibt-084"],
   "document": {
-    "$schema": "https://bookkee.dev/schema/invoice/v1",
     "bookkee": "0.3",
     "type": "invoice",
     "currency": "AUD",

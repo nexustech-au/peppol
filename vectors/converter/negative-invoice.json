@@ -5,7 +5,6 @@
   "description": "An invoice with negative amounts stays an invoice; the price stays positive.",
   "covers": ["ibt-003", "ibt-129", "ibt-131"],
   "document": {
-    "$schema": "https://bookkee.dev/schema/invoice/v1",
     "bookkee": "0.3",
     "type": "invoice",
     "currency": "AUD",

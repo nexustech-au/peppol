@@ -990,7 +990,6 @@ const byKind = (allowance: Field, charge: Field) => (entry: Record<string, unkno
   entry.kind === "charge" ? charge : allowance;
 export const DOCUMENT_SHAPE: Field = field("type", {
   fields: {
-    $schema: text("type"),
     bookkee: always("bookkee"),
     id: text("type"),
     type: field("ibt-003", { oneOf: ["invoice", "credit_note", "debit_note", "other"] }),
@@ -1108,7 +1107,6 @@ export const DOCUMENT_SHAPE: Field = field("type", {
     totals: field("ibg-22", {
       fields: Object.fromEntries([
         ...MONEY_TOTALS.map((k) => [k, figure("ibg-22")]),
-        ["converted", field("ibg-22", "any")],
         // 0.2's GST-inclusive reading of net: give an item its total instead.
         ["prices_include_tax", removed("ibg-22")],
       ]),

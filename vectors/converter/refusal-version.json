@@ -5,7 +5,6 @@
   "description": "A document in the 0.2 shape (inline tax categories, no tax codes): refused as another version, and nothing more is read.",
   "covers": [],
   "document": {
-    "$schema": "https://bookkee.dev/schema/invoice/v1",
     "bookkee": "0.2",
     "type": "invoice",
     "currency": "AUD",

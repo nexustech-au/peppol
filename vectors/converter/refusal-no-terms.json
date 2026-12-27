@@ -5,7 +5,6 @@
   "description": "An amount due with no due date and no payment terms: refused (aligned-ibrp-061). toUbl doesn't write n/a terms.",
   "covers": ["ibt-009", "ibt-020", "ibt-115"],
   "document": {
-    "$schema": "https://bookkee.dev/schema/invoice/v1",
     "bookkee": "0.3",
     "type": "invoice",
     "currency": "AUD",

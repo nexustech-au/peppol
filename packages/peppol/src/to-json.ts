@@ -29,7 +29,6 @@ import {
   type AllowanceCharge,
   type Attachment,
   type BaseQuantity,
-  BOOKKEE_SCHEMA,
   BOOKKEE_VERSION,
   type BookkeeDocument,
   type Contact,
@@ -733,7 +732,6 @@ export function toJson(xml: string | Uint8Array, options: ToJsonOptions = {}): T
   );
 
   const document = tidy<BookkeeDocument>({
-    $schema: BOOKKEE_SCHEMA,
     bookkee: BOOKKEE_VERSION,
     id: options.id,
     type,

@@ -5,7 +5,6 @@
   "description": "A supplier not registered for GST: one O breakdown, no rate, no tax id; the ABN is its legal registration.",
   "covers": ["ibt-118", "ibt-151"],
   "document": {
-    "$schema": "https://bookkee.dev/schema/invoice/v1",
     "bookkee": "0.3",
     "type": "invoice",
     "currency": "AUD",

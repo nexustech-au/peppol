@@ -5,7 +5,6 @@
   "description": "A line with only its net and its code, and a line with only its total and its code: each GST is filled in from the code's percent, net × percent or total × percent ÷ (100 + percent), rounded half away from zero, and the second line's net is its total less its GST.",
   "covers": ["ibt-131", "ibt-152", "tax.amount"],
   "document": {
-    "$schema": "https://bookkee.dev/schema/invoice/v1",
     "bookkee": "0.3",
     "type": "invoice",
     "currency": "AUD",

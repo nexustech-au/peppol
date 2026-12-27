@@ -117,7 +117,6 @@ const documentAc = (reason: string, code: string, tax: string) =>
   });
 
 const DOCUMENT: Spec = obj("type", {
-  $schema: S("type"),
   bookkee: S("bookkee"),
   id: S("type"),
   type: oneOf("ibt-003", "invoice", "credit_note", "debit_note", "other"),
@@ -223,7 +222,6 @@ const DOCUMENT: Spec = obj("type", {
     total: D,
     paid: D,
     due: D,
-    converted: A,
     prices_include_tax: R,
   }),
   payment: obj("ibg-16", {
@@ -556,7 +554,7 @@ const CASES = FIELDS.flatMap(({ pointer, kind, rule }) =>
 
 test("the table has every field and wrong type", () => {
   // Update with the table: a field left out of it shows here.
-  expect({ fields: FIELDS.length, cases: CASES.length }).toEqual({ fields: 251, cases: 1262 });
+  expect({ fields: FIELDS.length, cases: CASES.length }).toEqual({ fields: 250, cases: 1257 });
 });
 
 describe("a wrong-typed value is refused at its pointer, under its rule", () => {

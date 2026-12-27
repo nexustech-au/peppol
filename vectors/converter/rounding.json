@@ -5,7 +5,6 @@
   "description": "Cash rounding (ibt-114) with a tax amount rounded from three decimals.",
   "covers": ["ibt-113", "ibt-114", "ibt-115"],
   "document": {
-    "$schema": "https://bookkee.dev/schema/invoice/v1",
     "bookkee": "0.3",
     "type": "invoice",
     "currency": "AUD",

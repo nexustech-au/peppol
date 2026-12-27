@@ -5,7 +5,6 @@
   "description": "Payment terms, reference, a bank transfer with a BSB, a bank account with no code (written as 30), and BPAY written as A-NZ Guidance Note 02 shows: code 30, the biller code as the account, branch BPAY and the CRN as the payment id.",
   "covers": ["ibt-020", "ibt-081", "ibt-082", "ibt-083", "ibt-084", "ibt-085", "ibt-086"],
   "document": {
-    "$schema": "https://bookkee.dev/schema/invoice/v1",
     "bookkee": "0.3",
     "type": "invoice",
     "currency": "AUD",

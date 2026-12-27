@@ -5,7 +5,6 @@
   "description": "A line with a quantity of 3, no price and a net of 100.00: the price 100.00 ÷ 3 isn't exact, and is refused as missing (ibt-146).",
   "covers": ["ibt-146"],
   "document": {
-    "$schema": "https://bookkee.dev/schema/invoice/v1",
     "bookkee": "0.3",
     "type": "invoice",
     "currency": "AUD",

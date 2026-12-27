@@ -5,7 +5,6 @@
   "description": "A credit note (positive amounts) that refers to two invoices.",
   "covers": ["ibt-003", "ibt-025", "ibt-026"],
   "document": {
-    "$schema": "https://bookkee.dev/schema/invoice/v1",
     "bookkee": "0.3",
     "type": "credit_note",
     "currency": "AUD",

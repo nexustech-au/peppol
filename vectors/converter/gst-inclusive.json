@@ -5,7 +5,6 @@
   "description": "A GST-inclusive invoice: each line gives its GST-inclusive total and its GST, so its net is total − GST (S at 10%). The unit price is the net ÷ the quantity, exact in each case.",
   "covers": ["ibt-106", "ibt-131", "ibt-146"],
   "document": {
-    "$schema": "https://bookkee.dev/schema/invoice/v1",
     "bookkee": "0.3",
     "type": "invoice",
     "currency": "AUD",

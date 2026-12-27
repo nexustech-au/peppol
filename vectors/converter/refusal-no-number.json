@@ -5,7 +5,6 @@
   "description": "No invoice number: refused under its term (ibt-001), as the UBL would fail its schema first. toUbl doesn't take one from the document's id or the caller.",
   "covers": ["ibt-001"],
   "document": {
-    "$schema": "https://bookkee.dev/schema/invoice/v1",
     "bookkee": "0.3",
     "type": "invoice",
     "currency": "AUD",

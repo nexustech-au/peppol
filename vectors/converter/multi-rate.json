@@ -5,7 +5,6 @@
   "description": "Standard, GST-free and input-taxed lines: one tax breakdown per category and rate.",
   "covers": ["ibt-116", "ibt-117", "ibt-118", "ibt-119"],
   "document": {
-    "$schema": "https://bookkee.dev/schema/invoice/v1",
     "bookkee": "0.3",
     "type": "invoice",
     "currency": "AUD",

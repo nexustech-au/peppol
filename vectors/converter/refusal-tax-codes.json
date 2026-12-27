@@ -5,7 +5,6 @@
   "description": "Two tax codes with the same id, and a line whose code is in no tax_codes entry: each is refused at its pointer.",
   "covers": ["ibt-151"],
   "document": {
-    "$schema": "https://bookkee.dev/schema/invoice/v1",
     "bookkee": "0.3",
     "type": "invoice",
     "currency": "AUD",

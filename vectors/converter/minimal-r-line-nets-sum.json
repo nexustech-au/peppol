@@ -5,7 +5,6 @@
   "description": "Itemised GST-exclusive lines at 10%, each with its GST, the totals printed and no tax breakdown: the breakdown row is the sum of the lines' nets and GST.",
   "covers": ["ibt-109", "ibt-110", "ibt-151"],
   "document": {
-    "$schema": "https://bookkee.dev/schema/invoice/v1",
     "bookkee": "0.3",
     "type": "invoice",
     "currency": "AUD",

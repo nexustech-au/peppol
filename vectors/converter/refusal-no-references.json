@@ -5,7 +5,6 @@
   "description": "No buyer reference (ibt-010) and no purchase order reference: refused (aligned-ibrp-003). A caller that accepts such an invoice sends \"n/a\" as the buyer reference.",
   "covers": ["ibt-010", "ibt-013"],
   "document": {
-    "$schema": "https://bookkee.dev/schema/invoice/v1",
     "bookkee": "0.3",
     "type": "invoice",
     "currency": "AUD",

@@ -18,7 +18,6 @@
     "target": "pint-aunz@1.1.4"
   },
   "document": {
-    "$schema": "https://bookkee.dev/schema/invoice/v1",
     "bookkee": "0.3",
     "type": "invoice",
     "currency": "AUD",
