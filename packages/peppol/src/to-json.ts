@@ -52,12 +52,13 @@ import {
   type UnmappedFragment,
 } from "./document";
 import { PeppolXmlError } from "./errors";
+import { categoryFailures } from "./kept-categories";
 import { keptUnchecked, schemaFailures } from "./kept-fragments";
 import { currencyDecimals, pintCodeLists } from "./pint-code-lists";
 import { PUBLISHED_RULES } from "./published-rules";
 import { type ConversionReport, type DerivedTerm, newReport } from "./report";
 import { bookkeeScheme, identifierRule } from "./schemes";
-import { CUSTOMIZATION_ID, isTarget, type Target } from "./targets";
+import { CUSTOMIZATION_ID, isTarget, TARGETS, type Target } from "./targets";
 import { parseXml, type XmlLimits } from "./xml/parse";
 import { NS, stepName, textOf, type XmlElement } from "./xml/tree";
 import { canonicalXml, escapeAttribute } from "./xml/write";
@@ -787,7 +788,7 @@ export function toJson(xml: string | Uint8Array, options: ToJsonOptions = {}): T
   // Any gap in a total is reported: the totals rules (ibr-co-10 to 16) are exact.
   // The printed tax total may include the other taxes kept beside the GST breakdown:
   // ibr-co-14 holds when it is the GST rows plus them. Other taxes in a tax total of
-  // their own may be in the document total: ibr-co-15 holds when it is net + tax + them.
+  // their own are never in the document total: ibr-co-15 reads one tax total (below).
   const otherInTotal = otherTaxes.filter((t) => t.inMapped).map((t) => t.amount);
   const otherSum = otherInTotal.every((d) => d !== undefined) ? sum(otherInTotal) : undefined;
   const taxRows = taxes.map((t) => (t.amount === undefined ? undefined : parseDecimal(t.amount)));
@@ -798,19 +799,6 @@ export function toJson(xml: string | Uint8Array, options: ToJsonOptions = {}): T
     printedTax !== null &&
     taxRows.every((d) => d !== undefined && d !== null) &&
     compare(printedTax, add(sum(taxRows as Decimal[]), otherSum)) === 0;
-  const otherOutside = otherTaxes.filter((t) => !t.inMapped).map((t) => t.amount);
-  const [printedNet, printedTotal] = [totals?.net, totals?.total].map((v) =>
-    v === undefined ? null : parseDecimal(v),
-  );
-  const totalHoldsWithOthers =
-    otherOutside.length > 0 &&
-    otherOutside.every((d) => d !== undefined) &&
-    printedNet !== null &&
-    printedNet !== undefined &&
-    printedTax !== null &&
-    printedTotal !== null &&
-    printedTotal !== undefined &&
-    compare(printedTotal, add(add(printedNet, printedTax), sum(otherOutside as Decimal[]))) === 0;
   // A kept category that counts a document allowance or charge in a row toJson doesn't
   // sum: warned, and toJson's own sum of that row (-08) isn't the validator's.
   const unsummed = new Set<string>();
@@ -823,6 +811,7 @@ export function toJson(xml: string | Uint8Array, options: ToJsonOptions = {}): T
       `/allowances_charges/${index}/tax`,
     );
   }
+  let mappedCo15: ReturnType<typeof checkArithmetic>[number] | undefined;
   for (const failure of checkArithmetic(document, nets, linesTotal, ZERO)) {
     const eight = /^aligned-ibrp-([szego])-08-aunz$/.exec(failure.rule);
     if (eight !== null && unsummed.has((eight[1] as string).toUpperCase())) continue;
@@ -831,7 +820,10 @@ export function toJson(xml: string | Uint8Array, options: ToJsonOptions = {}): T
     // only what both targets fire is warned.
     if (failure.rule === "ibr-co-14" && isCreditNote && options.target !== "pint-aunz@1.1.4")
       continue;
-    if (failure.rule === "ibr-co-15" && totalHoldsWithOthers) continue;
+    if (failure.rule === "ibr-co-15") {
+      mappedCo15 = failure;
+      continue;
+    }
     report.warnings.push({
       code: "W_ARITH_TOTAL",
       rule: failure.rule,
@@ -839,6 +831,56 @@ export function toJson(xml: string | Uint8Array, options: ToJsonOptions = {}): T
       pointer: failure.pointers[0] as string,
     });
   }
+  // ibr-co-15 reads one tax total's amount as the document's tax (observed):
+  // 1.1.4 the first in the document currency, 1.1.3 the first tax total, and
+  // none when that one is in another currency, which fails the rule. Where
+  // that isn't the total mapped, it is read on its own; with no target, it is
+  // warned where both targets fire it.
+  {
+    const read = (target: Target) =>
+      target === "pint-aunz@1.1.3"
+        ? taxTotals.slice(0, 1).filter((tt) => inCurrency.includes(tt))[0]
+        : inCurrency[0];
+    const fails = (target: Target): string | undefined => {
+      const tt = read(target);
+      if (tt !== undefined && tt === taxTotal)
+        return mappedCo15 === undefined ? undefined : `[ibr-co-15] ${mappedCo15.message}`;
+      const el = tt === undefined ? undefined : r.one(tt, cbc("TaxAmount"));
+      const amount = el === undefined ? undefined : textOf(el);
+      const tax = amount === undefined ? null : parseDecimal(xmlTrim(amount));
+      if (tax === null)
+        return `[ibr-co-15] PINT A-NZ ${target.slice(-5)} reads the first tax total${target === "pint-aunz@1.1.4" ? " in the document currency" : ""} as the document's tax, and finds none in ${currency}`;
+      const [net, total] = [totals?.net, totals?.total].map((v) =>
+        v === undefined ? null : parseDecimal(v),
+      );
+      if (net === null || net === undefined || total === null || total === undefined)
+        return undefined;
+      return compare(total, add(net, tax)) === 0
+        ? undefined
+        : `[ibr-co-15] The total, ${totals?.total}, isn't the net plus the tax PINT A-NZ ${target.slice(-5)} reads, ${xmlTrim(amount as string)}, from another tax total than the one mapped`;
+    };
+    const at = options.target === undefined ? TARGETS : [options.target];
+    const found = at.map(fails);
+    if (found.every((f) => f !== undefined))
+      warn(
+        "W_ARITH_TOTAL",
+        found[0] as string,
+        at.some((t) => read(t) !== taxTotal)
+          ? "/totals/total"
+          : (mappedCo15?.pointers[0] as string),
+        "ibr-co-15",
+      );
+  }
+  // A GST category used with no row for it in any tax total (-01), read as
+  // PINT A-NZ reads it on the received document.
+  for (const rule of categoryFailures(root))
+    if (/^aligned-ibrp-[szego]-01-aunz$/.test(rule))
+      warn(
+        "W_TAX_CATEGORY",
+        `[${rule}] A line, allowance or charge has GST category ${rule.charAt(13).toUpperCase()}, and the tax breakdown has no row for it`,
+        "/taxes",
+        rule,
+      );
 
   const describe = (el: XmlElement) => {
     const category = r.one(el, cac("TaxCategory"));

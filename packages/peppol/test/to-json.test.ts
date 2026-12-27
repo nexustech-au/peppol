@@ -870,9 +870,11 @@ describe("toJson maps the document", () => {
       expect(document.ext?.["org.peppol"]?.unmapped?.map((u) => u.path)).toEqual([
         "/Invoice/cac:TaxTotal[1]",
       ]);
-      // Two tax totals with a breakdown: aligned-ibrp-021, as the validator fires.
+      // Two tax totals with a breakdown: aligned-ibrp-021, as the validator fires;
+      // and ibr-co-15, which reads the first tax total, the WET one (observed).
       expect(report.warnings.map((w) => [w.code, w.path ?? w.rule])).toEqual([
         ["W_CURRENCY", "aligned-ibrp-021"],
+        ["W_ARITH_TOTAL", "ibr-co-15"],
         ["W_TAX_NOT_GST", "/Invoice/cac:TaxTotal[1]/cac:TaxSubtotal[1]"],
       ]);
     });
@@ -948,16 +950,29 @@ describe("toJson maps the document", () => {
       expect(toJson(bare).document.totals?.tax).toBe("17.99");
     });
 
-    test("a WET tax total of its own may be in the document total (ibr-co-15)", () => {
+    test("a WET tax total of its own is never in the document total (ibr-co-15)", () => {
+      // ibr-co-15 reads the first tax total in the document currency (observed):
+      // with the WET one first, net + WET holds, and net + GST + WET doesn't.
       const withWet = edit(
         INVOICE,
         "<cac:TaxTotal>",
         `<cac:TaxTotal><cbc:TaxAmount currencyID="AUD">29.00</cbc:TaxAmount>${WET}</cac:TaxTotal><cac:TaxTotal>`,
       );
-      // Two tax totals with a breakdown: aligned-ibrp-021 (W_CURRENCY), as the validator fires.
-      expect(codes(total(withWet, "226.89"))).toEqual(["W_CURRENCY", "W_TAX_NOT_GST"]);
-      // Neither net + GST nor net + GST + WET: still a gap.
-      expect(codes(total(withWet, "226.95"))).toContain("W_ARITH_TOTAL");
+      expect(codes(total(withWet, "208.90"))).toEqual(["W_CURRENCY", "W_TAX_NOT_GST"]);
+      expect(codes(total(withWet, "226.89"))).toContain("W_ARITH_TOTAL");
+      // With it second, net + GST holds, and net + GST + WET doesn't.
+      const after = edit(
+        INVOICE,
+        "</cac:TaxTotal>",
+        `</cac:TaxTotal><cac:TaxTotal><cbc:TaxAmount currencyID="AUD">29.00</cbc:TaxAmount>${WET}</cac:TaxTotal>`,
+      );
+      expect(codes(after)).not.toContain("W_ARITH_TOTAL");
+      expect(codes(total(after, "226.89"))).toContain("W_ARITH_TOTAL"); // With no document total, there is nothing for ibr-co-15 to compare.
+      const noTotal = withWet.replace(
+        /<cbc:TaxInclusiveAmount[^>]*>[^<]*<\/cbc:TaxInclusiveAmount>/,
+        "",
+      );
+      expect(toJson(noTotal).report.warnings.map((w) => w.rule)).not.toContain("ibr-co-15");
     });
   });
 

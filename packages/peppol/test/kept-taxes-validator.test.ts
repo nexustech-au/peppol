@@ -1004,3 +1004,112 @@ describe.skipIf(!READY)("a credit note's tax total that isn't its breakdown's su
     }
   });
 });
+
+describe.skipIf(!READY)(
+  "tax totals in either order, and a category with no row: warned as the validator fires",
+  () => {
+    // Every rule toJson warns, against every rule the validator fires on the
+    // same UBL (unmapped, toUbl's own, aside), at each target.
+    const total = /<cac:TaxTotal>[\s\S]*?<\/cac:TaxTotal>/.exec(PAYMENT)?.[0] as string;
+    const bare = (currency: string, amount: string) =>
+      `<cac:TaxTotal><cbc:TaxAmount currencyID="${currency}">${amount}</cbc:TaxAmount></cac:TaxTotal>`;
+    const WET_TOTAL =
+      '<cac:TaxTotal><cbc:TaxAmount currencyID="AUD">29.00</cbc:TaxAmount><cac:TaxSubtotal><cbc:TaxableAmount currencyID="AUD">179.90</cbc:TaxableAmount><cbc:TaxAmount currencyID="AUD">29.00</cbc:TaxAmount><cac:TaxCategory><cbc:ID>S</cbc:ID><cbc:Percent>29</cbc:Percent><cac:TaxScheme><cbc:ID>WET</cbc:ID></cac:TaxScheme></cac:TaxCategory></cac:TaxSubtotal></cac:TaxTotal>';
+    const breakdown = (currency: string) =>
+      total.replaceAll('currencyID="AUD"', `currencyID="${currency}"`);
+    const inclusive = (xml: string, amount: string) =>
+      amount === "197.89"
+        ? xml
+        : edit(
+            edit(xml, /(<cbc:TaxInclusiveAmount currencyID="AUD">)197\.89/, `$1${amount}`),
+            /(<cbc:PayableAmount currencyID="AUD">)197\.89/,
+            `$1${amount}`,
+          );
+    const warned = (xml: string, target: (typeof TARGETS)[number]) =>
+      [
+        ...new Set(
+          toJson(xml, { target })
+            .report.warnings.flatMap((w) => (w.rule === undefined ? [] : [w.rule]))
+            .filter((rule) => rule !== "unmapped"),
+        ),
+      ].sort();
+    test.each([
+      // aligned-ibrp-s-01-aunz: S lines, and no tax total has a breakdown.
+      ["no breakdown", undefined, [bare("AUD", "17.99")], "197.89"],
+      [
+        "no breakdown, a tax currency",
+        "USD",
+        [bare("AUD", "17.99"), bare("USD", "17.99")],
+        "197.89",
+      ],
+      // ibr-co-15 at 1.1.3 reads the first tax total, in the document currency only.
+      ["another currency's total first", "USD", [bare("USD", "17.99"), breakdown("AUD")], "197.89"],
+      [
+        "another currency's total second",
+        "USD",
+        [breakdown("AUD"), bare("USD", "17.99")],
+        "197.89",
+      ],
+      [
+        "another currency's breakdown first",
+        "USD",
+        [breakdown("USD"), bare("AUD", "17.99")],
+        "197.89",
+      ],
+      [
+        "two bare totals, another currency's first",
+        "USD",
+        [bare("USD", "17.99"), bare("AUD", "17.99")],
+        "197.89",
+      ],
+      // Both targets read the first total in the document currency.
+      [
+        "the document currency's first total counts",
+        undefined,
+        [bare("AUD", "5.00"), breakdown("AUD")],
+        "184.90",
+      ],
+      ["not its second", undefined, [bare("AUD", "5.00"), breakdown("AUD")], "197.89"],
+      ["no total in the document currency", undefined, [breakdown("USD")], "179.90"],
+    ] as const)("%s", (_name, tax, totals, amount) => {
+      let xml = inclusive(PAYMENT.replace(total, totals.join("")), amount);
+      if (tax !== undefined)
+        xml = edit(
+          xml,
+          "</cbc:DocumentCurrencyCode>",
+          `</cbc:DocumentCurrencyCode><cbc:TaxCurrencyCode>${tax}</cbc:TaxCurrencyCode>`,
+        );
+      for (const target of TARGETS)
+        expect({ target, warned: warned(xml, target) }).toEqual({
+          target,
+          warned: validate(xml, target).all,
+        });
+    });
+
+    // A WET tax total of its own, in either order, is never in the document total:
+    // ibr-co-15 holds where the total is the net plus the first tax total.
+    test.each(
+      (["197.89", "208.90", "226.89"] as const).flatMap((amount) => [
+        [`a WET total first, total ${amount}`, [WET_TOTAL, breakdown("AUD")], amount] as const,
+        [`a WET total second, total ${amount}`, [breakdown("AUD"), WET_TOTAL], amount] as const,
+      ]),
+    )("%s: ibr-co-15 as the validator fires it", (_name, totals, amount) => {
+      const xml = inclusive(PAYMENT.replace(total, totals.join("")), amount);
+      for (const target of TARGETS)
+        expect({ target, co15: warned(xml, target).includes("ibr-co-15") }).toEqual({
+          target,
+          co15: validate(xml, target).all.includes("ibr-co-15"),
+        });
+    });
+
+    test("no official example is warned under a -01 rule or ibr-co-15", () => {
+      for (const example of officialExamples())
+        for (const target of TARGETS)
+          expect({
+            name: example.name,
+            target,
+            warned: warned(example.xml, target).filter((r) => /-01-aunz$|^ibr-co-15$/.test(r)),
+          }).toEqual({ name: example.name, target, warned: [] });
+    });
+  },
+);
