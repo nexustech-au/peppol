@@ -1113,3 +1113,52 @@ describe.skipIf(!READY)(
     });
   },
 );
+
+describe.skipIf(!READY)(
+  "a breakdown row in another scheme: warned under each row rule the validator fires",
+  () => {
+    // 047, 048 always, and 051 unless its tax amount is zero (observed), whether
+    // beside the GST breakdown, in a tax total of its own, or the only breakdown.
+    const row = (scheme: string, category: string, percent: string, amount: string) =>
+      `<cac:TaxSubtotal><cbc:TaxableAmount currencyID="AUD">179.90</cbc:TaxableAmount><cbc:TaxAmount currencyID="AUD">${amount}</cbc:TaxAmount><cac:TaxCategory><cbc:ID>${category}</cbc:ID><cbc:Percent>${percent}</cbc:Percent><cac:TaxScheme><cbc:ID>${scheme}</cbc:ID></cac:TaxScheme></cac:TaxCategory></cac:TaxSubtotal>`;
+    const ROWS = /<\/cac:TaxSubtotal>(\s*<\/cac:TaxTotal>)/;
+    const rules = (xml: string, target: (typeof TARGETS)[number]) =>
+      [
+        ...new Set(
+          toJson(xml, { target })
+            .report.warnings.flatMap((w) => (w.rule === undefined ? [] : [w.rule]))
+            .filter((rule) => rule !== "unmapped"),
+        ),
+      ].sort();
+    test.each([
+      ["WET, S 29%", "WET", "S", "29", "29.00"],
+      ["WET, S 29%, tax 0", "WET", "S", "29", "0"],
+      ["WET, a negative tax", "WET", "S", "29", "-1.00"],
+      ["WET, E", "WET", "E", "0", "0.00"],
+      ["LCT, S 33%", "LCT", "S", "33", "59.37"],
+      ["VAT, S 10% at its rate", "VAT", "S", "10", "17.99"],
+    ] as const)("%s", (_name, scheme, category, percent, amount) => {
+      const one = row(scheme, category, percent, amount);
+      const layouts = {
+        beside: edit(PAYMENT, ROWS, `</cac:TaxSubtotal>${one}$1`),
+        "its own total": edit(
+          PAYMENT,
+          /<\/cac:TaxTotal>/,
+          `</cac:TaxTotal><cac:TaxTotal><cbc:TaxAmount currencyID="AUD">${amount}</cbc:TaxAmount>${one}</cac:TaxTotal>`,
+        ),
+        only: edit(PAYMENT, /<cac:TaxSubtotal>[\s\S]*?<\/cac:TaxSubtotal>/, one),
+      };
+      for (const [layout, xml] of Object.entries(layouts))
+        for (const target of TARGETS)
+          expect({
+            layout,
+            target,
+            warned: rules(xml, target),
+          }).toEqual({
+            layout,
+            target,
+            warned: validate(xml, target).all,
+          });
+    });
+  },
+);

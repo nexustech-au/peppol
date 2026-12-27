@@ -387,7 +387,12 @@ describe("taxes other than GST are refused (tax_not_gst)", () => {
       ">226.89</cbc:TaxInclusiveAmount>",
     ).replace(">197.89</cbc:PayableAmount>", ">226.89</cbc:PayableAmount>");
     const { document: doc, report } = toJson(xml);
-    expect(report.warnings.map((w) => w.code)).toEqual(["W_TAX_NOT_GST"]);
+    // Not GST (047), with no GST rate (048) and a tax amount (051): as the validator fires.
+    expect(report.warnings.map((w) => w.rule)).toEqual([
+      "aligned-ibrp-047-aunz",
+      "aligned-ibrp-048-aunz",
+      "aligned-ibrp-051-aunz",
+    ]);
     expect(refused(doc).refusals).toContainEqual(
       expect.objectContaining({
         rule: "aligned-ibrp-047-aunz",

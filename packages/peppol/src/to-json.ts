@@ -815,7 +815,16 @@ export function toJson(xml: string | Uint8Array, options: ToJsonOptions = {}): T
   for (const failure of checkArithmetic(document, nets, linesTotal, ZERO)) {
     const eight = /^aligned-ibrp-([szego])-08-aunz$/.exec(failure.rule);
     if (eight !== null && unsummed.has((eight[1] as string).toUpperCase())) continue;
-    if (failure.rule === "ibr-co-14" && taxHoldsWithOthers) continue;
+    // The row rules read GST rows only: a row in another scheme read as the
+    // breakdown fails 047, 048 and 051 as warned below, never its GST sums.
+    const row = Number(/^\/taxes\/(\d+)(\/|$)/.exec(failure.pointers[0] ?? "")?.[1] ?? -1);
+    if (
+      notGstRows.some((n) => n.index === row) &&
+      /^aligned-ibrp-(051|[szego]-0[89])-aunz$/.test(failure.rule)
+    )
+      continue;
+    // Beside other taxes' rows, the rule sums every row in the tax total (below).
+    if (failure.rule === "ibr-co-14" && otherInTotal.length > 0) continue;
     // 1.1.3 doesn't test a credit note's tax total by ibr-co-14: with no target,
     // only what both targets fire is warned.
     if (failure.rule === "ibr-co-14" && isCreditNote && options.target !== "pint-aunz@1.1.4")
@@ -831,6 +840,21 @@ export function toJson(xml: string | Uint8Array, options: ToJsonOptions = {}): T
       pointer: failure.pointers[0] as string,
     });
   }
+  // ibr-co-14 sums every row in the tax total, another tax's included (observed):
+  // beside them, the printed tax total is the GST rows plus them.
+  if (
+    otherInTotal.length > 0 &&
+    !taxHoldsWithOthers &&
+    printedTax !== null &&
+    printedTax !== undefined &&
+    !(isCreditNote && options.target !== "pint-aunz@1.1.4")
+  )
+    warn(
+      "W_ARITH_TOTAL",
+      `[ibr-co-14] The tax total, ${totals?.tax}, isn't the sum of every row in it, the other taxes' included`,
+      "/totals/tax",
+      "ibr-co-14",
+    );
   // ibr-co-15 reads one tax total's amount as the document's tax (observed):
   // 1.1.4 the first in the document currency, 1.1.3 the first tax total, and
   // none when that one is in another currency, which fails the rule. Where
@@ -905,24 +929,49 @@ export function toJson(xml: string | Uint8Array, options: ToJsonOptions = {}): T
       what: `${named}${code === "" ? "" : ` in category ${code}`}${amount === "" ? "" : ` of ${amount}`} is not GST`,
     };
   };
+  // A breakdown row in another scheme also fails the GST rate rule (048), and
+  // the GST amount rule (051) unless its tax amount is zero (observed).
+  const alsoFails = (el: XmlElement, rule: string | undefined) => {
+    if (rule === undefined) return [];
+    const amount = parseDecimal(xmlTrim(textOf(r.one(el, cbc("TaxAmount")) ?? el)));
+    const zero = amount !== null && compare(amount, { units: 0n, scale: 0 }) === 0;
+    return [
+      ["aligned-ibrp-048-aunz", "its rate isn't a GST rate"],
+      ...(zero
+        ? []
+        : [["aligned-ibrp-051-aunz", "its tax amount isn't GST on its taxable amount"]]),
+    ] as const;
+  };
   for (const { el, index } of notGstRows) {
     const { what, ...rule } = describe(el);
+    const pointer = `/taxes/${index}`;
     report.warnings.push({
       code: "W_TAX_NOT_GST",
       ...rule,
       detail: `${what}: no GST breakdown is printed, so it is read as the tax breakdown`,
-      pointer: `/taxes/${index}`,
+      pointer,
     });
+    for (const [also, why] of alsoFails(el, rule.rule))
+      warn("W_TAX_NOT_GST", `[${also}] ${what}: ${why}`, pointer, also);
   }
   for (const { el } of otherTaxes) {
     const { what, ...rule } = describe(el);
+    const path = pathOf(r, el);
     report.warnings.push({
       code: "W_TAX_NOT_GST",
       ...rule,
       detail: `${what}: kept as received, out of the GST taxes`,
       pointer: "/taxes",
-      path: pathOf(r, el),
+      path,
     });
+    for (const [also, why] of alsoFails(el, rule.rule))
+      report.warnings.push({
+        code: "W_TAX_NOT_GST",
+        rule: also,
+        detail: `[${also}] ${what}: ${why}`,
+        pointer: "/taxes",
+        path,
+      });
   }
 
   for (const { el, index, printed } of badBases) {

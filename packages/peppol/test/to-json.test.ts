@@ -852,6 +852,24 @@ describe("toJson maps the document", () => {
           pointer: "/taxes",
           path,
         },
+        // A row in another scheme fails the GST rate rule, and with tax, the GST
+        // amount rule too (observed).
+        {
+          code: "W_TAX_NOT_GST",
+          rule: "aligned-ibrp-048-aunz",
+          detail:
+            "[aligned-ibrp-048-aunz] A WET subtotal in category S of 29.00 is not GST: its rate isn't a GST rate",
+          pointer: "/taxes",
+          path,
+        },
+        {
+          code: "W_TAX_NOT_GST",
+          rule: "aligned-ibrp-051-aunz",
+          detail:
+            "[aligned-ibrp-051-aunz] A WET subtotal in category S of 29.00 is not GST: its tax amount isn't GST on its taxable amount",
+          pointer: "/taxes",
+          path,
+        },
       ]);
       // A tax total that is neither the GST rows nor the GST rows and the others still fails ibr-co-14.
       const off = edit(xml, ">46.99</cbc:TaxAmount>", ">47.99</cbc:TaxAmount>");
@@ -875,6 +893,8 @@ describe("toJson maps the document", () => {
       expect(report.warnings.map((w) => [w.code, w.path ?? w.rule])).toEqual([
         ["W_CURRENCY", "aligned-ibrp-021"],
         ["W_ARITH_TOTAL", "ibr-co-15"],
+        ["W_TAX_NOT_GST", "/Invoice/cac:TaxTotal[1]/cac:TaxSubtotal[1]"],
+        ["W_TAX_NOT_GST", "/Invoice/cac:TaxTotal[1]/cac:TaxSubtotal[1]"],
         ["W_TAX_NOT_GST", "/Invoice/cac:TaxTotal[1]/cac:TaxSubtotal[1]"],
       ]);
     });
@@ -928,6 +948,23 @@ describe("toJson maps the document", () => {
             detail: `${c.detail}: no GST breakdown is printed, so it is read as the tax breakdown`,
             pointer: "/taxes/0",
           },
+          // In another scheme, with tax: 048 and 051 too (observed).
+          ...(c.rule === undefined
+            ? []
+            : [
+                {
+                  code: "W_TAX_NOT_GST",
+                  rule: "aligned-ibrp-048-aunz",
+                  detail: `[aligned-ibrp-048-aunz] ${c.detail}: its rate isn't a GST rate`,
+                  pointer: "/taxes/0",
+                },
+                {
+                  code: "W_TAX_NOT_GST",
+                  rule: "aligned-ibrp-051-aunz",
+                  detail: `[aligned-ibrp-051-aunz] ${c.detail}: its tax amount isn't GST on its taxable amount`,
+                  pointer: "/taxes/0",
+                },
+              ]),
         ]);
         const back = toUbl(document, { target: "pint-aunz@1.1.4" });
         if (c.row.code === "K10") {
@@ -958,7 +995,12 @@ describe("toJson maps the document", () => {
         "<cac:TaxTotal>",
         `<cac:TaxTotal><cbc:TaxAmount currencyID="AUD">29.00</cbc:TaxAmount>${WET}</cac:TaxTotal><cac:TaxTotal>`,
       );
-      expect(codes(total(withWet, "208.90"))).toEqual(["W_CURRENCY", "W_TAX_NOT_GST"]);
+      expect(codes(total(withWet, "208.90"))).toEqual([
+        "W_CURRENCY",
+        "W_TAX_NOT_GST",
+        "W_TAX_NOT_GST",
+        "W_TAX_NOT_GST",
+      ]);
       expect(codes(total(withWet, "226.89"))).toContain("W_ARITH_TOTAL");
       // With it second, net + GST holds, and net + GST + WET doesn't.
       const after = edit(
