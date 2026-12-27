@@ -13,7 +13,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { BookkeeDocument } from "../src/document";
 import { isIgnorableFailure, type ToUblOptions, type ToUblResult, toUbl } from "../src/to-ubl";
-import { HAVE_ARTEFACTS, VECTORS } from "./helpers";
+import { HAVE_ARTEFACTS, VECTORS, validatorFailures } from "./helpers";
 
 // The validator runs on every vector at each target.
 setDefaultTimeout(120_000);
@@ -92,4 +92,34 @@ describe.skipIf(!READY)("the Rust validator accepts the converter's UBL", () => 
       }
     });
   }
+});
+
+describe.skipIf(!READY)("a kept attribute the library doesn't map", () => {
+  test("is written escaped, and the validator passes it at each target", () => {
+    const v = JSON.parse(readFileSync(new URL("converter/multi-rate.json", VECTORS), "utf8")) as {
+      document: BookkeeDocument;
+    };
+    const path = "/Invoice/cbc:ID[1]/@schemeName";
+    v.document.ext = {
+      "org.peppol": { unmapped: [{ path, xml: "schemeName='a&amp;b&lt;c&quot;d'" }] },
+    };
+    const tmp = mkdtempSync(join(tmpdir(), "peppol-validate-"));
+    try {
+      for (const target of ["pint-aunz@1.1.3", "pint-aunz@1.1.4"] as const) {
+        const result = toUbl(v.document, { target });
+        if (!result.ok) throw new Error(JSON.stringify(result.refusals));
+        expect(result.xml).toContain('<cbc:ID schemeName="a&amp;b&lt;c&quot;d">');
+        const file = join(tmp, `${target}.xml`);
+        writeFileSync(file, result.xml);
+        const run = Bun.spawnSync([VALIDATOR, "--target", target, file], { cwd: REPO });
+        const [report] = JSON.parse(run.stdout.toString()) as Report[];
+        expect({ target, failures: validatorFailures(report?.result) }).toEqual({
+          target,
+          failures: [],
+        });
+      }
+    } finally {
+      rmSync(tmp, { recursive: true, force: true });
+    }
+  });
 });

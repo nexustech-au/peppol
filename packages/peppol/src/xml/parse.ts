@@ -91,8 +91,12 @@ function isXmlChar(code: number): boolean {
   );
 }
 
-/** Decode entity and character references in text or an attribute value. */
-function decode(raw: string): string {
+/**
+ * Decode entity and character references in text or an attribute value.
+ * Throws a PeppolXmlError for an undefined entity, or a character reference
+ * to a character XML doesn't allow.
+ */
+export function decode(raw: string): string {
   if (!raw.includes("&")) return raw;
   let out = "";
   let index = 0;

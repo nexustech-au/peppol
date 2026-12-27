@@ -3446,8 +3446,6 @@ describe("what toUbl writes", () => {
               xml: '<cbc:ID xmlns:cbc="urn:oasis:names:specification:ubl:schema:xsd:CommonBasicComponents-2">GATE-1</cbc:ID>',
             },
             { path: "/Invoice/cbc:Nope[1]/@a", xml: 'a="1"' },
-            { path: "/Invoice/cbc:ID[1]/@a", xml: "not an attribute" },
-            { path: "/Invoice/cbc:ID[1]/@a", xml: 'a="&bad;"' },
             { path: "/Invoice/cbc:Note[1]", xml: "<unclosed>" },
             { path: "/Invoice/cbc:ID[1]/@schemeName", xml: 'schemeName="&lt;3"' },
           ],
@@ -3459,11 +3457,52 @@ describe("what toUbl writes", () => {
       ["W_UNMAPPED_NOT_PLACED", "/ext/org.peppol/unmapped/0"],
       ["W_UNMAPPED_NOT_PLACED", "/ext/org.peppol/unmapped/1"],
       ["W_UNMAPPED_NOT_PLACED", "/ext/org.peppol/unmapped/2"],
-      ["W_UNMAPPED_NOT_PLACED", "/ext/org.peppol/unmapped/3"],
-      ["W_UNMAPPED_NOT_PLACED", "/ext/org.peppol/unmapped/4"],
     ]);
     expect(out.xml).toContain('<cbc:ID schemeName="&lt;3">INV-1004</cbc:ID>');
-    expect(out.report.preserved_unmapped).toBe(6);
+    expect(out.report.preserved_unmapped).toBe(4);
+  });
+
+  test("a kept attribute is written only as exactly the one well-formed attribute its path names", () => {
+    const payable = "/Invoice/cac:LegalMonetaryTotal[1]/cbc:PayableAmount[1]";
+    const keep = (path: string, xml: string) =>
+      toUbl(
+        doc("multi-rate", (x) => {
+          x.ext = { "org.peppol": { unmapped: [{ path, xml }] } };
+        }),
+        TARGET,
+      );
+    const refusedAs = (path: string, xml: string) => {
+      const result = keep(path, xml);
+      return result.ok ? [] : refusalsOf(result);
+    };
+    const unmapped = [["unmapped", "invalid_value", ["/ext/org.peppol/unmapped/0"]]];
+    const xmlChar = [["xml-char", "invalid_value", ["/ext/org.peppol/unmapped/0"]]];
+    // A second attribute after the one named, which would change the currency unchecked.
+    expect(refusedAs(`${payable}/@zz`, 'currencyID="USD" x="y"')).toEqual(unmapped);
+    // A name that isn't an attribute: the output wouldn't be well-formed.
+    expect(refusedAs(`${payable}/@zz`, 'x y="1"')).toEqual(unmapped);
+    // Markup closing the element, which would write a second, unchecked PayableAmount.
+    expect(
+      refusedAs(
+        `${payable}/@zz`,
+        `a='1'>999999.00</cbc:PayableAmount><cbc:PayableAmount currencyID="AUD"`,
+      ),
+    ).toEqual(unmapped);
+    // A path whose name isn't an NCName, matched by the xml.
+    expect(refusedAs(`${payable}/@zz"><x`, 'zz"><x="1"')).toEqual(unmapped);
+    // One attribute, but not the one the path names.
+    expect(refusedAs(`${payable}/@zz`, 'currencyID="USD"')).toEqual(unmapped);
+    // A reference to a character XML can't hold.
+    for (const ref of ["&#x110000;", "&#0;", "&#xD800;"]) {
+      expect(refusedAs("/Invoice/cbc:ID[1]/@schemeName", `schemeName="a${ref}"`)).toEqual(xmlChar);
+    }
+    // A well-formed one is written as its path names it, its value escaped, and read back the same.
+    const written = keep("/Invoice/cbc:ID[1]/@schemeName", "schemeName='a&quot;b&lt;c'");
+    if (!written.ok) throw new Error(JSON.stringify(written.refusals));
+    expect(written.xml).toContain('<cbc:ID schemeName="a&quot;b&lt;c">');
+    expect(toJson(written.xml).document.ext?.["org.peppol"]?.unmapped).toEqual([
+      { path: "/Invoice/cbc:ID[1]/@schemeName", xml: 'schemeName="a&quot;b&lt;c"' },
+    ]);
   });
 
   test("a kept attribute the UBL 2.1 schema doesn't declare there is refused, as the validator's schema step fails it", () => {

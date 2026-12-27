@@ -14,13 +14,14 @@
 // and toJson warns of it.
 
 import { compare, parseDecimal } from "./decimal";
+import { PeppolXmlError } from "./errors";
 import { COUNTED_RULES } from "./kept-counts";
 import { EXISTS_RULE_IDS } from "./kept-exists";
 import { keptEvaluated } from "./kept-rules";
 import { valueRulesAt } from "./kept-values";
 import { PUBLISHED_RULES } from "./published-rules";
 import { DEFAULT_TARGET, type Target } from "./targets";
-import { parseXml } from "./xml/parse";
+import { decode, parseXml } from "./xml/parse";
 import { childrenNamed, NS, stepName, textOf, type XmlElement, xmlTrim } from "./xml/tree";
 import { attributeProblems, childProblems, parentType, schemaProblems } from "./xsd";
 
@@ -198,6 +199,28 @@ const COVERAGE: readonly CoveredRule[] = [
   ...PUBLISHED_RULES.filter((r) => !OVERRIDDEN.has(r.id)).map((r) => ({ ...r, targets: BOTH })),
   ...OBSERVED,
 ];
+
+/**
+ * The highest position a rule's pattern tests, plus one: a node's index is
+ * only compared with a pattern's position or with 1, so every index from
+ * this one up reaches the same rules (see shapeOf).
+ */
+const INDEX_CAP =
+  1 +
+  Math.max(
+    1,
+    ...COVERAGE.flatMap((r) => [...r.context, ...r.reads])
+      .flat()
+      .flatMap((step) => [...step.matchAll(/\[(\d+)\]/g)].map((m) => Number(m[1]))),
+  );
+
+/**
+ * The rules that reach each shape of known tree, at each target, worked out
+ * once for a document: toJson and toUbl make one each, so a document of many
+ * kept fragments of one shape, such as thousands of AdditionalItemProperty,
+ * reads each rule's reach once rather than once a fragment.
+ */
+export type ReachMemo = Map<string, readonly string[]>;
 
 /** The ids of the rules whose reach is known at a target: published, or observed there. */
 export function coveredRuleIds(target: Target): ReadonlySet<string> {
@@ -520,16 +543,16 @@ function lastStep(path: string): string {
  * True when a kept fragment isn't what its path names: an element other
  * than the one its last step names, such as a TaxSubtotal kept at
  * /Invoice/cac:TaxTotal[2], which would be written under the wrong parent;
- * or an attribute other than the one its path names. False for a fragment
- * that isn't a well-formed element or one attribute (placing it warns).
+ * or, at a path ending in an attribute, anything but that one attribute,
+ * well-formed (see keptAttribute). False for an element that isn't
+ * well-formed (placing it warns).
  */
 export function elementMismatch(fragment: KeptFragment): boolean {
   if (typeof fragment?.path !== "string" || typeof fragment.xml !== "string") return false;
   const at = fragment.path.lastIndexOf("/@");
   if (at !== -1) {
-    // An attribute is written from its xml: that must be the attribute the path names.
-    const attribute = attributeOf(fragment.xml);
-    return attribute !== undefined && attribute.name !== fragment.path.slice(at + 2);
+    // An attribute is written as keptAttribute reads it: anything else is no attribute to write.
+    return keptAttribute(fragment) === undefined;
   }
   const el = elementOf(fragment);
   if (el === undefined) return false;
@@ -555,39 +578,47 @@ function holdsOtherScheme(el: XmlElement): boolean {
  * element that isn't what its path names, or one that isn't well-formed:
  * placing it says so).
  */
-export function keptUnchecked(fragment: KeptFragment, target: Target = DEFAULT_TARGET): string[] {
+export function keptUnchecked(
+  fragment: KeptFragment,
+  target: Target = DEFAULT_TARGET,
+  memo?: ReachMemo,
+): string[] {
   if (typeof fragment?.path !== "string" || typeof fragment.xml !== "string") return [];
   const el = elementOf(fragment);
   if (el !== undefined && holdsOtherScheme(el)) return [];
-  return uncheckedRules(fragment, target, keptEvaluated(fragment.path));
+  return uncheckedRules(fragment, target, keptEvaluated(fragment.path), memo);
 }
 
-/** A kept attribute's name and value, as its xml gives them, or undefined. */
-function attributeOf(xml: string): { name: string; value: string } | undefined {
-  const m = /^[ \t\n\r]*([^\s=]+)[ \t\n\r]*=[ \t\n\r]*(?:"([^"]*)"|'([^']*)')[ \t\n\r]*$/.exec(xml);
-  if (m === null) return undefined;
-  const raw = (m[2] ?? m[3]) as string;
-  // A value with a < or a reference other than the five predefined or a
-  // character one isn't well-formed: placing it warns.
-  if (/<|&(?!(?:lt|gt|amp|quot|apos|#[0-9]+|#x[0-9A-Fa-f]+);)/.test(raw)) return undefined;
-  return { name: m[1] as string, value: decodeEntities(raw) };
-}
-
-const PREDEFINED: Readonly<Record<string, string>> = {
-  lt: "<",
-  gt: ">",
-  amp: "&",
-  quot: '"',
-  apos: "'",
-};
-function decodeEntities(raw: string): string {
-  return raw.replace(/&(#x[0-9A-Fa-f]+|#[0-9]+|[a-z]+);/g, (_, ref: string) =>
-    ref.startsWith("#x")
-      ? String.fromCodePoint(Number.parseInt(ref.slice(2), 16))
-      : ref.startsWith("#")
-        ? String.fromCodePoint(Number(ref.slice(1)))
-        : (PREDEFINED[ref] as string),
+/**
+ * A kept attribute fragment's name and value, read once for the checks and
+ * for writing it: undefined unless the path ends in an attribute and its xml
+ * is exactly one well-formed attribute, its name an NCName with no prefix and
+ * the one the path names; "xml-char" for one whose value refers to a
+ * character XML doesn't allow, such as &#0; or &#x110000;.
+ */
+export function keptAttribute(
+  fragment: KeptFragment,
+): { name: string; value: string } | "xml-char" | undefined {
+  if (typeof fragment?.path !== "string" || typeof fragment.xml !== "string") return undefined;
+  const at = fragment.path.lastIndexOf("/@");
+  if (at === -1) return undefined;
+  const m = /^[ \t\n\r]*([^\s=]+)[ \t\n\r]*=[ \t\n\r]*(?:"([^"]*)"|'([^']*)')[ \t\n\r]*$/.exec(
+    fragment.xml,
   );
+  if (m === null) return undefined;
+  const name = m[1] as string;
+  if (!/^[A-Za-z_][A-Za-z0-9._-]*$/.test(name) || name !== fragment.path.slice(at + 2)) {
+    return undefined;
+  }
+  const raw = (m[2] ?? m[3]) as string;
+  // A < or a reference other than the five predefined or a character one isn't well-formed.
+  if (/<|&(?!(?:lt|gt|amp|quot|apos|#[0-9]+|#x[0-9A-Fa-f]+);)/.test(raw)) return undefined;
+  try {
+    return { name, value: decode(raw) };
+  } catch (error) {
+    if (!(error instanceof PeppolXmlError)) throw error;
+    return "xml-char"; // Only a character reference is left to fail.
+  }
 }
 
 /**
@@ -603,8 +634,8 @@ export function schemaFailures(fragment: KeptFragment): string[] {
   if (typeof fragment?.path !== "string" || typeof fragment.xml !== "string") return [];
   const at = fragment.path.lastIndexOf("/@");
   if (at !== -1) {
-    const attribute = attributeOf(fragment.xml);
-    if (attribute === undefined) return [];
+    const attribute = keptAttribute(fragment);
+    if (typeof attribute !== "object") return [];
     return attributeProblems(lastStep(fragment.path.slice(0, at)), attribute.name, attribute.value);
   }
   const el = elementOf(fragment);
@@ -631,26 +662,54 @@ export function keptSchemaFailures(fragments: readonly KeptFragment[]): number[]
  * at a node of it or reading one. In a fixed order. Empty for a fragment that isn't what its path names, or isn't
  * well-formed (see elementMismatch).
  */
-export function keptRules(fragment: KeptFragment, target: Target = DEFAULT_TARGET): string[] {
-  return reachingRules(COVERAGE, fragment, target);
+export function keptRules(
+  fragment: KeptFragment,
+  target: Target = DEFAULT_TARGET,
+  memo?: ReachMemo,
+): string[] {
+  return reachingRules(COVERAGE, fragment, target, memo);
 }
 
-/** Of these rules, those that reach a kept fragment at its place (see keptRules). */
+/**
+ * Of these rules, those that reach a kept fragment at its place (see
+ * keptRules). A memo, if given, must only ever be used with the same rules.
+ */
 export function reachingRules(
   rules: readonly CoveredRule[],
   fragment: KeptFragment,
   target: Target,
+  memo?: ReachMemo,
 ): string[] {
   if (elementMismatch(fragment)) return [];
   const el = elementOf(fragment);
   if (el === undefined && !fragment.path.includes("/@")) return [];
   const tree = knownTree(fragment, el);
   if (tree === undefined) return [];
+  const key = memo === undefined ? "" : JSON.stringify([target, shapeOf(tree.root)]);
+  const known = memo?.get(key);
+  if (known !== undefined) return [...known];
   const out: string[] = [];
   for (const rule of rules) {
     if (rule.targets.includes(target) && ruleReaches(rule, tree.root, tree.kept)) out.push(rule.id);
   }
-  return out;
+  memo?.set(key, out);
+  return [...out];
+}
+
+/**
+ * All a known tree holds that a rule's reach depends on: each node's name,
+ * index (those from INDEX_CAP up as one), whether it is kept, its attribute
+ * names and its children. Not the text: no reach reads a value.
+ */
+type Shape = [string, number, boolean, readonly string[], Shape[]];
+function shapeOf(node: Node): Shape {
+  return [
+    node.name,
+    Math.min(node.index, INDEX_CAP),
+    node.kept,
+    node.attrs,
+    node.children.map(shapeOf),
+  ];
 }
 
 /**
@@ -664,8 +723,9 @@ export function uncheckedRules(
   fragment: KeptFragment,
   target: Target,
   evaluated: ReadonlySet<string>,
+  memo?: ReachMemo,
 ): string[] {
-  return keptRules(fragment, target).filter(
+  return keptRules(fragment, target, memo).filter(
     (id) =>
       !evaluated.has(id) &&
       !COUNTED_RULES.has(id) &&

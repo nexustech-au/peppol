@@ -8,7 +8,8 @@ import { describe, expect, test } from "bun:test";
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { elementMismatch, keptUnchecked } from "../src/kept-fragments";
-import { HAVE_ARTEFACTS, toJson } from "./helpers";
+import { toUbl } from "../src/to-ubl";
+import { HAVE_ARTEFACTS, toJson, VECTORS } from "./helpers";
 
 const REPO = new URL("../../../", import.meta.url).pathname;
 const NS =
@@ -197,4 +198,28 @@ describe("kept fragments", () => {
       expect(keptUnchecked(f)).toEqual([]);
     }
   });
+
+  test("thousands of kept fragments of one kind are read and written in well under a few seconds", () => {
+    // Each rule's reach is read once per shape of fragment, and each parent's count once.
+    const vector = JSON.parse(readFileSync(new URL("converter/multi-rate.json", VECTORS), "utf8"));
+    const written = toUbl(vector.document, { target: "pint-aunz@1.1.4" });
+    if (!written.ok) throw new Error(JSON.stringify(written.refusals));
+    const properties = Array.from(
+      { length: 8000 },
+      (_, k) =>
+        `<cac:AdditionalItemProperty><cbc:Name>P${k}</cbc:Name><cbc:Value>V${k}</cbc:Value></cac:AdditionalItemProperty>`,
+    ).join("");
+    const at = written.xml.indexOf("</cac:Item>");
+    const xml = written.xml.slice(0, at) + properties + written.xml.slice(at);
+    let start = performance.now();
+    const read = toJson(xml);
+    const readMs = performance.now() - start;
+    expect(read.document.ext?.["org.peppol"]?.unmapped).toHaveLength(8000);
+    start = performance.now();
+    const again = toUbl(read.document);
+    const writeMs = performance.now() - start;
+    expect(again.ok).toBe(true);
+    expect(readMs).toBeLessThan(3000);
+    expect(writeMs).toBeLessThan(3000);
+  }, 20000);
 });

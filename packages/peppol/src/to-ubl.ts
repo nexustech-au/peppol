@@ -71,7 +71,9 @@ import { keptCountFindings } from "./kept-counts";
 import { keptExistsFindings } from "./kept-exists";
 import {
   elementMismatch,
+  keptAttribute,
   keptUnchecked,
+  type ReachMemo,
   schemaFailures,
   secondStandardRate,
 } from "./kept-fragments";
@@ -1882,15 +1884,23 @@ function convert(
   const keptRefused = new Set<number>(secondCategories.values());
   // Those refused because the schema fails them: the validator reads nothing past that.
   const keptSchemaFailed = new Set<number>();
+  const reach: ReachMemo = new Map();
   (peppol?.unmapped ?? []).forEach((fragment, i) => {
     const pointer = `/ext/org.peppol/unmapped/${i}`;
+    if (keptAttribute(fragment) === "xml-char") {
+      keptRefused.add(i);
+      refuse("xml-char", "invalid_value", [pointer], "The value has a character XML can't hold");
+      return;
+    }
     if (elementMismatch(fragment)) {
       keptRefused.add(i);
       refuse(
         "unmapped",
         "invalid_value",
         [pointer],
-        `The kept fragment at ${fragment.path} isn't the element its path names: it would be written in the wrong place`,
+        fragment.path.includes("/@")
+          ? `The kept fragment at ${fragment.path} isn't one well-formed attribute, named as its path names`
+          : `The kept fragment at ${fragment.path} isn't the element its path names: it would be written in the wrong place`,
       );
       return;
     }
@@ -1908,7 +1918,7 @@ function convert(
       );
       return;
     }
-    const unchecked = keptUnchecked(fragment, target);
+    const unchecked = keptUnchecked(fragment, target, reach);
     if (unchecked.length === 0) return;
     keptRefused.add(i);
     refuse(
@@ -4716,18 +4726,33 @@ function convert(
   // A kept element more of which, beside what is kept or written from the
   // document's fields, than its parent's schema type allows fails the schema.
   const keptCounts: { refusal: RefusalEntry; group: string[] }[] = [];
+  // Each parent's children of each name, and the kept fragments among them, counted once.
+  const named = (el: XmlElement) => `${el.ns} ${el.local}`;
+  const counted = new Map<XmlElement, Map<string, { count: number; group: string[] }>>();
+  for (const [index, { el, parent }] of placed) {
+    let names = counted.get(parent);
+    if (names === undefined) {
+      names = new Map();
+      for (const c of parent.children) {
+        if (c.kind !== "element") continue;
+        const entry = names.get(named(c)) ?? { count: 0, group: [] };
+        entry.count++;
+        names.set(named(c), entry);
+      }
+      counted.set(parent, names);
+    }
+    names.get(named(el))?.group.push(`/ext/org.peppol/unmapped/${index}`);
+  }
   for (const [index, { el, parent }] of placed) {
     const type = elementType(parent, parent === root);
     const prefix = el.ns === NS.cac ? "cac" : el.ns === NS.cbc ? "cbc" : undefined;
     if (type === undefined || prefix === undefined) continue;
-    const count = parent.children.filter(
-      (c) => c.kind === "element" && c.ns === el.ns && c.local === el.local,
-    ).length;
-    const problems = countProblems(type, `${prefix}:${el.local}`, count);
     // The kept fragments counted with it.
-    const group = [...placed]
-      .filter(([, p]) => p.parent === parent && p.el.ns === el.ns && p.el.local === el.local)
-      .map(([i]) => `/ext/org.peppol/unmapped/${i}`);
+    // Every placed element is among its parent's children, so counted there.
+    const { count, group } = (
+      counted.get(parent) as Map<string, { count: number; group: string[] }>
+    ).get(named(el)) as { count: number; group: string[] };
+    const problems = countProblems(type, `${prefix}:${el.local}`, count);
     if (problems.length > 0)
       keptCounts.push({
         group,
@@ -5306,8 +5331,9 @@ function placeFragments(
     const at = fragment.path.lastIndexOf("/@");
     if (at !== -1) {
       const target = byPath.get(fragment.path.slice(0, at));
-      const match = /^(.+?)="([\s\S]*)"$/.exec(fragment.xml);
-      if (target === undefined || match === null) {
+      // Read as the checks read it; one that isn't a well-formed attribute is refused before this.
+      const attribute = keptAttribute(fragment);
+      if (target === undefined || typeof attribute !== "object") {
         warn(
           "W_UNMAPPED_NOT_PLACED",
           `Unmapped attribute ${fragment.path} has no place in the output`,
@@ -5315,20 +5341,10 @@ function placeFragments(
         );
         return;
       }
-      // In no namespace: one in another (Q{…} or xml:) fails the schema, refused before this.
+      // In no namespace, named as the path names it; the serializer escapes the value.
       const ns = "";
-      const local = match[1] as string;
-      let value: string;
-      try {
-        value = parseXml(`<a v="${match[2]}"/>`).attrs[0]?.value ?? "";
-      } catch {
-        warn(
-          "W_UNMAPPED_NOT_PLACED",
-          `Unmapped attribute ${fragment.path} is not well-formed`,
-          pointer,
-        );
-        return;
-      }
+      const local = fragment.path.slice(at + 2);
+      const { value } = attribute;
       target.attrs = [
         ...target.attrs.filter((a) => !(a.ns === ns && a.local === local)),
         { ns, local, value },

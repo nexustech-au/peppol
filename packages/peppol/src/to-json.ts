@@ -54,7 +54,7 @@ import {
 import { PeppolXmlError } from "./errors";
 import { gstDecimals } from "./gst-decimals";
 import { categoryFailures } from "./kept-categories";
-import { keptUnchecked, schemaFailures } from "./kept-fragments";
+import { keptUnchecked, type ReachMemo, schemaFailures } from "./kept-fragments";
 import { currencyDecimals, pintCodeLists } from "./pint-code-lists";
 import { PUBLISHED_RULES } from "./published-rules";
 import { type ConversionReport, type DerivedTerm, newReport } from "./report";
@@ -1155,6 +1155,7 @@ export function toJson(xml: string | Uint8Array, options: ToJsonOptions = {}): T
   };
   const unmapped = collectUnmapped(r, offList);
   // A kept fragment that carries what the library doesn't check is refused by toUbl.
+  const reach: ReachMemo = new Map();
   unmapped.forEach((fragment, index) => {
     const schema = schemaFailures(fragment);
     if (schema.length > 0) {
@@ -1167,7 +1168,7 @@ export function toJson(xml: string | Uint8Array, options: ToJsonOptions = {}): T
       });
       return;
     }
-    const unchecked = keptUnchecked(fragment, target);
+    const unchecked = keptUnchecked(fragment, target, reach);
     if (unchecked.length > 0)
       report.warnings.push({
         code: "W_UNMAPPED_REFUSED",
