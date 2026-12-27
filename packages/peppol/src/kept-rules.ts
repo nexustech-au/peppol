@@ -21,7 +21,8 @@ export type KeptPlace =
   | "despatch-line"
   | "registration-address"
   | "prepaid-payment"
-  | "line-tax-total";
+  | "line-tax-total"
+  | "tax-row";
 
 const N = "(?:\\[\\d+\\])?";
 
@@ -44,6 +45,7 @@ const PLACES: readonly [KeptPlace, string][] = [
   ["despatch-line", `L/cac:DespatchLineReference${N}`],
   ["prepaid-payment", `R/cac:PrepaidPayment${N}`],
   ["line-tax-total", `L/cac:TaxTotal${N}`],
+  ["tax-row", `R/cac:TaxTotal${N}/cac:TaxSubtotal${N}`],
   [
     "registration-address",
     `R/cac:AccountingSupplierParty${N}/cac:Party${N}/cac:PartyLegalEntity${N}/cac:RegistrationAddress${N}`,
@@ -189,6 +191,9 @@ const BY_PLACE: Readonly<Record<KeptPlace, readonly string[]>> = {
   // A line's tax amount counts as one in the tax currency (ibr-053): it can
   // only meet the rule, as observed with the validator.
   "line-tax-total": ["ibr-053"],
+  // A tax subtotal kept in the tax total the library writes: its amounts are
+  // in the document's currency (ibr-126, kept-checks.ts).
+  "tax-row": ["ibr-126"],
 };
 
 /**

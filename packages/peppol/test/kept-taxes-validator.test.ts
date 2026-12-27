@@ -1130,6 +1130,54 @@ describe.skipIf(!READY)(
             .filter((rule) => rule !== "unmapped"),
         ),
       ].sort();
+    // A row that fails another kept check too: an amount in another currency
+    // than the document's (ibr-126), even the tax currency, or an exemption
+    // reason on S. toUbl names what the validator fires, as toJson warns it.
+    const TAX_CURRENCY = edit(
+      PAYMENT,
+      /(<cbc:DocumentCurrencyCode>[^<]*<\/cbc:DocumentCurrencyCode>)/,
+      "$1<cbc:TaxCurrencyCode>NZD</cbc:TaxCurrencyCode>",
+    ).replace(
+      /(<\/cac:TaxTotal>)/,
+      '$1<cac:TaxTotal><cbc:TaxAmount currencyID="NZD">19.50</cbc:TaxAmount></cac:TaxTotal>',
+    );
+    test.each([
+      [
+        "its tax amount in XXX",
+        PAYMENT,
+        'TaxAmount currencyID="AUD">29',
+        'TaxAmount currencyID="XXX">29',
+      ],
+      [
+        "its taxable amount in XXX",
+        PAYMENT,
+        'TaxableAmount currencyID="AUD"',
+        'TaxableAmount currencyID="XXX"',
+      ],
+      [
+        "both in the tax currency",
+        TAX_CURRENCY,
+        /currencyID="AUD">(179\.90|29\.00)/g,
+        'currencyID="NZD">$1',
+      ],
+      [
+        "an exemption reason on S",
+        PAYMENT,
+        "<cbc:Percent>29</cbc:Percent>",
+        "<cbc:Percent>29</cbc:Percent><cbc:TaxExemptionReason>Reason</cbc:TaxExemptionReason>",
+      ],
+    ] as const)("a WET row beside the GST one, with %s", (_name, base, from, to) => {
+      const one = row("WET", "S", "29", "29.00").replace(from, to);
+      expect(one).not.toBe(row("WET", "S", "29", "29.00"));
+      const xml = edit(base, ROWS, `</cac:TaxSubtotal>${one}$1`);
+      for (const target of TARGETS) {
+        const fired = validate(xml, target).all;
+        expect({ target, warned: rules(xml, target) }).toEqual({ target, warned: fired });
+        const out = toUbl(toJson(xml, { target }).document, { target });
+        const named = out.ok ? [] : [...new Set(out.refusals.map((r) => r.rule))].sort();
+        expect({ target, named }).toEqual({ target, named: fired });
+      }
+    });
     test.each([
       ["WET, S 29%", "WET", "S", "29", "29.00"],
       ["WET, S 29%, tax 0", "WET", "S", "29", "0"],

@@ -417,6 +417,26 @@ export function keptChecks(
     }
   }
 
+  // A kept tax subtotal in the tax total the library writes, whose tax amount
+  // is in the document's currency: its amounts are in the document's currency
+  // too (ibr-126, observed at both targets; a total in another currency is
+  // exempt). That tax amount may be left out here, refused, so it isn't read.
+  // A whole tax total kept is read on its own (kept-values.ts).
+  for (const p of kept("tax-row")) {
+    if (p.el.ns !== NS.cac || p.el.local !== "TaxSubtotal") continue;
+    if (parents.get(p.el) !== cac(root, "TaxTotal")[0]) continue;
+    for (const el of [...cbc(p.el, "TaxableAmount"), ...cbc(p.el, "TaxAmount")]) {
+      const currency = attrOf(el, "currencyID");
+      if (currency !== undefined && currency !== docCurrencyText)
+        fail(
+          "ibr-126",
+          "invalid_value",
+          p.index,
+          `A kept tax subtotal's ${el.local} is in "${currency}", not the document's currency`,
+        );
+    }
+  }
+
   // A kept time is an xs:time, as the schema reads one.
   for (const p of placed)
     for (const el of subtree(p.el))
