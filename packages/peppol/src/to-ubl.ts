@@ -2358,41 +2358,43 @@ export function toUbl(
   // BHD at 1.1.4. The allowance is for each item's rounding.
   const unit = format({ units: 1n, scale: minor });
   const gstSlack = (n: number): Decimal => ({ units: BigInt(n), scale: minor });
-  // With no breakdown printed and one code with a rate above 0, that code's
-  // row's GST is the GST total, when it is within a minor unit an item (its lines,
+  // When one code with a rate above 0 has no printed row, its row's GST is
+  // the GST total less the other rows' (printed, or 0.00 for the zero
+  // categories), when that is within a minor unit an item (its lines,
   // allowances and charges) of base × rate; otherwise it is refused there.
-  // Two codes, even at one rate, would need the GST total split: each is
-  // base × rate.
+  // Two such codes, even at one rate, would need it split: each is base × rate.
   const printedTax = dec(printed.tax);
-  const taxed =
-    printedRows.length === 0
-      ? addedRows.filter(
-          (g) =>
-            !["Z", "E", "G", "O"].includes(g.code) && g.rate !== undefined && g.rate.units !== 0n,
-        )
-      : [];
+  const printedGst = printedRows.map((row) => dec(row.amount));
+  const taxed = addedRows.filter(
+    (g) => !["Z", "E", "G", "O"].includes(g.code) && g.rate !== undefined && g.rate.units !== 0n,
+  );
   const sole =
     taxed.length === 1 &&
     printedTax !== undefined &&
+    absentRows.size === 0 &&
+    printedGst.every((d) => d !== undefined) &&
     new Set((taxed[0] as RateGroup).items.map((item) => item.ref)).size === 1
       ? (taxed[0] as RateGroup)
       : undefined;
+  const soleGst =
+    sole === undefined ? undefined : subtract(printedTax as Decimal, sum(printedGst as Decimal[]));
   const soleFits =
-    sole !== undefined && within(printedTax as Decimal, rowGst(sole), gstSlack(sole.items.length));
+    sole !== undefined && within(soleGst as Decimal, rowGst(sole), gstSlack(sole.items.length));
   const rowFor = (g: RateGroup): IRow => {
     const tax = g.items[0]?.tax as ResolvedTax;
     // The base is the nets' sum, exact: each net has its currency's decimals at most.
     const row: IRow = { ...tax, id: g.ref, base: format(g.base) };
     if (g.code === "O") delete row.percent;
-    row.amount = format(g === sole && soleFits ? (printedTax as Decimal) : rowGst(g));
+    row.amount = format(g === sole && soleFits ? (soleGst as Decimal) : rowGst(g));
     return row;
   };
+  const otherRows = printedRows.map((_, k) => `/taxes/${k}/amount`);
   if (sole !== undefined && !soleFits)
     refuse(
       "ibt-117",
       "arithmetic",
-      ["/totals/tax", ...itemsAt(sole)],
-      `The GST total is ${printed.tax}, and tax code ${sole.ref} the only one with GST: its taxable amount ${format(sole.base)} × ${format(sole.rate as Decimal)}% is ${format(rowGst(sole))}, more than ${unit} an item away (${sole.items.length} ${sole.items.length === 1 ? "item" : "items"})`,
+      ["/totals/tax", ...otherRows, ...itemsAt(sole)],
+      `The GST total is ${printed.tax}${printedRows.length === 0 ? "" : `, ${format(soleGst as Decimal)} less the printed rows`}, and tax code ${sole.ref} the only one with GST and no printed row: its taxable amount ${format(sole.base)} × ${format(sole.rate as Decimal)}% is ${format(rowGst(sole))}, more than ${unit} an item away (${sole.items.length} ${sole.items.length === 1 ? "item" : "items"})`,
     );
   // Z, E and G rows have a rate of 0 when their code gives none, as their
   // items do: PINT A-NZ requires a row's rate (aligned-ibrp-048-aunz).
@@ -2429,9 +2431,9 @@ export function toUbl(
         ? {
             ibt: "ibt-117",
             value: taxes[k]?.amount as string,
-            reason: `No breakdown printed, and the only code with GST: the GST total, within ${unit} an item of its taxable amount × its rate${percentOf(g)}`,
+            reason: `The only code with GST and no printed row: the GST total${printedRows.length === 0 ? "" : " less the printed rows"}, within ${unit} an item of its taxable amount × its rate${percentOf(g)}`,
             pointer: `/taxes/${k}/amount`,
-            from: ["/totals/tax"],
+            from: ["/totals/tax", ...otherRows],
           }
         : {
             ibt: "ibt-117",
@@ -2455,7 +2457,7 @@ export function toUbl(
       "ibt-117",
       "arithmetic",
       itemsAt(g),
-      `The tax breakdown row${percentOf(g)} added from its items: its GST is ${format(rowGst)}, ${g === sole ? "the GST total" : "its taxable amount × its rate"}; the GST of its items, less allowances and plus charges, sums to ${format(g.gst)}, more than ${unit} an item away (${g.items.length} ${g.items.length === 1 ? "item" : "items"})`,
+      `The tax breakdown row${percentOf(g)} added from its items: its GST is ${format(rowGst)}, ${g !== sole ? "its taxable amount × its rate" : printedRows.length === 0 ? "the GST total" : "the GST total less the printed rows"}; the GST of its items, less allowances and plus charges, sums to ${format(g.gst)}, more than ${unit} an item away (${g.items.length} ${g.items.length === 1 ? "item" : "items"})`,
     );
   });
   // A rate's printed rows, together, are its items' sums: their bases and

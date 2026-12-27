@@ -672,7 +672,7 @@ describe("refusals: every reason at once, no partial output", () => {
     ).toEqual(["ibt-152:arithmetic"]);
   });
 
-  test("no breakdown printed and one code with GST: its row's GST is the GST total", () => {
+  test("one code with GST and no printed row: its row's GST is the GST total less the other rows", () => {
     const sums = (out: ToUblResult) =>
       out.report.derived
         .filter((x) => x.ibt === "ibt-117")
@@ -698,7 +698,7 @@ describe("refusals: every reason at once, no partial output", () => {
     );
     expect(rowsOf(printed)).toEqual(["S 356.10/35.63"]);
     expect(printed.report.derived.find((x) => x.ibt === "ibt-117")?.reason).toBe(
-      "No breakdown printed, and the only code with GST: the GST total, within 0.01 an item of its taxable amount × its rate at 10%",
+      "The only code with GST and no printed row: the GST total, within 0.01 an item of its taxable amount × its rate at 10%",
     );
     // A credit: −100.05 × 10% is −10.005, −10.01 an item; the row's −20.01.
     expect(
@@ -727,7 +727,7 @@ describe("refusals: every reason at once, no partial output", () => {
       ["ibt-117", "arithmetic", ["/totals/tax", "/lines/0", "/lines/1"]],
     ]);
     expect(off.refusals[0]?.message).toBe(
-      "The GST total is 0.05, and tax code S10 the only one with GST: its taxable amount 0.10 × 10% is 0.01, more than 0.01 an item away (2 items)",
+      "The GST total is 0.05, and tax code S10 the only one with GST and no printed row: its taxable amount 0.10 × 10% is 0.01, more than 0.01 an item away (2 items)",
     );
     expect(
       rules(
@@ -760,13 +760,63 @@ describe("refusals: every reason at once, no partial output", () => {
     expect(rules(refused(two("S10b", "0.02")))).toEqual(["ibr-co-14:arithmetic"]);
     expect(rowsOf(ok(two("S10b", "0.01")))).toEqual(["S 0.10/0.01"]);
     expect(rowsOf(ok(two("S15", "0.02")))).toEqual(["S 0.05/0.01", "S 0.05/0.01"]);
-    // A printed breakdown: unchanged.
+    // A printed row for that code: unchanged, its GST is its own.
     expect(
       rules(
         refused(
           figuresDoc([{ net: "0.05" }, { net: "0.05" }], T("0.10", "0.02", "0.12"), (d) => {
             d.taxes = [{ code: "S10", base: "0.10", amount: "0.01" }];
           }),
+        ),
+      ),
+    ).toEqual(["ibr-co-14:arithmetic"]);
+    // Other rows printed, and that code's not: the GST total less them.
+    const zPrinted = ok(
+      figuresDoc(
+        [{ net: "0.05" }, { net: "0.05" }, { net: "5.00", code: "Z" }],
+        T("5.10", "0.02", "5.12"),
+        (d) => {
+          d.taxes = [{ code: "Z", base: "5.00", amount: "0.00" }];
+        },
+      ),
+    );
+    expect(rowsOf(zPrinted)).toEqual(["Z 5.00/0.00", "S 0.10/0.02"]);
+    expect(zPrinted.report.derived.find((x) => x.pointer === "/taxes/1/amount")).toEqual({
+      ibt: "ibt-117",
+      value: "0.02",
+      reason:
+        "The only code with GST and no printed row: the GST total less the printed rows, within 0.01 an item of its taxable amount × its rate at 10%",
+      pointer: "/taxes/1/amount",
+      from: ["/totals/tax", "/taxes/0/amount"],
+    });
+    // A printed S15 row, and S10's missing: 0.17 less 0.15 is S10's 0.02.
+    const s15 = (tax: string) =>
+      figuresDoc(
+        [{ net: "0.05" }, { net: "0.05" }, { net: "1.00", code: "S15" }],
+        T("1.10", tax, (1.1 + Number(tax)).toFixed(2)),
+        (d) => {
+          d.taxes = [{ code: "S15", base: "1.00", amount: "0.15" }];
+        },
+      );
+    expect(rowsOf(ok(s15("0.17")))).toEqual(["S 1.00/0.15", "S 0.10/0.02"]);
+    const s15Off = refused(s15("0.20"));
+    expect(refusalsOf(s15Off)).toEqual([
+      ["ibt-117", "arithmetic", ["/totals/tax", "/taxes/0/amount", "/lines/0", "/lines/1"]],
+    ]);
+    expect(s15Off.refusals[0]?.message).toBe(
+      "The GST total is 0.20, 0.05 less the printed rows, and tax code S10 the only one with GST and no printed row: its taxable amount 0.10 × 10% is 0.01, more than 0.01 an item away (2 items)",
+    );
+    // Two codes with GST and no printed row: each is base × rate.
+    expect(
+      rules(
+        refused(
+          figuresDoc(
+            [{ net: "0.05" }, { net: "0.05", code: "S15" }, { net: "1.00", code: "Z" }],
+            T("1.10", "0.03", "1.13"),
+            (d) => {
+              d.taxes = [{ code: "Z", base: "1.00", amount: "0.00" }];
+            },
+          ),
         ),
       ),
     ).toEqual(["ibr-co-14:arithmetic"]);
