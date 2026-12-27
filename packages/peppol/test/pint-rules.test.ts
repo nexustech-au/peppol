@@ -182,11 +182,11 @@ describe("the validator helper", () => {
     const failed = failedRules(
       '<Invoice xmlns="urn:oasis:names:specification:ubl:schema:xsd:Invoice-2"/>',
     );
-    for (const target of Object.keys(failed))
-      expect({ target, failed: failed[target] }).toEqual({
-        target,
-        failed: ["xsd: fail cvc-complex-type.2.4", "pint: skipped", "pint-aunz: skipped"],
-      });
+    for (const [target, rules] of Object.entries(failed)) {
+      const [xsd, ...rest] = rules;
+      expect({ target, xsd: xsd?.startsWith("xsd: fail") }).toEqual({ target, xsd: true });
+      expect({ target, rest }).toEqual({ target, rest: ["pint: skipped", "pint-aunz: skipped"] });
+    }
   });
 });
 

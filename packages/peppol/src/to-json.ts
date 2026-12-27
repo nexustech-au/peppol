@@ -62,7 +62,7 @@ import { bookkeeScheme, identifierRule } from "./schemes";
 import { CUSTOMIZATION_ID, DEFAULT_TARGET, isTarget, type Target } from "./targets";
 import { isUuidv7 } from "./uuid";
 import { parseXml, type XmlLimits } from "./xml/parse";
-import { NS, stepName, textOf, type XmlElement } from "./xml/tree";
+import { NS, stepName, textOf, type XmlElement, xmlTrim } from "./xml/tree";
 import { canonicalXml, escapeAttribute } from "./xml/write";
 
 const TEN: Decimal = { units: 10n, scale: 0 };
@@ -1363,11 +1363,6 @@ interface RawTax {
 }
 
 type Warn = (code: string, detail: string, pointer?: string, rule?: string) => void;
-
-/** Outer XML whitespace (space, tab, CR, LF) trimmed, as the validator's normalize-space does at the ends. */
-function xmlTrim(text: string): string {
-  return text.replace(/^[ \t\n\r]+|[ \t\n\r]+$/g, "");
-}
 
 /** Whether a TaxScheme ID is GST as PINT A-NZ reads it: outer XML whitespace and case aside. */
 function isGstScheme(text: string): boolean {

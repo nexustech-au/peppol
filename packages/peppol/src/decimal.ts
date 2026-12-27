@@ -6,6 +6,8 @@
  * larger scale of their inputs; rounding is half-up (away from zero on a tie).
  */
 
+import { xmlTrim } from "./xml/tree";
+
 /** A decimal as an integer number of units and a scale. */
 export interface Decimal {
   units: bigint;
@@ -45,7 +47,7 @@ export function plainDecimal(value: string): string {
  * the schema reads one. Returns `null` when it isn't one.
  */
 export function parseDecimal(value: string): Decimal | null {
-  const text = value.replace(/^[ \t\n\r]+|[ \t\n\r]+$/g, "");
+  const text = xmlTrim(value);
   if (!XS_DECIMAL_PATTERN.test(text)) return null;
   const negative = text.startsWith("-");
   const unsigned = text.replace(/^[+-]/, "");

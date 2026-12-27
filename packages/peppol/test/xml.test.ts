@@ -4,10 +4,21 @@
  *
  */
 import { describe, expect, test } from "bun:test";
+import { readFileSync } from "node:fs";
 import { PeppolXmlError } from "../src/errors";
 import { parseXml } from "../src/xml/parse";
-import { attr, childElements, element, NS, parseStepName, stepName, textOf } from "../src/xml/tree";
+import {
+  attr,
+  childElements,
+  element,
+  NS,
+  parseStepName,
+  stepName,
+  textOf,
+  xmlTrim,
+} from "../src/xml/tree";
 import { canonicalXml, escapeAttribute, escapeText, isXmlSafe, writeXml } from "../src/xml/write";
+import { toJson, VECTORS } from "./helpers";
 
 function code(fn: () => unknown): string {
   try {
@@ -228,5 +239,25 @@ describe("path steps", () => {
       expect(parseStepName(step, NS.invoice)).toEqual({ ns, local });
     }
     expect(parseStepName("zz:Q", NS.invoice)).toEqual({ ns: "", local: "Q" });
+  });
+});
+
+describe("xmlTrim", () => {
+  test("trims outer XML whitespace in linear time, a long run inside the value included", () => {
+    expect(xmlTrim(" \t\r\nA \u00a0B\n\r\t ")).toBe("A \u00a0B");
+    expect(xmlTrim(" \t\r\n")).toBe("");
+    const value = `A${" ".repeat(100_000)}UD`;
+    let start = performance.now();
+    expect(xmlTrim(` ${value}\n`)).toBe(value);
+    expect(performance.now() - start).toBeLessThan(100);
+    // The same value through toJson, as a received invoice's currency code.
+    const xml = readFileSync(
+      new URL("converter/out/allowances-charges.xml", VECTORS),
+      "utf8",
+    ).replace("<cbc:DocumentCurrencyCode>AUD<", `<cbc:DocumentCurrencyCode>${value}<`);
+    expect(xml).toContain(value);
+    start = performance.now();
+    toJson(xml);
+    expect(performance.now() - start).toBeLessThan(1000);
   });
 });

@@ -20,6 +20,7 @@ import {
   ZERO,
 } from "./decimal";
 import type { LineAllowanceCharge, TaxCode, Totals } from "./document";
+import { xmlTrim } from "./xml/tree";
 
 /**
  * The parts of a document the totals formulas read; any total may be absent.
@@ -82,7 +83,7 @@ export function categoryCode(tax: Partial<ResolvedTax> | undefined): string | un
   if (tax === undefined) return undefined;
   // A PINT category is read as the validator reads it: outer XML whitespace aside.
   if (tax.rate === "other" || tax.rate === undefined)
-    return tax.code?.replace(/^[ \t\n\r]+|[ \t\n\r]+$/g, "") || undefined;
+    return (tax.code === undefined ? undefined : xmlTrim(tax.code)) || undefined;
   return Object.hasOwn(TAX_CATEGORY_BY_RATE, tax.rate)
     ? TAX_CATEGORY_BY_RATE[tax.rate as TaxRate]
     : undefined;

@@ -3636,7 +3636,7 @@ function convert(
       const kind = abn ? "ABN" : nzbn ? "NZBN" : "GLN";
       // PINT tests the value with normalize-space(), which trims only XML
       // whitespace (space, tab, CR, LF): those pass, and nothing else does.
-      if (valid && digits === id.value.replace(/^[ \t\r\n]+|[ \t\r\n]+$/g, "")) continue;
+      if (valid && digits === xmlTrim(id.value)) continue;
       refuse(
         abn ? "ibr-120" : "ibr-068",
         "invalid_value",

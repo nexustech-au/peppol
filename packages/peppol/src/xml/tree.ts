@@ -37,7 +37,18 @@ export type XmlNode = XmlElement | XmlText;
 
 /** A string with outer XML whitespace (space, tab, CR, LF) trimmed, as XPath's normalize-space does at the ends. */
 export function xmlTrim(value: string): string {
-  return value.replace(/^[ \t\n\r]+|[ \t\n\r]+$/g, "");
+  // Index scans from each end: a regex with a `[ \t\n\r]+$` alternative
+  // backtracks over every whitespace run inside the value, which is quadratic.
+  let start = 0;
+  let end = value.length;
+  while (start < end && isXmlSpace(value.charCodeAt(start))) start++;
+  while (end > start && isXmlSpace(value.charCodeAt(end - 1))) end--;
+  return start === 0 && end === value.length ? value : value.slice(start, end);
+}
+
+/** Space, tab, LF or CR. */
+function isXmlSpace(code: number): boolean {
+  return code === 0x20 || code === 0x09 || code === 0x0a || code === 0x0d;
 }
 
 /** The element's children named `local` in `ns`. */

@@ -11,13 +11,13 @@ import {
   UBL_KIND_DEFINITIONS,
   UBL_MODELS,
 } from "./ubl-schema";
-import { NS, textOf, type XmlElement } from "./xml/tree";
+import { NS, textOf, type XmlElement, xmlTrim } from "./xml/tree";
 
 const own = <T>(table: Readonly<Record<string, T>>, key: string): T | undefined =>
   Object.hasOwn(table, key) ? table[key] : undefined;
 
 /** XML whitespace collapsed away at the ends, as XML Schema does before reading these types. */
-const collapse = (value: string) => value.replace(/^[ \t\n\r]+|[ \t\n\r]+$/g, "");
+const collapse = xmlTrim;
 
 const DAYS = [31, 29, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
 const ZONE = "(?:Z|[+-](?:(?:0\\d|1[0-3]):[0-5]\\d|14:00))";
