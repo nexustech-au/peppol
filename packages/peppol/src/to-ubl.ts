@@ -66,6 +66,7 @@ import { KEPT_READS, keptChecks } from "./kept-checks";
 import { keptCountFindings } from "./kept-counts";
 import { keptExistsFindings } from "./kept-exists";
 import { type Carried, elementMismatch, schemaFailures, uncheckedKind } from "./kept-fragments";
+import { keptValueFindings } from "./kept-values";
 import { isNzbnEndpoint, SCHEME_ABN, SCHEME_GLN } from "./participant";
 import { currencyDecimals, pintCodeLists } from "./pint-code-lists";
 import {
@@ -4384,14 +4385,21 @@ export function toUbl(
   for (const f of [
     ...keptCountFindings(root, placed, target),
     ...keptExistsFindings(root, placed, target),
-  ])
-    placedNotGst.push({
-      rule: f.rule,
-      reason: "invalid_value",
-      kind: "structural",
-      pointers: f.indexes.map((i) => `/ext/org.peppol/unmapped/${i}`),
-      message: f.message,
-    });
+    ...keptValueFindings(root, placed, fragments, target),
+  ]) {
+    const pointers = f.indexes.map((i) => `/ext/org.peppol/unmapped/${i}`);
+    // One rule found at a place's check too is named once, at every fragment.
+    const same = placedNotGst.find((r) => r.rule === f.rule && r.kind === "structural");
+    if (same === undefined)
+      placedNotGst.push({
+        rule: f.rule,
+        reason: "invalid_value",
+        kind: "structural",
+        pointers,
+        message: f.message,
+      });
+    else for (const p of pointers) if (!same.pointers.includes(p)) same.pointers.push(p);
+  }
   // A kept fragment that fails the schema is named alone among the kept refusals.
   const keptSchema = placedNotGst.filter((r) => r.rule === "unmapped");
   if (keptSchema.length > 0) placedNotGst.splice(0, placedNotGst.length, ...keptSchema);

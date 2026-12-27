@@ -15,6 +15,7 @@
 
 import { COUNTED_RULES } from "./kept-counts";
 import { EXISTS_RULE_IDS } from "./kept-exists";
+import { valueRulesAt } from "./kept-values";
 import { PUBLISHED_RULES } from "./published-rules";
 import type { Target } from "./targets";
 import { parseXml } from "./xml/parse";
@@ -681,6 +682,10 @@ export function uncheckedRules(
   evaluated: ReadonlySet<string>,
 ): string[] {
   return keptRules(fragment, target).filter(
-    (id) => !evaluated.has(id) && !COUNTED_RULES.has(id) && !EXISTS_RULE_IDS.has(id),
+    (id) =>
+      !evaluated.has(id) &&
+      !COUNTED_RULES.has(id) &&
+      !EXISTS_RULE_IDS.has(id) &&
+      !valueRulesAt(fragment.path).has(id),
   );
 }

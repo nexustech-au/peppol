@@ -179,6 +179,18 @@ describe("the existence rules, on the written document", () => {
     expect(refusedRules(xml).map(([rule]) => rule)).toContain("ibr-sr-57");
   });
 
+  test("at 1.1.4 a tax representative's scheme with no company identifier isn't ibr-sr-57's", () => {
+    const root = parseXml(
+      `<Invoice xmlns="urn:oasis:names:specification:ubl:schema:xsd:Invoice-2" ${NS}><cac:TaxRepresentativeParty><cac:PartyTaxScheme><cac:TaxScheme><cbc:ID>GST</cbc:ID></cac:TaxScheme></cac:PartyTaxScheme></cac:TaxRepresentativeParty></Invoice>`,
+    );
+    const party = root.children.find((c) => c.kind === "element") as XmlElement;
+    const kept = new Map([[0, { el: party }]]);
+    expect(keptExistsFindings(root, kept, T114)).toEqual([]);
+    expect(keptExistsFindings(root, kept, "pint-aunz@1.1.3").map((f) => f.rule)).toEqual([
+      "ibr-sr-57",
+    ]);
+  });
+
   test("an invoicing period kept with only a description fails ibr-co-19; with a code it passes", () => {
     const found = keptExistsFindings(
       parseXml(

@@ -14,7 +14,7 @@ const BASE = "https://docs.peppol.eu/poac/aunz/pint-aunz/trn-invoice/rule/";
 const SETS = ["PINT-UBL-validation-preprocessed", "PINT-jurisdiction-aligned-rules"];
 
 async function page(url: string): Promise<string> {
-  const response = await fetch(url, { headers: { "User-Agent": "Mozilla/5.0" } });
+  const response = await fetch(url, { headers: { "User-Agent": "au-einvoice-rules-generator" } });
   if (!response.ok) throw new Error(`${url}: ${response.status}`);
   return response.text();
 }
