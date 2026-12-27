@@ -117,6 +117,19 @@ const optionsOf = (target: string) => ({ target }) as ToUblOptions;
 /** A kept fragment refused as a kind the library doesn't check. */
 const UNMAPPED: Finding[] = [["unmapped", "invalid_value", ["/ext/org.peppol/unmapped/0"]]];
 
+/**
+ * A kept tax total with a breakdown leaves the category rows unchecked: it
+ * is refused under `unmapped`, at both targets, and the O rules aren't
+ * read on it.
+ */
+function expectUnchecked(build: (twin: boolean) => BookkeeDocument) {
+  for (const target of TARGETS) {
+    const found = refusalsAt(build(false), target);
+    expect({ target, found }).toEqual({ target, found: expect.arrayContaining(UNMAPPED) });
+    expect(found.filter(([rule]) => O_RULES.test(rule))).toEqual([]);
+  }
+}
+
 function refusalsAt(d: BookkeeDocument, target: string): Finding[] {
   const r = toUbl(d, optionsOf(target));
   if (r.ok) throw new Error("expected a refusal");
@@ -259,34 +272,27 @@ describe("O mixed with another category is refused under the rules the validator
     );
   });
 
-  test("a kept TaxTotal holding an O subtotal, on a document at 10%: o-11 and o-12", () => {
-    expectRefused(
-      (twin) =>
-        keep(invoice([S10], [line("100.00")], totalsOf("100.00", "10.00", { lines: "100.00" })), {
-          path: "/Invoice/cac:TaxTotal[2]",
-          xml: taxTotal(twin, "0.00"),
-        }),
-      [
-        ["aligned-ibrp-o-11-aunz", "invalid_value", ["/ext/org.peppol/unmapped/0", "/lines/0/tax"]],
-        ["aligned-ibrp-o-12-aunz", "invalid_value", ["/ext/org.peppol/unmapped/0", "/lines/0/tax"]],
-      ],
+  test("a kept TaxTotal holding an O subtotal, on a document at 10%: refused, its rows unchecked", () => {
+    expectUnchecked((twin) =>
+      keep(invoice([S10], [line("100.00")], totalsOf("100.00", "10.00", { lines: "100.00" })), {
+        path: "/Invoice/cac:TaxTotal[2]",
+        xml: taxTotal(twin, "0.00"),
+      }),
     );
   });
 
-  test("a printed O row and a kept TaxTotal with another O subtotal: o-01", () => {
-    expectRefused(
-      (twin) =>
-        keep(
-          invoice(
-            [outOf(twin)],
-            [line("50.00", nil("O"))],
-            totalsOf("50.00", "0.00", { lines: "50.00" }),
-            [],
-            [{ code: "O", base: "50.00", amount: "0.00" }],
-          ),
-          { path: "/Invoice/cac:TaxTotal[2]", xml: taxTotal(twin, "50.00") },
+  test("a printed O row and a kept TaxTotal with another O subtotal: refused, its rows unchecked", () => {
+    expectUnchecked((twin) =>
+      keep(
+        invoice(
+          [outOf(twin)],
+          [line("50.00", nil("O"))],
+          totalsOf("50.00", "0.00", { lines: "50.00" }),
+          [],
+          [{ code: "O", base: "50.00", amount: "0.00" }],
         ),
-      [["aligned-ibrp-o-01-aunz", "invalid_value", ["/taxes/0", "/ext/org.peppol/unmapped/0"]]],
+        { path: "/Invoice/cac:TaxTotal[2]", xml: taxTotal(twin, "50.00") },
+      ),
     );
   });
 });
@@ -320,12 +326,14 @@ describe("O on its own, and kept fragments that are never written, are written a
     test(`O fragments that are never placed don't count, ${target}`, () => {
       const valid = () =>
         invoice([S10], [line("100.00")], totalsOf("100.00", "10.00", { lines: "100.00" }));
-      // A tax total kept at the other root has no place here.
-      const r = writtenAt(
-        keep(valid(), { path: "/CreditNote/cac:TaxTotal[2]", xml: taxTotal(false, "0.00") }),
-        target,
-      );
-      expect(r.report.warnings.map((w) => w.code)).toContain("W_UNMAPPED_NOT_PLACED");
+      // A tax total kept at the other root has no place here, and is refused
+      // as one with a breakdown anywhere: placed or not.
+      expect(
+        refusalsAt(
+          keep(valid(), { path: "/CreditNote/cac:TaxTotal[2]", xml: taxTotal(false, "0.00") }),
+          target,
+        ),
+      ).toEqual(UNMAPPED);
       // A subtotal or line tax total kept anywhere isn't a kind the library
       // checks: refused, placed or not.
       for (const [path, xml] of [
@@ -357,9 +365,8 @@ describe("O on its own, and kept fragments that are never written, are written a
     const read = toJson(xml).document;
     const unmapped = read.ext?.["org.peppol"]?.unmapped ?? [];
     expect(unmapped.map((f) => f.path)).toContain("/Invoice/cac:TaxTotal[2]");
-    expect(refusalsAt(read, "pint-aunz@1.1.4").map(([rule]) => rule)).toEqual(
-      expect.arrayContaining(["aligned-ibrp-o-11-aunz", "aligned-ibrp-o-12-aunz"]),
-    );
+    // Its breakdown leaves the category rows unchecked.
+    expect(refusalsAt(read, "pint-aunz@1.1.4").map(([rule]) => rule)).toContain("unmapped");
   });
 });
 
@@ -383,13 +390,12 @@ describe("kept fragments are read where they are placed", () => {
           target,
         ),
       ).toEqual(UNMAPPED);
-    expectRefused(
-      (twin) => keep(atTen(), { path: "/Invoice/cac:TaxTotal", xml: taxTotal(twin, "0.00") }),
-      both,
+    expectUnchecked((twin) =>
+      keep(atTen(), { path: "/Invoice/cac:TaxTotal", xml: taxTotal(twin, "0.00") }),
     );
   });
 
-  test("a second tax total with a breakdown and no O: aligned-ibrp-021", () => {
+  test("a second tax total with a breakdown and no O: refused, its rows unchecked", () => {
     const sTotal = taxTotal(true, "0.00").replace(
       /<cbc:ID>E<\/cbc:ID><cbc:Percent>0<\/cbc:Percent>/,
       "<cbc:ID>Z</cbc:ID><cbc:Percent>0</cbc:Percent>",
@@ -402,7 +408,8 @@ describe("kept fragments are read where they are placed", () => {
         ) as unknown[],
       ).toEqual(
         [
-          ["aligned-ibrp-021", "invalid_value", ["/ext/org.peppol/unmapped/0"]],
+          // aligned-ibrp-021 is read on it too, and named in the kept pass's place.
+          ["unmapped", "invalid_value", ["/ext/org.peppol/unmapped/0"]],
           // At 1.1.4 it is a second total in the document's currency, too.
           ["ibr-sr-65", "invalid_value", ["/ext/org.peppol/unmapped/0"]],
         ].slice(0, target === "pint-aunz@1.1.4" ? 2 : 1),
@@ -467,10 +474,8 @@ describe("kept fragments are read where they are placed", () => {
     const path = "/Invoice/cac:InvoiceLine[1]/cac:AllowanceCharge[1]/cac:TaxCategory";
     const xml = category(false).replace("<cac:TaxCategory>", `<cac:TaxCategory ${NS_DECL}>`);
     for (const target of TARGETS) {
-      // A GST category there isn't a kind the library checks (`unmapped`), and it reads
-      // the category rules on it: o-01, as the validator fires below.
+      // The category rules are read on it there: o-01, as the validator fires below.
       expect(refusalsAt(keep(withAllowance(), { path, xml }), target)).toEqual([
-        ...UNMAPPED,
         ["aligned-ibrp-o-01-aunz", "invalid_value", ["/ext/org.peppol/unmapped/0"]],
       ]);
       if (!READY) continue;

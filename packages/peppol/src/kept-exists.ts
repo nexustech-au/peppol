@@ -6,9 +6,9 @@
 // PINT A-NZ 1.1.3 invoice rules), and was observed with the validator on
 // PINT A-NZ 1.1.3 and 1.1.4 (artefacts as of December 2026) in a passing
 // document changed to fail it: each fires at both. At 1.1.4 an empty
-// invoicing period fails ibr-079 first, and a tax representative's tax
-// scheme with no company identifier fails aligned-ibr-006-aunz, not
-// ibr-sr-57. No rule text
+// invoicing period fails ibr-079, not ibr-co-19 (at 1.1.3 ibr-co-19 alone),
+// and a tax representative's tax scheme with no company identifier fails
+// aligned-ibr-006-aunz, not ibr-sr-57. No rule text
 // is taken from the validation artefacts, and no publisher XPath is run.
 
 import type { Target } from "./targets";
@@ -23,6 +23,8 @@ interface ExistsRule {
   what: string;
   /** At 1.1.4, not tested inside this cac element. */
   outside114?: string;
+  /** At 1.1.4, not tested where the element is empty: ibr-079 fires there instead. */
+  notEmpty114?: true;
 }
 
 const EXISTS_RULES: readonly ExistsRule[] = [
@@ -31,6 +33,7 @@ const EXISTS_RULES: readonly ExistsRule[] = [
     at: "InvoicePeriod",
     needs: [["StartDate", "EndDate", "DescriptionCode"]],
     what: "An invoicing period (ibg-14) has no start date, end date or description code",
+    notEmpty114: true,
   },
   {
     id: "ibr-sr-57",
@@ -84,6 +87,7 @@ export function keptExistsFindings(
       for (const rule of EXISTS_RULES) {
         if (el.local !== rule.at) continue;
         if (v114 && rule.outside114 !== undefined && within.has(rule.outside114)) continue;
+        if (v114 && rule.notEmpty114 && !el.children.some((c) => c.kind === "element")) continue;
         const indexes = here === undefined ? keptIn(el) : [here];
         if (indexes.length === 0) continue;
         const has = (name: string) =>

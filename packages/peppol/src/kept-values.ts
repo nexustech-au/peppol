@@ -1,15 +1,17 @@
 // PINT A-NZ rules on the form of an amount or a date, evaluated on the
 // written document at each amount or date in a kept fragment, wherever the
-// fragment is placed, and the rule that a tax point date and an invoicing
-// period description code are not both given.
+// fragment is placed, a quantity's unit code (ibr-cl-23), and the rule that
+// a tax point date and an invoicing period description code are not both
+// given.
 //
 // Each is written by hand from the rule's published page (docs.peppol.eu,
 // PINT A-NZ 1.1.3 invoice rules), and was observed with the validator on
 // PINT A-NZ 1.1.3 and 1.1.4 (artefacts as of December 2026) in a passing
 // document changed to fail it, at payment terms, a prepaid payment, a
 // withholding tax total, a tax total's rounding amount, a line's tax total,
-// an item price extension, a tax point date and an order reference's issue
-// date: each fires at both. At 1.1.4 an amount may have as many decimals as
+// an item price extension, a tax point date, an order reference's issue
+// date and a base quantity's unit code: each fires at both. ibr-cl-23 reads
+// the code with spaces normalised, and not at all where none is given. At 1.1.4 an amount may have as many decimals as
 // its currency's minor unit (currencyDecimals), a paid amount and a per-unit
 // tax amount are read for their currency too, and a payment's received date
 // and an instalment's due date for their form: observed to fire at 1.1.4
@@ -20,6 +22,7 @@
 // currency, are read where they are placed (kept-checks.ts), so those rules
 // here leave them out.
 
+import { isTime } from "./kept-checks";
 import { keptPlace } from "./kept-rules";
 import { currencyDecimals, pintCodeLists } from "./pint-code-lists";
 import type { Target } from "./targets";
@@ -66,8 +69,13 @@ const DATES = new Set([
   "ActualDeliveryDate",
 ]);
 
+/** The quantities ibr-cl-23 reads the unit code of. */
+const QUANTITIES = new Set(["InvoicedQuantity", "BaseQuantity", "CreditedQuantity"]);
+
 /** The rules evaluated here. */
 export const VALUE_RULE_IDS: ReadonlySet<string> = new Set([
+  "ibr-119",
+  "ibr-cl-23",
   "aligned-ibrp-005",
   "ibr-cl-03",
   "ibr-126",
@@ -81,12 +89,17 @@ export const VALUE_RULE_IDS: ReadonlySet<string> = new Set([
  * price discount's currency. The rules left here for each.
  */
 const READ_THERE: Readonly<Record<string, ReadonlySet<string>>> = {
-  "tax-total": new Set(["ibr-126", "ibr-073", "aligned-ibrp-006"]),
-  "price-discount": new Set(["ibr-073", "aligned-ibrp-006"]),
+  "tax-total": new Set(["ibr-126", "ibr-073", "aligned-ibrp-006", "ibr-cl-23", "ibr-119"]),
+  "price-discount": new Set(["ibr-073", "aligned-ibrp-006", "ibr-cl-23", "ibr-119"]),
 };
 
-/** The rules evaluated here on a kept fragment at `path`. */
+/**
+ * The rules evaluated here on a kept fragment at `path`. None on a kept
+ * attribute: it is set on an element the library writes, and read only
+ * where its element is kept.
+ */
 export function valueRulesAt(path: string): ReadonlySet<string> {
+  if (path.includes("/@")) return new Set();
   return READ_THERE[keptPlace(path) ?? ""] ?? VALUE_RULE_IDS;
 }
 
@@ -202,6 +215,21 @@ export function keptValueFindings(
             `A kept ${el.local} is in "${currency}", not the document's currency`,
           );
       }
+    }
+    // A time, as xs:time reads one: the schema reads it so first (xsd.ts),
+    // so one that fails here is refused under `unmapped` before this.
+    if (el.ns === NS.cbc && el.local.endsWith("Time") && !isTime(stringValue(el)))
+      fail("ibr-119", index, `A kept ${el.local}, "${stringValue(el)}", isn't a time`);
+    // A quantity's unit code, where one is given, on the UN/ECE list.
+    const unit = attrOf(el, "unitCode");
+    if (el.ns === NS.cbc && QUANTITIES.has(el.local) && unit !== undefined) {
+      const code = normalizeSpace(unit);
+      if (code.includes(" ") || !lists.unit.has(code))
+        fail(
+          "ibr-cl-23",
+          index,
+          `A kept ${el.local}'s unit code, "${unit}", isn't a UN/ECE Recommendation 20 or 21 code`,
+        );
     }
     if (el.ns === NS.cbc && (DATES.has(el.local) || (v114 && DATES_114.has(el.local)))) {
       const text = textOf(el);

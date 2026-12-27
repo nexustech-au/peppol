@@ -144,8 +144,9 @@ describe("toJson maps the document", () => {
     expect(withDue.document.ext?.["org.peppol"]?.unmapped?.map((u) => u.path)).toEqual([
       "/CreditNote/cac:PaymentMeans[2]/cbc:PaymentDueDate[1]",
     ]);
-    // A kept date the library doesn't check is refused on the way back out.
-    expect(unmappedRefusals(withDue.document)).toEqual([["/ext/org.peppol/unmapped/0"]]);
+    // A kept date is read for its form where it is placed (ibr-073), and written.
+    const back = toUbl(withDue.document, { target: "pint-aunz@1.1.4" }) as ToUblResult;
+    expect(back.xml).toContain("<cbc:PaymentDueDate>2027-01-19</cbc:PaymentDueDate>");
   });
 
   test("a credit note's project is its AdditionalDocumentReference with type code 50", () => {
@@ -717,8 +718,8 @@ describe("toJson maps the document", () => {
     const terms = (note: string) =>
       edit(
         INVOICE,
-        "</cac:PaymentMeans>",
-        `</cac:PaymentMeans><cac:PaymentTerms><cbc:Note>${note}</cbc:Note></cac:PaymentTerms>`,
+        "<cbc:Note>30 days from invoice date</cbc:Note>",
+        `<cbc:Note>${note}</cbc:Note>`,
       );
     for (const note of ["n/a", "N/A", "Net 30"]) {
       const { document, report } = toJson(terms(note));

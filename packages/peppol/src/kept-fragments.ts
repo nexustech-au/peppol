@@ -15,6 +15,7 @@
 
 import { COUNTED_RULES } from "./kept-counts";
 import { EXISTS_RULE_IDS } from "./kept-exists";
+import { keptEvaluated } from "./kept-rules";
 import { valueRulesAt } from "./kept-values";
 import { PUBLISHED_RULES } from "./published-rules";
 import type { Target } from "./targets";
@@ -27,137 +28,6 @@ export interface KeptFragment {
   path: string;
   xml: string;
 }
-
-/** What a kept fragment carries that the library can't vouch for unchecked. */
-export type Carried = "category" | "scheme" | "percent" | "amount" | "date" | "code";
-
-/** The kinds of kept fragment the library checks, each by where it is placed and what it is. */
-export type KeptKind =
-  | "tax-total"
-  | "tax-currency"
-  | "base-quantity"
-  | "period-code"
-  | "classification"
-  | "line-reference"
-  | "payee"
-  | "tax-representative"
-  | "document-reference"
-  | "price-discount";
-
-const N = "(?:\\[\\d+\\])?";
-
-/**
- * Each kind: the path of the parent it is placed under (with the document's
- * root as R and its line as L), the element it is, and the elements it may
- * hold. One holding anything else that carries a value isn't that kind.
- */
-const KEPT_KINDS: readonly {
-  kind: KeptKind;
-  parent: string;
-  element: string;
-  holds: readonly string[];
-}[] = [
-  {
-    kind: "tax-total",
-    parent: "/R",
-    element: "cac:TaxTotal",
-    holds: [
-      "TaxAmount",
-      "TaxSubtotal",
-      "TaxableAmount",
-      "TaxCategory",
-      "ID",
-      "Percent",
-      "TaxScheme",
-      "TaxExemptionReasonCode",
-      "TaxExemptionReason",
-    ],
-  },
-  { kind: "tax-currency", parent: "/R", element: "cbc:TaxCurrencyCode", holds: [] },
-  {
-    kind: "base-quantity",
-    parent: `/R/cac:L${N}/cac:Price${N}`,
-    element: "cbc:BaseQuantity",
-    holds: [],
-  },
-  {
-    kind: "period-code",
-    parent: `/R/cac:InvoicePeriod${N}`,
-    element: "cbc:DescriptionCode",
-    holds: [],
-  },
-  {
-    kind: "classification",
-    parent: `/R/cac:L${N}/cac:Item${N}`,
-    element: "cac:CommodityClassification",
-    holds: ["ItemClassificationCode"],
-  },
-  {
-    kind: "line-reference",
-    parent: `/R/cac:L${N}`,
-    element: "cac:DocumentReference",
-    holds: ["ID", "DocumentTypeCode"],
-  },
-  {
-    kind: "payee",
-    parent: "/R",
-    element: "cac:PayeeParty",
-    holds: ["PartyIdentification", "ID", "PartyName", "Name", "PartyLegalEntity", "CompanyID"],
-  },
-  {
-    kind: "tax-representative",
-    parent: "/R",
-    element: "cac:TaxRepresentativeParty",
-    holds: [
-      "PartyName",
-      "Name",
-      "PostalAddress",
-      "StreetName",
-      "AdditionalStreetName",
-      "CityName",
-      "PostalZone",
-      "CountrySubentity",
-      "AddressLine",
-      "Line",
-      "Country",
-      "IdentificationCode",
-      "PartyTaxScheme",
-      "CompanyID",
-      "TaxScheme",
-      "ID",
-    ],
-  },
-  {
-    kind: "document-reference",
-    parent: "/R",
-    element: "cac:AdditionalDocumentReference",
-    holds: [
-      "ID",
-      "DocumentTypeCode",
-      "DocumentDescription",
-      "Attachment",
-      "EmbeddedDocumentBinaryObject",
-      "ExternalReference",
-      "URI",
-    ],
-  },
-  {
-    kind: "price-discount",
-    parent: `/R/cac:L${N}/cac:Price${N}`,
-    element: "cac:AllowanceCharge",
-    holds: ["ChargeIndicator", "Amount", "BaseAmount"],
-  },
-];
-
-/** The order a fragment's carried values are named in: the first found wins. */
-const CARRIED_ORDER: readonly Carried[] = [
-  "category",
-  "scheme",
-  "percent",
-  "amount",
-  "date",
-  "code",
-];
 
 /** A rule and the targets it is tested at, with where it applies and what it reads. */
 export interface CoveredRule {
@@ -175,7 +45,127 @@ const BOTH: readonly Target[] = ["pint-aunz@1.1.3", "pint-aunz@1.1.4"];
  * validator fires when the element is changed in a passing document. No rule
  * text is taken from the validation artefacts.
  */
-const OBSERVED: readonly CoveredRule[] = [];
+const T113: readonly Target[] = ["pint-aunz@1.1.3"];
+const T114: readonly Target[] = ["pint-aunz@1.1.4"];
+
+/** A rule as published. */
+const published = (id: string) => PUBLISHED_RULES.find((r) => r.id === id) as CoveredRule;
+
+/** A rule as published, at 1.1.3 only. */
+const asPublishedAt113 = (id: string): CoveredRule => ({ ...published(id), targets: T113 });
+
+/** A rule at 1.1.4: as published, with more contexts. */
+const at114With = (id: string, more: readonly (readonly string[])[]): CoveredRule => ({
+  ...published(id),
+  targets: T114,
+  context: [...published(id).context, ...more],
+});
+
+/** A rule at 1.1.4 only, not published for 1.1.3. */
+const only114 = (
+  id: string,
+  context: readonly (readonly string[])[],
+  reads: readonly (readonly string[])[],
+): CoveredRule => ({ id, targets: T114, context, reads });
+
+const ROOTS = [
+  ["/", "ubl:Invoice"],
+  ["/", "cn:CreditNote"],
+];
+const LINES = [["cac:InvoiceLine"], ["cac:CreditNoteLine"]];
+
+/**
+ * The allowance and charge rules the validator tests a document level or
+ * line allowance or charge by, but not a price discount: observed not to
+ * fire on one at either target, where an earlier rule of the same pattern
+ * takes it.
+ */
+const SHADOWED_AT_PRICE = [
+  "ibr-031",
+  "ibr-033",
+  "ibr-036",
+  "ibr-038",
+  "ibr-041",
+  "ibr-042",
+  "ibr-043",
+  "ibr-044",
+  "ibr-sr-30",
+  "ibr-sr-31",
+  "aligned-ibrp-054",
+  "aligned-ibrp-055",
+  "aligned-ibrp-057",
+  "aligned-ibrp-058",
+];
+
+const OBSERVED: readonly CoveredRule[] = [
+  ...SHADOWED_AT_PRICE.map((id) => ({
+    ...published(id),
+    targets: BOTH,
+    // Each published context is an allowance or charge anywhere.
+    context: published(id).context.map((pattern) => [
+      ...pattern.slice(0, -1),
+      `${pattern[pattern.length - 1]}{!under=cac:Price}`,
+    ]),
+  })),
+  // At 1.1.4, a payment's received date and an instalment's due date too.
+  asPublishedAt113("ibr-073"),
+  at114With("ibr-073", [["cbc:ReceivedDate"], ["cbc:InstallmentDueDate"]]),
+  // At 1.1.4, a paid amount and a per-unit tax amount too.
+  asPublishedAt113("ibr-126"),
+  at114With("ibr-126", [["cbc:PaidAmount"], ["cbc:PerUnitAmount"]]),
+  asPublishedAt113("ibr-cl-03"),
+  at114With("ibr-cl-03", [["cbc:PaidAmount"], ["cbc:PerUnitAmount"]]),
+  // At 1.1.4, a credit note's tax total too: at 1.1.3 neither fires on one.
+  asPublishedAt113("ibr-124"),
+  at114With("ibr-124", [["/", "cn:CreditNote", "cac:TaxTotal"]]),
+  asPublishedAt113("ibr-co-14"),
+  at114With("ibr-co-14", [["/", "cn:CreditNote", "cac:TaxTotal"]]),
+  // At 1.1.4, not a tax representative's scheme (aligned-ibr-006-aunz reads that).
+  asPublishedAt113("ibr-sr-57"),
+  {
+    ...published("ibr-sr-57"),
+    targets: T114,
+    context: [["//", "cac:PartyTaxScheme{!within=cac:TaxRepresentativeParty}"]],
+  },
+  // A tax representative's company identifier: at 1.1.3 ibr-056, at 1.1.4
+  // aligned-ibr-006-aunz.
+  asPublishedAt113("ibr-056"),
+  only114(
+    "aligned-ibr-006-aunz",
+    [["cac:TaxRepresentativeParty"]],
+    [["cac:PartyTaxScheme", "cbc:CompanyID"]],
+  ),
+  // Counts that fire at 1.1.4 only.
+  only114("ibr-sr-64", [["cac:TaxRepresentativeParty"]], [["cac:PartyTaxScheme"]]),
+  only114("ibr-sr-65", ROOTS, [
+    ["cac:TaxTotal"],
+    ["cac:TaxTotal", "cbc:TaxAmount", "@currencyID"],
+    ["/", "*", "cbc:DocumentCurrencyCode"],
+  ]),
+  only114("ibr-sr-66", ROOTS, [
+    ["cac:TaxTotal"],
+    ["cac:TaxTotal", "cbc:TaxAmount", "@currencyID"],
+    ["/", "*", "cbc:TaxCurrencyCode"],
+  ]),
+  only114("ibr-sr-67", LINES, [["cac:DespatchLineReference"]]),
+  only114("ibr-sr-68", LINES, [
+    ["cac:DocumentReference"],
+    ["cac:DocumentReference", "cbc:DocumentTypeCode"],
+  ]),
+  only114(
+    "ibr-sr-69",
+    [["cac:AccountingSupplierParty", "cac:Party"]],
+    [
+      ["cac:PartyIdentification", "cbc:ID"],
+      ["cac:PartyIdentification", "cbc:ID", "@schemeID"],
+    ],
+  ),
+  only114(
+    "ibr-sr-70",
+    [["cac:AccountingSupplierParty", "cac:Party"]],
+    [["cac:PartyTaxScheme"], ["cac:PartyTaxScheme", "cac:TaxScheme", "cbc:ID"]],
+  ),
+];
 
 /** The ids OBSERVED gives otherwise than published. */
 const OVERRIDDEN = new Set<string>();
@@ -297,7 +287,8 @@ function descendantsOrSelf(node: Node, out: Node[] = []): Node[] {
 
 /**
  * True when a name test holds for a node: "cac:Party", "*", "cac:TaxTotal[1]",
- * or one with tests of the name itself, "*{ends=Amount,!ends=PriceAmount,ns=cbc}".
+ * or one with tests of the name itself, "*{ends=Amount,!ends=PriceAmount,ns=cbc}",
+ * its parent ("{!under=cac:Price}") or any ancestor ("{!within=cac:X}").
  */
 function nameHolds(test: string, node: Node): boolean {
   const m = /^(.*?)(?:\{([^}]*)\})?(?:\[(\d+)\])?$/.exec(test) as RegExpExecArray;
@@ -315,7 +306,11 @@ function nameHolds(test: string, node: Node): boolean {
           ? local.startsWith(value)
           : kind === "inside"
             ? isInside(node, value.split("/") as [string, string])
-            : node.name.startsWith(`${value}:`);
+            : kind === "under"
+              ? node.parent?.name === value
+              : kind === "within"
+                ? ancestors(node).some((a) => a.name === value)
+                : node.name.startsWith(`${value}:`);
     if (holds === not) return false;
   }
   return true;
@@ -418,10 +413,29 @@ function isAttributeOwner(node: Node): boolean {
   return !node.kept && node.attrs.length > 0;
 }
 
-/** True when the path, read from `from`, can reach a node or attribute of the fragment. */
+/**
+ * True when the path, read from `from`, can reach a node or attribute of the
+ * fragment; or, where it reaches nothing at all, passes through one on the
+ * way at the first element of its name: a test that something exists below
+ * it then fails for what the fragment leaves out. Where the path reaches
+ * something outside the fragment, or the kept element follows another of
+ * its name, what it finds is there whatever the fragment holds.
+ */
 function reachesKept(path: readonly string[], from: Node, root: Node): boolean {
-  const found = select(path, from, root);
-  return found.keptAttribute || [...found.nodes].some((n) => n.kept);
+  const whole = select(path, from, root);
+  if (whole.keptAttribute || [...whole.nodes].some((n) => n.kept)) return true;
+  if (goesOn(whole)) return false;
+  // A guard ("?") picks which elements the path reads: the prefixes read are those past it.
+  const guard = path.findLastIndex((s) => s.startsWith("?"));
+  for (let k = guard + 2; k < path.length; k++) {
+    // Each prefix that ends at a named element.
+    if (["/", "//", ".."].includes(path[k - 1] as string) || /^[?@]/.test(path[k - 1] as string))
+      continue;
+    // A kept element after one of its name: the path finds what it reads in the first.
+    if ([...select(path.slice(0, k), from, root).nodes].some((n) => n.kept && n.index === 1))
+      return true;
+  }
+  return false;
 }
 
 /** True when the rule can be tested where it reads, or at, the fragment. */
@@ -495,29 +509,6 @@ export function elementMismatch(fragment: KeptFragment): boolean {
   return stepName(el, rootNs) !== lastStep(fragment.path);
 }
 
-/** Every value an element's subtree carries, by kind. */
-function carriedIn(el: XmlElement, out = new Set<Carried>()): Set<Carried> {
-  const { local } = el;
-  if (local === "TaxCategory" || local === "ClassifiedTaxCategory") out.add("category");
-  if (local === "TaxScheme") out.add("scheme");
-  if (local === "Percent") out.add("percent");
-  if (/(?:Amount|Quantity|Numeric)$/.test(local)) out.add("amount");
-  if (local.endsWith("Date")) out.add("date");
-  if (local.endsWith("Code") || local.endsWith("Indicator")) out.add("code");
-  for (const a of el.attrs) {
-    if (a.ns !== "") continue;
-    if (a.local === "currencyID") out.add("amount");
-    else if (/(?:ID|Code)$/.test(a.local)) out.add("code");
-  }
-  for (const c of el.children) if (c.kind === "element") carriedIn(c, out);
-  return out;
-}
-
-/** The first carried value in CARRIED_ORDER, or undefined for none. */
-function firstCarried(found: Set<Carried>): Carried | undefined {
-  return CARRIED_ORDER.find((c) => found.has(c));
-}
-
 /** True when the subtree holds a TaxScheme whose ID isn't GST: the kept non-GST path (#15). */
 function holdsOtherScheme(el: XmlElement): boolean {
   if (el.ns === NS.cac && el.local === "TaxScheme") {
@@ -527,53 +518,20 @@ function holdsOtherScheme(el: XmlElement): boolean {
   return el.children.some((c) => c.kind === "element" && holdsOtherScheme(c));
 }
 
-/** The kind a kept element is, by the parent its path names and what it is, or undefined. */
-export function keptKind(fragment: KeptFragment): KeptKind | undefined {
-  const el = elementOf(fragment);
-  if (el === undefined || elementMismatch(fragment)) return undefined;
-  const root = rootOf(fragment.path);
-  const rootNs = root === "CreditNote" ? NS.creditNote : NS.invoice;
-  const parent = fragment.path.slice(0, fragment.path.lastIndexOf("/"));
-  for (const k of KEPT_KINDS) {
-    const pattern = new RegExp(
-      `^${k.parent.replace("/R", `/${root}`).replaceAll("cac:L", `cac:${root}Line`)}$`,
-    );
-    if (stepName(el, rootNs) !== k.element || !pattern.test(parent)) continue;
-    const held = new Set(k.holds);
-    const stray = (node: XmlElement): boolean =>
-      node.children.some(
-        (c) =>
-          c.kind === "element" &&
-          (((c.ns !== NS.cbc && c.ns !== NS.cac) || !held.has(c.local)) && carriedIn(c).size > 0
-            ? true
-            : stray(c)),
-      );
-    if (!stray(el)) return k.kind;
-  }
-  return undefined;
-}
-
 /**
- * What a kept fragment carries when it isn't a kind the library checks: a
- * tax category, a tax scheme, a percent, an amount (or another figure), a
- * date or a code (an indicator counted as one), the first of these it holds. Undefined when it is one of
- * those kinds (or holds a tax scheme other than GST, which toUbl checks as
- * such), when it carries none of them, when its element isn't what its path
- * names (see elementMismatch), and when it isn't well-formed. A kept
- * attribute that is an identifier or a code (its name ending in ID or Code,
- * such as schemeID, currencyID or unitCode) carries a code.
+ * The rules that can fail on a kept fragment at its place, at the target
+ * (either, with none), that the library doesn't evaluate there: toUbl
+ * refuses a fragment with any under `unmapped`, and toJson warns of it.
+ * None for one holding a tax scheme other than GST, which toUbl refuses as
+ * such (keptNotGst), and none for one keptRules reads no rule on (an
+ * element that isn't what its path names, or one that isn't well-formed:
+ * placing it says so).
  */
-export function uncheckedKind(fragment: KeptFragment): Carried | undefined {
-  if (typeof fragment?.path !== "string" || typeof fragment.xml !== "string") return undefined;
-  const at = fragment.path.lastIndexOf("/@");
-  if (at !== -1) {
-    const name = fragment.path.slice(at + 2).replace(/^Q\{[^}]*\}/, "");
-    return /(?:ID|Code)$/.test(name) ? "code" : undefined;
-  }
+export function keptUnchecked(fragment: KeptFragment, target?: Target): string[] {
+  if (typeof fragment?.path !== "string" || typeof fragment.xml !== "string") return [];
   const el = elementOf(fragment);
-  if (el === undefined || elementMismatch(fragment)) return undefined;
-  if (holdsOtherScheme(el) || keptKind(fragment) !== undefined) return undefined;
-  return firstCarried(carriedIn(el));
+  if (el !== undefined && holdsOtherScheme(el)) return [];
+  return uncheckedRules(fragment, target, keptEvaluated(fragment.path));
 }
 
 /** A kept attribute's name and value, as its xml gives them, or undefined. */

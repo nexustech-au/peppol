@@ -156,6 +156,8 @@ export const KEPT_OWN: ReadonlySet<string> = new Set([
   "aligned-ibrp-058",
   "ibr-054",
   "ibr-073",
+  "ibr-cl-23",
+  "ibr-119",
   "ibr-079",
   "ibr-082",
   "ibr-083",

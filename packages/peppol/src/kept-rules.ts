@@ -204,6 +204,8 @@ export const KEPT_RULES: ReadonlySet<string> = new Set([
 ]);
 
 export function keptEvaluated(path: string): ReadonlySet<string> {
+  // A kept attribute is set on an element the library writes: no check reads it.
+  if (path.includes("/@")) return new Set();
   const place = keptPlace(path);
   return new Set([...EVERYWHERE, ...(place === undefined ? [] : BY_PLACE[place])]);
 }

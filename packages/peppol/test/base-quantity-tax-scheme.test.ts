@@ -7,7 +7,7 @@
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import type { BookkeeDocument, Line } from "../src/document";
-import { uncheckedKind } from "../src/kept-fragments";
+import { keptUnchecked } from "../src/kept-fragments";
 import { toJson } from "../src/to-json";
 import { type Refusal, type ToUblResult, toUbl } from "../src/to-ubl";
 import { VECTORS } from "./helpers";
@@ -587,6 +587,8 @@ describe("taxes other than GST are refused (tax_not_gst)", () => {
       placed: boolean;
       wet?: unknown[];
       gst?: unknown[];
+      /** In GST, where its rules are left unchecked: what it is refused for. */
+      unchecked?: unknown[];
     };
     const cases: Case[] = [
       // Never written: the output has one TaxTotal, its rows, and no line TaxTotal.
@@ -643,8 +645,10 @@ describe("taxes other than GST are refused (tax_not_gst)", () => {
         path: "/Invoice/cac:TaxTotal[2]",
         xml: total,
         placed: true,
-        // At 1.1.4 it is a second total in the document's currency, too. Its 0.00
-        // isn't its row's 29.00 (ibr-co-14).
+        // In GST its breakdown leaves the category rows unchecked: refused as
+        // such, beside what is read on it. At 1.1.4 it is a second total in
+        // the document's currency, too. Its 0.00 isn't its row's 29.00 (ibr-co-14).
+        unchecked: [counted, ["ibr-co-14", "arithmetic", [F]], ["ibr-sr-65", "invalid_value", [F]]],
         gst: [
           ["aligned-ibrp-021", "invalid_value", [F]],
           ["ibr-co-14", "arithmetic", [F]],
@@ -686,6 +690,8 @@ describe("taxes other than GST are refused (tax_not_gst)", () => {
         path: "/Invoice/cac:AllowanceCharge[1]/cac:TaxCategory[1]/cac:TaxScheme[1]",
         xml: scheme,
         placed: true,
+        // A second scheme in the written category: the schema allows one.
+        gst: [counted],
         wet: [tns(acKind === "charge" ? "037" : "032", "/allowances_charges/0/tax")],
       },
       // A second category on a line: aligned-ibrp-059 fires, whatever its scheme.
@@ -761,11 +767,14 @@ describe("taxes other than GST are refused (tax_not_gst)", () => {
     // the library checks: refused as such (`unmapped`), placed or not. In
     // another scheme, each takes the non-GST path above.
     let unchecked = 0;
-    for (const { path, xml, placed, wet = [], gst = [] } of cases) {
+    for (const { path, xml, placed, wet = [], gst = [], unchecked: asUnchecked } of cases) {
       const withGst = withFragment(path, xml("GST"));
-      const asKept = uncheckedKind({ path, xml: xml("GST") }) !== undefined;
+      const asKept = keptUnchecked({ path, xml: xml("GST") }).length > 0;
       if (asKept) unchecked++;
-      expect([path, refusals(withGst)] as unknown[]).toEqual([path, asKept ? [counted] : gst]);
+      expect([path, refusals(withGst)] as unknown[]).toEqual([
+        path,
+        asKept ? (asUnchecked ?? [counted]) : gst,
+      ]);
       if (withGst.ok) {
         const notPlaced = withGst.report.warnings.some((w) => w.code === "W_UNMAPPED_NOT_PLACED");
         expect([path, notPlaced]).toEqual([path, !placed]);

@@ -65,7 +65,7 @@ import {
 import { KEPT_READS, keptChecks } from "./kept-checks";
 import { keptCountFindings } from "./kept-counts";
 import { keptExistsFindings } from "./kept-exists";
-import { type Carried, elementMismatch, schemaFailures, uncheckedKind } from "./kept-fragments";
+import { elementMismatch, keptUnchecked, schemaFailures } from "./kept-fragments";
 import { keptValueFindings } from "./kept-values";
 import { isNzbnEndpoint, SCHEME_ABN, SCHEME_GLN } from "./participant";
 import { currencyDecimals, pintCodeLists } from "./pint-code-lists";
@@ -843,15 +843,6 @@ export interface Field {
   filled?: boolean;
 }
 const field = (term: string, shape: Shape): Field => ({ term, shape });
-/** What a kept fragment carries, in a refusal's message. */
-const CARRIED_NAMES: Record<Carried, string> = {
-  category: "a tax category",
-  scheme: "a tax scheme",
-  percent: "a percent",
-  amount: "an amount or other figure",
-  date: "a date",
-  code: "a code or identifier scheme",
-};
 /** The document types. */
 const TYPES: ReadonlySet<string> = new Set(["invoice", "credit_note", "debit_note", "other"]);
 /** The PINT A-NZ tax categories (aligned-ibrp-cl-01-aunz). */
@@ -1790,14 +1781,14 @@ export function toUbl(
       );
       return;
     }
-    const carried = uncheckedKind(fragment);
-    if (carried === undefined) return;
+    const unchecked = keptUnchecked(fragment, target);
+    if (unchecked.length === 0) return;
     keptRefused.add(i);
     refuse(
       "unmapped",
       "invalid_value",
       [pointer],
-      `The kept fragment at ${fragment.path} holds ${CARRIED_NAMES[carried]} that this library doesn't check there, so it is refused, not written unchecked`,
+      `The kept fragment at ${fragment.path} can fail PINT A-NZ rules this library doesn't evaluate there (${unchecked.join(", ")}), so it is refused, not written unchecked`,
     );
   });
   // A base quantity kept as received, on a line given, where it is written (any index:
@@ -2144,20 +2135,20 @@ export function toUbl(
     rateOf(ac.tax, p, ac.kind === "charge" ? "07" : "06", `Document ${ac.kind} ${i + 1}`);
   });
 
-  // PINT A-NZ allows category O only on its own (aligned-ibrp-o-11 to -14):
-  // wherever an O row is written (for an O item, a printed O row, or a kept O
-  // subtotal), no row, line, allowance or charge may be in another category.
-  // The categories come from the codes, whatever the figures.
-  const kept = keptGstCategories(doc, isCreditNote ? "CreditNote" : "Invoice", keptRefused);
   // The output has its own tax total with a breakdown: one kept beside it
   // makes two, which aligned-ibrp-021 refuses.
-  for (const pointer of kept.totals)
+  for (const pointer of keptBreakdowns(doc, isCreditNote ? "CreditNote" : "Invoice", keptRefused))
     refuse(
       "aligned-ibrp-021",
       "invalid_value",
       [pointer],
       "A second tax total with a tax breakdown, kept as received: PINT A-NZ allows one",
     );
+  // PINT A-NZ allows category O only on its own (aligned-ibrp-o-11 to -14):
+  // wherever an O row is written (for an O item or a printed O row), no row,
+  // line, allowance or charge may be in another category. The categories
+  // come from the codes, whatever the figures. A kept tax total with a GST
+  // breakdown is refused before this, under `unmapped` (kept-fragments.ts).
   const oItems = [...lines, ...acs].some((x) => categoryCode(x.tax) === "O");
   const outOfScope = [
     ...lines.flatMap((line, i) => (categoryCode(line.tax) === "O" ? [`/lines/${i}/tax`] : [])),
@@ -2167,7 +2158,6 @@ export function toUbl(
     ...(doc.taxes ?? []).flatMap((row, k) =>
       categoryCode(row) === "O" && !oItems ? [`/taxes/${k}`] : [],
     ),
-    ...kept.rows.flatMap((row) => (row.code === "O" ? [row.pointer] : [])),
   ];
   if (outOfScope.length > 0) {
     const others = (list: readonly { tax?: ITax }[], at: string, keep: (i: number) => boolean) =>
@@ -2183,14 +2173,7 @@ export function toUbl(
       const code = categoryCode(row);
       return code !== undefined && code !== "O" ? [`/taxes/${k}`] : [];
     });
-    const keptOthers = kept.rows.flatMap((row) => (row.code === "O" ? [] : [row.pointer]));
-    const allOthers = [
-      ...rowOthers,
-      ...new Set(keptOthers),
-      ...lineOthers,
-      ...allowanceOthers,
-      ...chargeOthers,
-    ];
+    const allOthers = [...rowOthers, ...lineOthers, ...allowanceOthers, ...chargeOthers];
     for (const [rule, found, what] of [
       ["o-11", allOthers, "tax breakdown rows in another category"],
       ["o-12", lineOthers, "lines in another category"],
@@ -2637,9 +2620,8 @@ export function toUbl(
   // Each category's rows: at least one for S, exactly one for Z, E, G and O
   // (aligned-ibrp-s-01-aunz and the z-, e-, g- and o-01 rules). A category
   // with items has a row, printed or added, so only a printed row too many,
-  // or an S row with no S item, is refused. A kept O subtotal that is written
-  // is an O row too. The categories come from the codes, whatever the
-  // figures.
+  // or an S row with no S item, is refused. The categories come from the
+  // codes, whatever the figures.
   {
     const itemCodes = new Set(
       [...lines, ...acs].map((x) => categoryCode(x.tax)).filter((c) => c !== undefined),
@@ -2649,8 +2631,6 @@ export function toUbl(
         (c): c is string => c !== undefined,
       ),
     );
-    const keptO = kept.rows.flatMap((row) => (row.code === "O" ? [row.pointer] : []));
-    if (keptO.length > 0) codes.add("O");
     for (const code of codes) {
       const rows = printedRows.flatMap((row, k) => (categoryCode(row) === code ? [k] : []));
       // Rows for distinct codes of a category its items use are one rate,
@@ -2668,25 +2648,6 @@ export function toUbl(
           rows.map((k) => `/taxes/${k}`),
           "The tax breakdown has a row in category S, which no item is in",
         );
-        continue;
-      }
-      if (code === "O" && keptO.length > 0) {
-        // The O rows written: the printed ones (one when merged) or the one
-        // added for O items, and each kept O subtotal.
-        // The row added for O items is theirs when the document gives no taxes.
-        const added =
-          doc.taxes === undefined ? outOfScope.filter((at) => !at.startsWith("/ext/")) : ["/taxes"];
-        const own =
-          rows.length === 0 ? (itemCodes.has("O") ? added : []) : rows.map((k) => `/taxes/${k}`);
-        const ownRows = rows.length === 0 ? (own.length > 0 ? 1 : 0) : merged ? 1 : rows.length;
-        const count = ownRows + keptO.length;
-        if (count > 1)
-          refuse(
-            "aligned-ibrp-o-01-aunz",
-            "invalid_value",
-            [...own, ...new Set(keptO)],
-            `The tax breakdown has ${count} rows in category O, which PINT A-NZ allows one of`,
-          );
         continue;
       }
       if (code === "S" || rows.length <= 1 || merged) continue;
@@ -4234,8 +4195,11 @@ export function toUbl(
           ptr,
         );
       }
-      const prefix = `/${rootName}/cac:PaymentMeans[${k + 1}]/cbc:PaymentID[`;
-      const hasOwnId = [...fragmentPaths].some((path) => path.startsWith(prefix));
+      // A kept first payment identifier is this means' own, in the
+      // reference's place; one kept after it is beside the reference.
+      const hasOwnId = fragmentPaths.has(
+        `/${rootName}/cac:PaymentMeans[${k + 1}]/cbc:PaymentID[1]`,
+      );
       return b.group(
         "cac:PaymentMeans",
         [
@@ -5051,54 +5015,23 @@ function sortTree(el: XmlElement, type: string | undefined, kept: ReadonlySet<Xm
 }
 
 /**
- * What the kept tax totals at the document's root add to the O checks, each
- * with its fragment's pointer. A kept GST category anywhere else isn't a
- * kind of kept fragment the library checks, and is refused before this
- * (see kept-fragments.ts):
- * - `rows`: the GST categories of its breakdown rows, by the parent the path
- *   names and the element the fragment is: the path's last step is not read.
- * - `totals`: one with a breakdown, a second beside the output's
- *   (aligned-ibrp-021).
- * One at the other root isn't placed, and doesn't count; placing it warns.
- * Nor does a fragment that can't be read.
+ * The kept tax totals at the document's root with a breakdown, by their
+ * fragment's pointer: each a second beside the output's (aligned-ibrp-021).
+ * The parent its path names places it, whatever its last step says. One at
+ * the other root isn't placed, and doesn't count; placing it warns. Nor does
+ * a fragment that can't be read.
  */
-function keptGstCategories(
+function keptBreakdowns(
   doc: IDoc,
   root: "Invoice" | "CreditNote",
   refused: ReadonlySet<number>,
-): { rows: { code: string; pointer: string }[]; totals: string[] } {
-  const rows: { code: string; pointer: string }[] = [];
+): string[] {
   const totals: string[] = [];
-  const child = (el: XmlElement, ns: string, local: string) =>
-    el.children.find(
-      (c): c is XmlElement => c.kind === "element" && c.ns === ns && c.local === local,
-    );
-  /** Every GST category code in a tree: TaxCategory and ClassifiedTaxCategory. */
-  const gstCodes = (el: XmlElement, out: string[]): string[] => {
-    if (el.ns === NS.cac && (el.local === "TaxCategory" || el.local === "ClassifiedTaxCategory")) {
-      const id = child(el, NS.cbc, "ID");
-      const scheme = child(el, NS.cac, "TaxScheme");
-      const schemeId = scheme === undefined ? undefined : child(scheme, NS.cbc, "ID");
-      if (
-        id !== undefined &&
-        schemeId !== undefined &&
-        textOf(schemeId)
-          .replace(/^[ \t\n\r]+|[ \t\n\r]+$/g, "")
-          .toUpperCase() === "GST"
-      )
-        out.push(textOf(id).replace(/^[ \t\n\r]+|[ \t\n\r]+$/g, ""));
-      return out;
-    }
-    for (const c of el.children) if (c.kind === "element") gstCodes(c, out);
-    return out;
-  };
   (doc.ext?.["org.peppol"]?.unmapped ?? []).forEach((fragment, i) => {
     if (refused.has(i)) return;
     // One of another shape is refused by type already.
     if (typeof fragment?.path !== "string" || typeof fragment.xml !== "string") return;
-    const pointer = `/ext/org.peppol/unmapped/${i}`;
-    // An element is placed under the parent its path names, whatever its
-    // last step says; an attribute is no row.
+    // An attribute is no tax total.
     if (fragment.path.includes("/@")) return;
     if (fragment.path.slice(0, fragment.path.lastIndexOf("/")) !== `/${root}`) return;
     let el: XmlElement;
@@ -5108,8 +5041,10 @@ function keptGstCategories(
       return; // Placing it warns.
     }
     if (el.ns !== NS.cac || el.local !== "TaxTotal") return;
-    for (const code of gstCodes(el, [])) rows.push({ code, pointer });
-    if (child(el, NS.cac, "TaxSubtotal") !== undefined) totals.push(pointer);
+    if (
+      el.children.some((c) => c.kind === "element" && c.ns === NS.cac && c.local === "TaxSubtotal")
+    )
+      totals.push(`/ext/org.peppol/unmapped/${i}`);
   });
-  return { rows, totals };
+  return totals;
 }

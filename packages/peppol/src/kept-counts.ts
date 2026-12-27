@@ -26,6 +26,8 @@ interface CountRule {
   max: number;
   /** What is counted, in a refusal's message. */
   what: string;
+  /** The one target the rule is in, when it isn't in both. */
+  only?: Target;
 }
 
 const ROOT = [["/"]] as const;
@@ -72,7 +74,16 @@ const COUNT_RULES: readonly CountRule[] = [
     what: "payment card account (ibg-18)",
   },
   { id: "ibr-107", context: ROOT, count: ["cac:Delivery"], max: 1, what: "delivery (ibg-13)" },
+  { id: "ibr-sr-51", context: ROOT, count: ["cbc:Note"], max: 1, what: "invoice note (ibt-022)" },
   { id: "ibr-sr-34", context: [["L"]], count: ["cbc:Note"], max: 1, what: "line note (ibt-127)" },
+  {
+    id: "ibr-sr-67",
+    context: [["L"]],
+    count: ["cac:DespatchLineReference"],
+    max: 1,
+    what: "line despatch reference",
+    only: "pint-aunz@1.1.4",
+  },
   {
     id: "ibr-sr-38",
     context: [["L"]],
@@ -124,7 +135,7 @@ const COUNT_RULES: readonly CountRule[] = [
   },
 ];
 
-/** The rules counted here, at either target: evaluated wherever a kept fragment is placed. */
+/** The rules counted here, at the target each is in: evaluated wherever a kept fragment is placed. */
 export const COUNTED_RULES: ReadonlySet<string> = new Set(COUNT_RULES.map((r) => r.id));
 
 function qname(el: XmlElement, line: string): string {
@@ -149,7 +160,7 @@ export interface CountFinding {
 export function keptCountFindings(
   root: XmlElement,
   placed: ReadonlyMap<number, { el: XmlElement }>,
-  _target: Target,
+  target: Target,
 ): CountFinding[] {
   const line = `${root.local}Line`;
   const keptBy = new Map<XmlElement, number>();
@@ -158,6 +169,7 @@ export function keptCountFindings(
   // Each element with its chain of names from below the root.
   const visit = (el: XmlElement, chain: string[], kept: number | undefined) => {
     for (const rule of COUNT_RULES) {
+      if (rule.only !== undefined && rule.only !== target) continue;
       const at = rule.context.some((c) =>
         c[0] === "/"
           ? chain.length === 0

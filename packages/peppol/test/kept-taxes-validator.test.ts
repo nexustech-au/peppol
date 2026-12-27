@@ -511,14 +511,14 @@ describe.skipIf(!READY)(
       }
     });
 
-    test("a second GST category the rows don't count fails in the source, and is warned as one toUbl refuses", () => {
+    test("a second GST category the rows don't count fails in the source, and toUbl refuses it under the rule the validator fires", () => {
       const second = (id: string, percent: string) =>
         `<cac:TaxCategory><cbc:ID>${id}</cbc:ID>${percent}<cac:TaxScheme><cbc:ID>GST</cbc:ID></cac:TaxScheme></cac:TaxCategory>`;
       // The document allowance gets a second category in GST: Z at 0% (no Z row), and S at 0%.
-      for (const extra of [
-        second("Z", "<cbc:Percent>0</cbc:Percent>"),
-        second("S", "<cbc:Percent>0</cbc:Percent>"),
-      ]) {
+      for (const [extra, rule] of [
+        [second("Z", "<cbc:Percent>0</cbc:Percent>"), "aligned-ibrp-z-01-aunz"],
+        [second("S", "<cbc:Percent>0</cbc:Percent>"), "aligned-ibrp-s-06-aunz"],
+      ] as const) {
         const xml = edit(
           ACS,
           /(<cbc:Amount currencyID="AUD">10\.00<\/cbc:Amount>[\s\S]*?<\/cac:TaxCategory>)/,
@@ -530,10 +530,16 @@ describe.skipIf(!READY)(
             target,
             ok: false,
           });
-        const { report } = toJson(xml);
-        expect(
-          report.warnings.filter((w) => w.code === "W_UNMAPPED_REFUSED").map((w) => w.detail),
-        ).toEqual([expect.stringContaining("carries a category")]);
+        // Every rule on it is evaluated there: refused under the validator's own.
+        const { report, document } = toJson(xml);
+        expect(report.warnings.filter((w) => w.code === "W_UNMAPPED_REFUSED")).toEqual([]);
+        for (const target of TARGETS) {
+          const back = toUbl(document, { target });
+          expect({ target, rules: back.ok ? [] : back.refusals.map((r) => r.rule) }).toEqual({
+            target,
+            rules: [rule],
+          });
+        }
       }
     });
 

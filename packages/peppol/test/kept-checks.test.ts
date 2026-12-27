@@ -239,12 +239,21 @@ describe("a reason kept inside a mapped allowance's tax category", () => {
 describe("a kept second tax total", () => {
   test.each(SECOND_TOTALS.map((t) => [t.name, t] as const))(
     "%s: refused as the validator fires on it, s-08 aside",
-    (_name, { xml, fired }) => {
+    (name, { xml, fired }) => {
       const { document } = toJson(xml);
       for (const target of TARGETS) {
         const out = toUbl(document, { target });
         const rules = out.ok ? [] : [...new Set(out.refusals.map((r) => r.rule))];
-        expect(rules.sort()).toEqual(fired.filter((r) => r !== "aligned-ibrp-s-08-aunz").sort());
+        // One with a breakdown leaves the category rows unchecked: refused under
+        // `unmapped`, which takes aligned-ibrp-021's place (and s-08's).
+        const breakdown = name !== "with no breakdown";
+        const expected = fired.filter((r) => r !== "aligned-ibrp-s-08-aunz");
+        expect(rules.sort()).toEqual(
+          (breakdown
+            ? [...expected.filter((r) => r !== "aligned-ibrp-021"), "unmapped"]
+            : expected
+          ).sort(),
+        );
       }
     },
   );

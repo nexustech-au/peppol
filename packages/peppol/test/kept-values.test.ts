@@ -154,7 +154,7 @@ describe("the amount rules on any kept amount", () => {
 
   test("a kept tax total and a kept price discount are read where they are placed", () => {
     expect(valueRulesAt("/Invoice/cac:TaxTotal[1]")).toEqual(
-      new Set(["ibr-126", "ibr-073", "aligned-ibrp-006"]),
+      new Set(["ibr-126", "ibr-073", "aligned-ibrp-006", "ibr-cl-23", "ibr-119"]),
     );
     expect(
       valueRulesAt("/Invoice/cac:InvoiceLine[1]/cac:Price[1]/cac:AllowanceCharge[1]").has(
@@ -193,6 +193,36 @@ describe("what 1.1.4 reads as well", () => {
       "<cac:PaymentTerms><cbc:InstallmentDueDate> 2026-12-28</cbc:InstallmentDueDate></cac:PaymentTerms>";
     expect(findings(due, "PaymentTerms")).toEqual(["ibr-073"]);
     expect(findings(due, "PaymentTerms", undefined, T113)).toEqual([]);
+  });
+});
+
+describe("a quantity's unit code", () => {
+  test("off the list fails ibr-cl-23, read with spaces normalised; none given passes", () => {
+    const bq = (attrs: string) =>
+      findings(
+        `<cac:Price><cbc:BaseQuantity${attrs}>1</cbc:BaseQuantity></cac:Price>`,
+        "BaseQuantity",
+      );
+    expect(bq(' unitCode="ZZZ"')).toEqual(["ibr-cl-23"]);
+    expect(bq(' unitCode="ea"')).toEqual(["ibr-cl-23"]);
+    expect(bq(' unitCode="E A"')).toEqual(["ibr-cl-23"]);
+    expect(bq(' unitCode=" EA "')).toEqual([]);
+    expect(bq(' unitCode="EA"')).toEqual([]);
+    expect(bq("")).toEqual([]);
+    // Another quantity isn't read for it.
+    expect(
+      findings(
+        '<cac:Delivery><cbc:Quantity unitCode="ZZZ">1</cbc:Quantity></cac:Delivery>',
+        "Delivery",
+      ),
+    ).toEqual([]);
+  });
+});
+
+describe("a time", () => {
+  test("one xs:time doesn't read fails ibr-119 (the schema fails it first through toUbl)", () => {
+    expect(findings("<cbc:IssueTime>25:00:00</cbc:IssueTime>", "IssueTime")).toEqual(["ibr-119"]);
+    expect(findings("<cbc:IssueTime>10:30:00</cbc:IssueTime>", "IssueTime")).toEqual([]);
   });
 });
 

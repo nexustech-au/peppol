@@ -427,7 +427,7 @@ describe("kept fragments the rules test", () => {
     ]);
   });
 
-  test("a tax total in another currency with a breakdown, read by toJson: aligned-ibrp-021", () => {
+  test("a tax total in another currency with a breakdown, read by toJson: refused, its rows unchecked", () => {
     const xml = ok(doc("payment")).xml;
     const total = /<cac:TaxTotal>[\s\S]*?<\/cac:TaxTotal>/.exec(xml)?.[0] as string;
     const usd = total.replaceAll('currencyID="AUD"', 'currencyID="USD"');
@@ -441,11 +441,9 @@ describe("kept fragments the rules test", () => {
       withCurrency(xml.replace(total, usd + total)),
       xml.replace(total, usd + total),
     ])
-      expect(
-        refusalsOf(refused(toJson(received).document)).filter(
-          ([rule]) => rule === "aligned-ibrp-021",
-        ),
-      ).toHaveLength(1);
+      expect(refusalsOf(refused(toJson(received).document)).map(([rule]) => rule)).toContain(
+        "unmapped",
+      );
   });
 });
 

@@ -52,7 +52,7 @@ import {
   type UnmappedFragment,
 } from "./document";
 import { PeppolXmlError } from "./errors";
-import { schemaFailures, uncheckedKind } from "./kept-fragments";
+import { keptUnchecked, schemaFailures } from "./kept-fragments";
 import { currencyDecimals } from "./pint-code-lists";
 import { type ConversionReport, type DerivedTerm, newReport } from "./report";
 import { bookkeeScheme, identifierRule } from "./schemes";
@@ -967,12 +967,12 @@ export function toJson(xml: string | Uint8Array, options: ToJsonOptions = {}): T
       });
       return;
     }
-    const kind = uncheckedKind(fragment);
-    if (kind !== undefined)
+    const unchecked = keptUnchecked(fragment, options.target);
+    if (unchecked.length > 0)
       report.warnings.push({
         code: "W_UNMAPPED_REFUSED",
         rule: "unmapped",
-        detail: `The kept fragment at ${fragment.path} carries a ${kind} the library doesn't check: it is kept as received, and toUbl refuses it`,
+        detail: `The kept fragment at ${fragment.path} can fail PINT A-NZ rules the library doesn't evaluate there (${unchecked.join(", ")}): it is kept as received, and toUbl refuses it`,
         pointer: `/ext/org.peppol/unmapped/${index}`,
         path: fragment.path,
       });

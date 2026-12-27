@@ -19,7 +19,7 @@ const NS = [
 const T114 = "pint-aunz@1.1.4" as const;
 
 describe("keptRules: the rules that reach a kept fragment at its place", () => {
-  test("a price discount is reached by the allowance rules, and by aligned-ibrp-054", () => {
+  test("a price discount isn't reached by the allowance rules shadowed there; a line's charge is", () => {
     const rules = keptRules(
       {
         path: "/Invoice/cac:InvoiceLine[1]/cac:Price[1]/cac:AllowanceCharge[1]",
@@ -27,9 +27,97 @@ describe("keptRules: the rules that reach a kept fragment at its place", () => {
       },
       T114,
     );
-    expect(rules).toContain("aligned-ibrp-054");
+    // Observed not to fire on a price discount, at either target.
+    expect(rules).not.toContain("aligned-ibrp-054");
+    expect(rules).not.toContain("ibr-031");
+    expect(rules).toContain("ibr-083");
     // Not the document-level amount rule kept off a price's allowance (aligned-ibrp-005 reads no price discount).
     expect(rules).not.toContain("aligned-ibrp-005");
+    const line = keptRules(
+      {
+        path: "/Invoice/cac:InvoiceLine[1]/cac:AllowanceCharge[1]",
+        xml: `<cac:AllowanceCharge ${NS}><cbc:ChargeIndicator>true</cbc:ChargeIndicator><cbc:Amount currencyID="AUD">1.00</cbc:Amount></cac:AllowanceCharge>`,
+      },
+      T114,
+    );
+    expect(line).toContain("aligned-ibrp-054");
+    expect(line).toContain("ibr-031");
+  });
+
+  test("the rules observed otherwise at 1.1.4 reach there, and the published ones at 1.1.3", () => {
+    const rep = (path: string, xml: string, target: typeof T114 | "pint-aunz@1.1.3") =>
+      keptRules({ path, xml: `${xml.replace(/^<([\w:]+)/, `<$1 ${NS}`)}` }, target);
+    const scheme = rep(
+      "/Invoice/cac:TaxRepresentativeParty[1]/cac:PartyTaxScheme[1]",
+      "<cac:PartyTaxScheme><cac:TaxScheme><cbc:ID>GST</cbc:ID></cac:TaxScheme></cac:PartyTaxScheme>",
+      T114,
+    );
+    expect(scheme).toContain("aligned-ibr-006-aunz");
+    expect(scheme).toContain("ibr-sr-64");
+    expect(scheme).not.toContain("ibr-sr-57");
+    expect(scheme).not.toContain("ibr-056");
+    const at113 = rep(
+      "/Invoice/cac:TaxRepresentativeParty[1]/cac:PartyTaxScheme[1]",
+      "<cac:PartyTaxScheme><cac:TaxScheme><cbc:ID>GST</cbc:ID></cac:TaxScheme></cac:PartyTaxScheme>",
+      "pint-aunz@1.1.3",
+    );
+    expect(at113).toContain("ibr-sr-57");
+    expect(at113).toContain("ibr-056");
+    expect(at113).not.toContain("aligned-ibr-006-aunz");
+    // A credit note's tax total, at 1.1.4 only.
+    const cn = (target: typeof T114 | "pint-aunz@1.1.3") =>
+      rep(
+        "/CreditNote/cac:TaxTotal[2]",
+        '<cac:TaxTotal><cbc:TaxAmount currencyID="AUD">1.00</cbc:TaxAmount></cac:TaxTotal>',
+        target,
+      );
+    expect(cn(T114)).toEqual(expect.arrayContaining(["ibr-124", "ibr-co-14"]));
+    expect(cn("pint-aunz@1.1.3")).not.toContain("ibr-124");
+    // A paid amount and an instalment due date, at 1.1.4 only.
+    const paid = (target: typeof T114 | "pint-aunz@1.1.3") =>
+      rep(
+        "/Invoice/cac:PrepaidPayment[1]",
+        '<cac:PrepaidPayment><cbc:PaidAmount currencyID="AUD">1.00</cbc:PaidAmount><cbc:ReceivedDate>2026-01-01</cbc:ReceivedDate></cac:PrepaidPayment>',
+        target,
+      );
+    expect(paid(T114)).toEqual(expect.arrayContaining(["ibr-126", "ibr-cl-03", "ibr-073"]));
+    expect(paid("pint-aunz@1.1.3")).not.toContain("ibr-cl-03");
+    // The counts that fire at 1.1.4 only.
+    expect(
+      rep(
+        "/Invoice/cac:InvoiceLine[1]/cac:DespatchLineReference[2]",
+        "<cac:DespatchLineReference><cbc:LineID>1</cbc:LineID></cac:DespatchLineReference>",
+        T114,
+      ),
+    ).toContain("ibr-sr-67");
+    expect(
+      rep(
+        "/Invoice/cac:AccountingSupplierParty[1]/cac:Party[1]/cac:PartyIdentification[2]",
+        '<cac:PartyIdentification><cbc:ID schemeID="SEPA">A</cbc:ID></cac:PartyIdentification>',
+        T114,
+      ),
+    ).toContain("ibr-sr-69");
+    expect(
+      rep(
+        "/Invoice/cac:InvoiceLine[1]/cac:DocumentReference[2]",
+        "<cac:DocumentReference><cbc:ID>X</cbc:ID></cac:DocumentReference>",
+        T114,
+      ),
+    ).toContain("ibr-sr-68");
+    expect(
+      rep(
+        "/Invoice/cac:TaxTotal[2]",
+        '<cac:TaxTotal><cbc:TaxAmount currencyID="AUD">1.00</cbc:TaxAmount></cac:TaxTotal>',
+        T114,
+      ),
+    ).toEqual(expect.arrayContaining(["ibr-sr-65", "ibr-sr-66"]));
+    expect(
+      rep(
+        "/Invoice/cac:AccountingSupplierParty[1]/cac:Party[1]/cac:PartyTaxScheme[2]",
+        "<cac:PartyTaxScheme><cac:TaxScheme><cbc:ID>VAT</cbc:ID></cac:TaxScheme></cac:PartyTaxScheme>",
+        T114,
+      ),
+    ).toContain("ibr-sr-70");
   });
 
   test("a line note is reached by ibr-sr-34; a supplier trading name by ibr-099", () => {
@@ -112,10 +200,28 @@ describe("keptRules: the rules that reach a kept fragment at its place", () => {
     };
     expect(reachingRules([rule([["//", "*{starts=Tax}"]], [])], note, T114)).toEqual(["x"]);
     expect(reachingRules([rule([["//", "*{starts=Due}"]], [])], note, T114)).toEqual([]);
-    // A step after an attribute selects nothing.
+    // A step after an attribute selects nothing, but the path passes through the kept date.
     expect(
       reachingRules([rule([["/"]], [["/", "//", "cbc:TaxPointDate", "@a", "b"]])], note, T114),
+    ).toEqual(["x"]);
+    expect(
+      reachingRules([rule([["/"]], [["/", "//", "cbc:DueDate", "@a", "b"]])], note, T114),
     ).toEqual([]);
+    // Past a node outside the fragment: an attribute with a step after it, and a self:: step.
+    expect(reachingRules([rule([["/"]], [["/", "*", "@a", "b"]])], note, T114)).toEqual([]);
+    expect(reachingRules([rule([["/"]], [["/", "*", "self::ubl:Invoice"]])], note, T114)).toEqual(
+      [],
+    );
+    // A guard: the kept element is read only where the rest goes on in it.
+    const lineNote = (inner: string) => ({
+      path: "/Invoice/cac:InvoiceLine[1]/cac:Item[1]",
+      xml: `<cac:Item ${NS}>${inner}</cac:Item>`,
+    });
+    const guarded = rule([["cac:InvoiceLine"]], [["cac:Item", '?["cbc:Name"]']]);
+    expect(
+      reachingRules([guarded], lineNote("<cbc:Description>d</cbc:Description>"), T114),
+    ).toEqual([]);
+    expect(reachingRules([guarded], lineNote("<cbc:Name>n</cbc:Name>"), T114)).toEqual(["x"]);
     // A self:: step keeps the node when it names it.
     expect(
       reachingRules(
@@ -138,6 +244,62 @@ describe("keptRules: the rules that reach a kept fragment at its place", () => {
 });
 
 describe("the count rules, on the written document", () => {
+  test("a kept line despatch reference: one is written at both targets, a second is refused at 1.1.4 under ibr-sr-67", () => {
+    const xml = readFileSync(new URL("converter/out/payment.xml", VECTORS), "utf8");
+    const { document } = toJson(xml);
+    const ref = (n: number) => ({
+      path: `/Invoice/cac:InvoiceLine[1]/cac:DespatchLineReference[${n}]`,
+      xml: `<cac:DespatchLineReference xmlns:cac="urn:oasis:names:specification:ubl:schema:xsd:CommonAggregateComponents-2" xmlns:cbc="urn:oasis:names:specification:ubl:schema:xsd:CommonBasicComponents-2"><cbc:LineID>NA</cbc:LineID><cac:DocumentReference><cbc:ID>D-${n}</cbc:ID></cac:DocumentReference></cac:DespatchLineReference>`,
+    });
+    const keep = (...unmapped: ReturnType<typeof ref>[]) => ({
+      ...document,
+      ext: { "org.peppol": { ...document.ext?.["org.peppol"], unmapped } },
+    });
+    for (const target of ["pint-aunz@1.1.3", T114] as const) {
+      expect(toUbl(keep(ref(1)), { target }).ok).toBe(true);
+      const two = toUbl(keep(ref(1), ref(2)), { target });
+      expect(two.ok ? [] : two.refusals.map((r) => r.rule)).toEqual(
+        target === T114 ? ["ibr-sr-67"] : [],
+      );
+    }
+  });
+
+  test("a second invoice note kept beside the document's is refused under ibr-sr-51; alone it is written", () => {
+    const xml = readFileSync(new URL("converter/out/payment.xml", VECTORS), "utf8").replace(
+      "<cbc:InvoiceTypeCode>380</cbc:InvoiceTypeCode>",
+      "<cbc:InvoiceTypeCode>380</cbc:InvoiceTypeCode><cbc:Note>a</cbc:Note>",
+    );
+    const { document } = toJson(xml);
+    const kept = {
+      path: "/Invoice/cbc:Note[2]",
+      xml: '<cbc:Note xmlns:cbc="urn:oasis:names:specification:ubl:schema:xsd:CommonBasicComponents-2">b</cbc:Note>',
+    };
+    const keep = (d: typeof document) => ({
+      ...d,
+      ext: { "org.peppol": { ...d.ext?.["org.peppol"], unmapped: [kept] } },
+    });
+    const { notes: _notes, ...none } = document;
+    for (const target of ["pint-aunz@1.1.3", T114] as const) {
+      const both = toUbl(keep(document), { target });
+      expect(both.ok ? [] : both.refusals.map((r) => r.rule)).toEqual(["ibr-sr-51"]);
+      expect(toUbl(keep(none), { target }).ok).toBe(true);
+    }
+  });
+
+  test("a second payment identifier kept beside the reference is refused under aligned-ibrp-065", () => {
+    const xml = readFileSync(new URL("converter/out/payment.xml", VECTORS), "utf8").replace(
+      "<cbc:PaymentID>INV-1004</cbc:PaymentID>",
+      "<cbc:PaymentID>INV-1004</cbc:PaymentID><cbc:PaymentID>EXTRA</cbc:PaymentID>",
+    );
+    for (const target of ["pint-aunz@1.1.3", T114] as const) {
+      const out = toUbl(toJson(xml).document, { target });
+      // The reference is written where it was given, so the kept one makes two.
+      expect(out.ok ? [] : out.refusals.map((r) => [r.rule, r.pointers])).toEqual([
+        ["aligned-ibrp-065", ["/ext/org.peppol/unmapped/0"]],
+      ]);
+    }
+  });
+
   test("a second line note kept beside the line's own is refused under ibr-sr-34", () => {
     const xml = readFileSync(
       new URL("converter/out/allowances-charges.xml", VECTORS),
@@ -177,6 +339,18 @@ describe("the existence rules, on the written document", () => {
       "</cac:PartyTaxScheme><cac:PartyTaxScheme><cac:TaxScheme><cbc:ID>VAT</cbc:ID></cac:TaxScheme></cac:PartyTaxScheme>\n      <cac:PartyLegalEntity>",
     );
     expect(refusedRules(xml).map(([rule]) => rule)).toContain("ibr-sr-57");
+  });
+
+  test("an empty invoicing period is ibr-co-19's at 1.1.3, and not at 1.1.4 (ibr-079 fires)", () => {
+    const root = parseXml(
+      `<Invoice xmlns="urn:oasis:names:specification:ubl:schema:xsd:Invoice-2" ${NS}><cac:InvoicePeriod/></Invoice>`,
+    );
+    const period = root.children.find((c) => c.kind === "element") as XmlElement;
+    const kept = new Map([[0, { el: period }]]);
+    expect(keptExistsFindings(root, kept, T114)).toEqual([]);
+    expect(keptExistsFindings(root, kept, "pint-aunz@1.1.3").map((f) => f.rule)).toEqual([
+      "ibr-co-19",
+    ]);
   });
 
   test("at 1.1.4 a tax representative's scheme with no company identifier isn't ibr-sr-57's", () => {
