@@ -5208,3 +5208,39 @@ describe("two free codes, a row each: one Z row, whatever can't be read", () => 
     ]);
   });
 });
+
+describe("a line's ext", () => {
+  test("the caller's own keys are ignored; org.peppol is refused at it, not dropped", () => {
+    const plain = toUbl(doc("payment"), { target: "pint-aunz@1.1.4" });
+    if (!plain.ok) throw new Error(JSON.stringify(plain.refusals));
+    const own = toUbl(
+      doc("payment", (d) => {
+        const line = d.lines?.[0];
+        if (line !== undefined) line.ext = { "com.example.ledger": { account: "6-1000" } };
+      }),
+      { target: "pint-aunz@1.1.4" },
+    );
+    expect(own.ok && own.xml).toBe(plain.xml);
+    const peppol = refused(
+      doc("payment", (d) => {
+        const line = d.lines?.[0];
+        if (line !== undefined) line.ext = { "org.peppol": { unmapped: [] } };
+      }),
+    );
+    expect(peppol.refusals).toEqual([
+      {
+        rule: "unmapped",
+        reason: "invalid_value",
+        kind: "structural",
+        pointers: ["/lines/0/ext/org.peppol"],
+        message: "Line 1's org.peppol holds nothing: kept fragments are the document's",
+      },
+    ]);
+  });
+
+  test("toJson never writes one", () => {
+    const back = toUbl(doc("payment"), { target: "pint-aunz@1.1.4" });
+    if (!back.ok) throw new Error(JSON.stringify(back.refusals));
+    expect(toJson(back.xml).document.lines?.some((l) => l.ext !== undefined)).toBe(false);
+  });
+});

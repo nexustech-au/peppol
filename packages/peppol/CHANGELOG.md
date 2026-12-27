@@ -137,6 +137,7 @@ Each of these was refused by 0.2.1:
 
 ### Added
 
+- `Line.ext`, the caller's own extensions on a line, keyed by reverse DNS. `toUbl` ignores every key but `org.peppol`, which it refuses on a line under `unmapped` rather than drop it: a line's kept fragments stay in the document's `ext`, with their paths. `toJson` never writes one.
 - `Party.trading_name`, a party's trading name (ibt-028 for the seller, ibt-045 for the buyer): its `PartyName`, written by `toUbl` and read by `toJson`, which kept it as received before. The legal name, `name`, stays its `RegistrationName`. A second trading name is kept, and refused under `ibr-099` or `ibr-112`, as PINT A-NZ allows one.
 - The XML reader `toJson` uses is exported: `parseXml`, with the same limits and safety checks, returns a namespace-resolved tree, which `childElements`, `textOf` and `attr` walk. Given anything but a string or bytes, it throws a `PeppolXmlError` (`XML_NOT_WELL_FORMED`). `UBL_NAMESPACES` holds the UBL namespace URIs, and the tree's types (`XmlElement`, `XmlNode`, `XmlText`, `XmlAttribute`) are exported too.
 - `toJson` reads bytes as UTF-8: bytes whose XML declaration names another encoding are refused with `XML_NOT_WELL_FORMED`. A string is read as given, whatever its declaration says.

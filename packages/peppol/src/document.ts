@@ -264,7 +264,17 @@ export interface Line {
   total?: DecimalString;
   period?: Period;
   bookkeeping?: Bookkeeping;
+  /**
+   * The caller's own extensions, keyed by reverse DNS. `toUbl` ignores every
+   * key but `org.peppol`, which it refuses on a line (`unmapped`): a line's
+   * kept fragments are the document's, in its `ext`, with their paths.
+   * `toJson` never writes one.
+   */
+  ext?: Ext;
 }
+
+/** Extensions keyed by reverse DNS. */
+export type Ext = Record<string, object>;
 
 /**
  * Document totals. `net`, `tax` and `total` are required; the sums of the

@@ -1852,6 +1852,16 @@ function convert(
   // checks (see kept-fragments.ts): one whose element isn't what its path
   // names, or that carries a figure, category, scheme, date or code of
   // another kind, is refused under `unmapped`, and read no further.
+  // A line's org.peppol holds nothing: refused rather than dropped.
+  (doc.lines ?? []).forEach((line, i) => {
+    if (line?.ext !== undefined && Object.hasOwn(line.ext, "org.peppol"))
+      refuse(
+        "unmapped",
+        "invalid_value",
+        [`/lines/${i}/ext/org.peppol`],
+        `Line ${i + 1}'s org.peppol holds nothing: kept fragments are the document's`,
+      );
+  });
   // A second category on a document allowance or charge refused above.
   const keptRefused = new Set<number>(secondCategories.values());
   // Those refused because the schema fails them: the validator reads nothing past that.
