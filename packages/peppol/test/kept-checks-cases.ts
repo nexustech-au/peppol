@@ -162,6 +162,17 @@ const issueTime = (time: string) => ({
 
 export const CASES: KeptCase[] = [
   c(
+    "a project reference on a credit note (the schema refuses it)",
+    {
+      xml: CREDIT_NOTE.replace(
+        "<cac:AccountingSupplierParty>",
+        "<cac:ProjectReference><cbc:ID>P-1</cbc:ID></cac:ProjectReference><cac:AccountingSupplierParty>",
+      ),
+      kept: ["/CreditNote/cac:ProjectReference[1]"],
+    },
+    both(["unmapped"]),
+  ),
+  c(
     "an attached document with no file name",
     withAdr(INVOICE, adr(`<cbc:ID>REF-1</cbc:ID>${attachment(PDF, 'mimeCode="application/pdf"')}`)),
     both(["ibr-075"]),
@@ -479,9 +490,14 @@ export const CASES: KeptCase[] = [
     both(["ibr-078"]),
   ),
   c(
-    "an attached document with no mimeCode (the schema refuses it first)",
+    "an attached document with no mimeCode (the schema refuses it)",
     withAdr(INVOICE, adr(`<cbc:ID>REF-1</cbc:ID>${attachment(PDF, 'filename="a.pdf"')}`)),
-    both([]),
+    both(["unmapped"]),
+  ),
+  c(
+    "an empty attached document with no mimeCode or file name (the schema refuses it)",
+    withAdr(INVOICE, adr(`<cbc:ID>REF-1</cbc:ID>${attachment("", "")}`)),
+    both(["unmapped"]),
   ),
   c(
     "an attached document in XML",

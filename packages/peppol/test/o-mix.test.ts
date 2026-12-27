@@ -396,8 +396,17 @@ describe("kept fragments are read where they are placed", () => {
     );
     for (const target of TARGETS)
       expect(
-        refusalsAt(keep(atTen(), { path: "/Invoice/cac:TaxTotal[2]", xml: sTotal }), target),
-      ).toEqual([["aligned-ibrp-021", "invalid_value", ["/ext/org.peppol/unmapped/0"]]]);
+        refusalsAt(
+          keep(atTen(), { path: "/Invoice/cac:TaxTotal[2]", xml: sTotal }),
+          target,
+        ) as unknown[],
+      ).toEqual(
+        [
+          ["aligned-ibrp-021", "invalid_value", ["/ext/org.peppol/unmapped/0"]],
+          // At 1.1.4 it is a second total in the document's currency, too.
+          ["ibr-sr-65", "invalid_value", ["/ext/org.peppol/unmapped/0"]],
+        ].slice(0, target === "pint-aunz@1.1.4" ? 2 : 1),
+      );
     // One with no breakdown is no second breakdown, but with no tax currency
     // it fails aligned-ibrp-022 (and, at 1.1.4, is a second total in the
     // document's currency).

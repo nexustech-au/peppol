@@ -304,6 +304,14 @@ describe("taxes other than GST are refused (tax_not_gst)", () => {
         pointers: ["/ext/org.peppol/unmapped/0"],
         message: "A kept tax subtotal is WET, not GST: PINT A-NZ invoices carry GST only",
       },
+      // At 1.1.4 it is a second total in the document's currency, too.
+      {
+        rule: "ibr-sr-65",
+        reason: "invalid_value",
+        kind: "structural",
+        pointers: ["/ext/org.peppol/unmapped/0"],
+        message: "More than one tax total is in the document's currency",
+      },
     ]);
     // A kept tax total in the tax currency, with no scheme, is still written back.
     const taxCurrency = edit(
@@ -488,6 +496,14 @@ describe("taxes other than GST are refused (tax_not_gst)", () => {
           pointers: ["/ext/org.peppol/unmapped/1", "/lines/0/tax"],
           message: "Line 1's kept tax scheme is blank, not GST: PINT A-NZ invoices carry GST only",
         },
+        // A blank scheme is an empty element, too.
+        {
+          rule: "ibr-079",
+          reason: "invalid_value",
+          kind: "structural",
+          pointers: ["/ext/org.peppol/unmapped/0", "/ext/org.peppol/unmapped/1"],
+          message: "A kept fragment holds an empty ID: PINT A-NZ refuses an empty element",
+        },
       ]);
     }
     // A blank-scheme subtotal beside the GST one is kept out of the breakdown, and refused.
@@ -504,6 +520,11 @@ describe("taxes other than GST are refused (tax_not_gst)", () => {
         "aligned-ibrp-047-aunz",
         "tax_not_gst",
         "A kept tax subtotal is blank, not GST: PINT A-NZ invoices carry GST only",
+      ],
+      [
+        "ibr-079",
+        "invalid_value",
+        "A kept fragment holds an empty ID: PINT A-NZ refuses an empty element",
       ],
     ]);
   });
@@ -610,8 +631,16 @@ describe("taxes other than GST are refused (tax_not_gst)", () => {
         path: "/Invoice/cac:TaxTotal[2]",
         xml: total,
         placed: true,
-        gst: [["aligned-ibrp-021", "invalid_value", [F]]],
-        wet: [["aligned-ibrp-021", "invalid_value", [F]], tns("047")],
+        // At 1.1.4 it is a second total in the document's currency, too.
+        gst: [
+          ["aligned-ibrp-021", "invalid_value", [F]],
+          ["ibr-sr-65", "invalid_value", [F]],
+        ],
+        wet: [
+          ["aligned-ibrp-021", "invalid_value", [F]],
+          tns("047"),
+          ["ibr-sr-65", "invalid_value", [F]],
+        ],
       },
       // A whole withholding tax total, as toJson keeps it from received XML.
       {

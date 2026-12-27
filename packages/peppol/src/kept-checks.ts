@@ -10,7 +10,7 @@ import { type KeptPlace, keptPlace } from "./kept-rules";
 import { currencyDecimals, pintCodeLists } from "./pint-code-lists";
 import { identifierRule } from "./schemes";
 import type { Target } from "./targets";
-import { UBL_BASIC_KINDS } from "./ubl-schema";
+import { UBL_AGGREGATE_TYPES, UBL_BASIC_KINDS, UBL_MODELS } from "./ubl-schema";
 import { childrenNamed, NS, textOf, type XmlElement, xmlTrim } from "./xml/tree";
 
 /** A kept fragment as placed in the written document. */
@@ -212,6 +212,24 @@ export function keptChecks(
         "invalid_value",
         p.index,
         `A kept fragment holds an empty ${empty.local}: PINT A-NZ refuses an empty element`,
+      );
+  }
+
+  // A kept element its parent's schema type has no place for (a credit
+  // note's ProjectReference, say) fails the schema.
+  for (const p of placed) {
+    const prefix = p.el.ns === NS.cac ? "cac" : p.el.ns === NS.cbc ? "cbc" : undefined;
+    const parentType =
+      p.parent === root ? `${root.local}Type` : UBL_AGGREGATE_TYPES[`cac:${p.parent.local}`];
+    const model = parentType === undefined ? undefined : UBL_MODELS[parentType];
+    if (prefix === undefined || model === undefined) continue;
+    const allowed = model.split(" ").map((step) => step.replace(/[?*+]$/, ""));
+    if (!allowed.includes(`${prefix}:${p.el.local}`))
+      fail(
+        "unmapped",
+        "invalid_value",
+        p.index,
+        `A kept ${p.el.local} has no place in a ${p.parent.local}, as the schema reads one`,
       );
   }
 
@@ -525,8 +543,16 @@ export function keptChecks(
       schemes(ref, p.index);
       for (const object of subtree(ref).filter((el) => el.local.endsWith("BinaryObject"))) {
         const mime = attrOf(object, "mimeCode");
-        // One with no mimeCode fails the schema first (kept-fragments.ts checks it).
-        if (mime === undefined) continue;
+        // The schema needs a mimeCode: one with none fails it first.
+        if (mime === undefined) {
+          fail(
+            "unmapped",
+            "invalid_value",
+            p.index,
+            "A kept attached document has no media type (mimeCode), which the schema needs",
+          );
+          continue;
+        }
         if (attrOf(object, "filename") === undefined)
           fail("ibr-075", "missing_term", p.index, "A kept attached document has no file name");
         if (!isBase64(textOf(object)))

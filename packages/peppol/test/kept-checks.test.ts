@@ -6,6 +6,8 @@ import { describe, expect, test } from "bun:test";
 import { type KeptFinding, keptChecks } from "../src/kept-checks";
 import { keptEvaluated, keptPlace } from "../src/kept-rules";
 import { TARGETS } from "../src/targets";
+import { toJson } from "../src/to-json";
+import { toUbl } from "../src/to-ubl";
 import { parseXml } from "../src/xml/parse";
 import type { XmlElement } from "../src/xml/tree";
 import { CASES } from "./kept-checks-cases";
@@ -63,5 +65,31 @@ describe("the rules evaluated on a kept fragment, by where it is placed", () => 
     expect(keptEvaluated("/Invoice/cac:PayeeParty[1]").has("ibr-017")).toBe(true);
     expect(keptEvaluated("/Invoice/cac:Note[1]").has("ibr-017")).toBe(false);
     expect(keptEvaluated("/Invoice/cac:Note[1]").has("ibr-079")).toBe(true);
+  });
+});
+
+describe("a refusal of the caller's fields hides no kept finding", () => {
+  const through = (name: string, wrongTotal: boolean) => {
+    const kase = CASES.find((k) => k.name === name);
+    const { document } = toJson(kase?.xml ?? "");
+    if (wrongTotal) (document.totals as { total: string }).total = "1.00";
+    const out = toUbl(document, { target: "pint-aunz@1.1.4" });
+    return out.ok ? [] : [...new Set(out.refusals.map((r) => r.rule))].sort();
+  };
+  test("kept rules are named beside a wrong total", () => {
+    expect(through("a document reference with a blank id", false)).toEqual(["ibr-052", "ibr-079"]);
+    expect(through("a document reference with a blank id", true)).toEqual(
+      expect.arrayContaining(["ibr-052", "ibr-079", "ibr-co-15"]),
+    );
+  });
+  test("an empty kept indicator fails the schema, so its indicator rule isn't named", () => {
+    expect(through("a price discount that is neither (the schema refuses it)", false)).toEqual([
+      "unmapped",
+    ]);
+  });
+  test("a kept schema failure is named beside a wrong total, alone among the kept refusals", () => {
+    const rules = through("two payees (the schema refuses it)", true);
+    expect(rules).toEqual(expect.arrayContaining(["ibr-co-15", "unmapped"]));
+    expect(rules.filter((r) => !r.startsWith("ibr-co"))).toEqual(["unmapped"]);
   });
 });

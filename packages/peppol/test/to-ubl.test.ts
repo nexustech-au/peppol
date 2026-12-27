@@ -1242,6 +1242,22 @@ describe("refusals: every reason at once, no partial output", () => {
     }
   });
 
+  test('"" in a field that can\'t be left out is refused as missing, as if left out', () => {
+    const at = (value?: string) =>
+      refusalsOf(
+        refused(
+          doc("payment", (d) => {
+            ((d.lines as Line[])[0] as Line).base_quantity = {
+              ...(value === undefined ? {} : { value }),
+              unit_code: "EA",
+            } as Line["base_quantity"];
+          }),
+        ),
+      );
+    expect(at("")).toEqual(at());
+    expect(at("")).toEqual([["ibt-149", "missing_term", ["/lines/0/base_quantity/value"]]]);
+  });
+
   test('"" is no value given in a string field only', () => {
     for (const key of ["delivery", "taxes", "payment"]) {
       const r = refused(
@@ -3389,9 +3405,14 @@ describe("the rule that fires: renamed rules, row sums, blank strings and remove
     );
     // A document allowance or charge with no category: aligned-ibrp-032-aunz
     // or -037-aunz fires, and the message names the code's term.
+    // ("" is no value given: the code is missing, not blank.)
+    const how =
+      blank === ""
+        ? ", which the document types require, (ibt-0) is missing and can't be derived"
+        : " (ibt-0) is blank";
     expect(acs.refusals.map((x) => x.message)).toEqual([
-      "The value at /allowances_charges/0/tax/code (ibt-095) is blank",
-      "The value at /allowances_charges/1/tax/code (ibt-102) is blank",
+      `The value at /allowances_charges/0/tax/code${how.replace("ibt-0", "ibt-095")}`,
+      `The value at /allowances_charges/1/tax/code${how.replace("ibt-0", "ibt-102")}`,
     ]);
     expect(refusalsOf(acs)).toEqual([
       ["aligned-ibrp-032-aunz", "missing_term", ["/allowances_charges/0/tax/code"]],

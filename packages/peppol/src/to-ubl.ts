@@ -420,6 +420,43 @@ function unsafeStrings(value: unknown, pointer: string, out: string[]): void {
 }
 
 let secondPass = false;
+/** Set while writing a document only for its kept fragments' findings. */
+let keptOnly = false;
+
+/** True for a refusal that is only about kept fragments. */
+const onKeptOnly = (r: RefusalEntry) =>
+  r.pointers.length > 0 && r.pointers.every((p) => p.startsWith("/ext/org.peppol/unmapped/"));
+
+/**
+ * The findings on the kept fragments, as written beside the rest of the
+ * document with the caller's fields refused at `refused` left out: refusing a
+ * field never hides what the kept fragments fail.
+ */
+function keptFindings(
+  document: BookkeeDocument,
+  refused: readonly RefusalEntry[],
+  options: ToUblOptions,
+): RefusalEntry[] {
+  const clean = structuredClone(document) as unknown as Record<string, unknown>;
+  for (const pointer of refused.flatMap((r) => r.pointers)) {
+    if (pointer.startsWith("/ext/")) continue;
+    const keys = pointer.split("/").slice(1);
+    let at: unknown = clean;
+    for (const key of keys.slice(0, -1)) at = valueAt(at, key);
+    if (typeof at === "object" && at !== null && !Array.isArray(at))
+      delete (at as Record<string, unknown>)[keys.at(-1) as string];
+  }
+  keptOnly = true;
+  try {
+    const result = toUbl(clean as unknown as BookkeeDocument, options);
+    return result.ok ? [] : result.refusals.filter(onKeptOnly);
+  } catch {
+    // A document that can't be written even so: the kept fragments go unread.
+    return [];
+  } finally {
+    keptOnly = false;
+  }
+}
 
 /** Options Bookkee 0.3 removed: each is refused if given. */
 const REMOVED_OPTIONS = ["ownAbn", "ownName", "id"] as const;
@@ -1168,7 +1205,9 @@ function shaped(
   const record = value as Record<string, unknown>;
   let out: Record<string, unknown> | undefined;
   for (const [key, of] of Object.entries(shape.fields)) {
-    if (record[key] === undefined) {
+    // "" in a string field is no value given, as if left out.
+    const isString = typeof of.shape === "string" ? of.shape !== "boolean" : "oneOf" in of.shape;
+    if (record[key] === undefined || (record[key] === "" && of.present && isString)) {
       // A string that can't be left out is refused as missing, read as blank.
       if (!of.present) continue;
       bad(`${pointer}/${key.replaceAll("~", "~0").replaceAll("/", "~1")}`, of.term, "absent");
@@ -3569,7 +3608,7 @@ export function toUbl(
     codeSources.has(r) ||
     r.reason === "not_a_decimal" ||
     r.reason === "too_many_decimals";
-  if (!decimalsOk && !secondPass) {
+  if (!decimalsOk && !secondPass && !keptOnly) {
     const bad = refusals
       .filter((r) => r.reason === "not_a_decimal" || r.reason === "too_many_decimals")
       .flatMap((r) => r.pointers);
@@ -3621,7 +3660,7 @@ export function toUbl(
       }
     }
   }
-  if (refusals.length > 0) {
+  if (refusals.length > 0 && !keptOnly) {
     if (secondPass)
       return {
         ok: false,
@@ -3630,10 +3669,18 @@ export function toUbl(
         refusals,
         warnings: report.warnings,
       };
+    // The kept fragments are read with the document written as far as it can
+    // be. One that fails the schema is named alone among the kept refusals:
+    // the validator then runs no schematron.
+    const kept = keptFindings(document, refusals, options);
+    const schemaFails = kept.some((r) => r.rule === "unmapped");
     // Each refusal at the code its items and rows read, once.
     const seen = new Set<string>();
     const out: RefusalEntry[] = [];
-    for (const r of refusals) {
+    for (const r of [
+      ...refusals.filter((r) => !(schemaFails && onKeptOnly(r) && r.rule !== "unmapped")),
+      ...kept,
+    ]) {
       const pointers = atOwnKey.has(r) ? r.pointers : [...new Set(r.pointers.map(external))];
       // A refusal with no pointer (a removed option) is told apart by its message.
       const key = `${r.rule} ${r.reason} ${pointers.join(" ")}${pointers.length === 0 ? ` ${r.message}` : ""}`;
@@ -4178,6 +4225,11 @@ export function toUbl(
       target,
     ).map((f) => ({ ...f, kind: "structural" as const })),
   );
+  // A kept fragment that fails the schema is named alone among the kept refusals.
+  const keptSchema = placedNotGst.filter((r) => r.rule === "unmapped");
+  if (keptSchema.length > 0) placedNotGst.splice(0, placedNotGst.length, ...keptSchema);
+  if (keptOnly)
+    return { ok: false, code: "PEPPOL_RULES_FAILED", target, refusals: placedNotGst, warnings: [] };
   if (placedNotGst.length > 0) {
     return {
       ok: false,
