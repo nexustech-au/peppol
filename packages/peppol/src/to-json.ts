@@ -35,9 +35,11 @@ import {
   type Contact,
   type Delivery,
   type DocumentType,
+  type Identifier,
   type ItemTax,
   type Line,
   type LineAllowanceCharge,
+  type OptionalSchemeId,
   type Party,
   type PartyIdentifier,
   type PaymentAccount,
@@ -45,7 +47,6 @@ import {
   type PeppolExtension,
   type Period,
   type References,
-  type SchemedId,
   type TaxBreakdown,
   type TaxCode,
   type Totals,
@@ -514,7 +515,7 @@ export function toJson(xml: string | Uint8Array, options: ToJsonOptions = {}): T
       barcode:
         standardValue === undefined
           ? undefined
-          : (tidy({ scheme: standardScheme, value: standardValue }) as SchemedId),
+          : (tidy({ scheme: standardScheme, value: standardValue }) as OptionalSchemeId),
       origin_country: r.code(item, cac("OriginCountry"), cbc("IdentificationCode")),
       order_line_ref: r.get(el, cac("OrderLineReference"), cbc("LineID")),
       quantity,
@@ -1243,7 +1244,7 @@ function periodOf(r: Reader, el: XmlElement | undefined): Period | undefined {
  * A party's GST id, kept as received. An ABN with a GST branch number (14
  * digits, spaced or not, the first 11 a valid ABN) is an ABN too.
  */
-function taxIdOf(value: string, country: string | undefined): SchemedId {
+function taxIdOf(value: string, country: string | undefined): Identifier {
   if (isValidAbn(value) || parseGstBranchNumber(value) !== null) return { scheme: "AU:ABN", value };
   if (isValidNzGstNumber(value)) return { scheme: "NZ:GST", value };
   const scheme = country === "AU" ? "AU:ABN" : country === "NZ" ? "NZ:GST" : "TAX";
@@ -1299,7 +1300,7 @@ function partyOf(
   }
   const address = addressOf(r, r.one(el, cac("PostalAddress")));
 
-  let taxId: SchemedId | undefined;
+  let taxId: Identifier | undefined;
   const pts = r.one(el, cac("PartyTaxScheme"));
   const schemeId = xmlTrim(textOf(r.one(r.one(pts, cac("TaxScheme")), cbc("ID")) ?? el));
   const companyText = textOf(r.one(pts, cbc("CompanyID")) ?? el).trim();
@@ -1338,7 +1339,7 @@ function partyOf(
     endpoint:
       endpointValue === undefined
         ? undefined
-        : (tidy({ scheme: endpointScheme, value: endpointValue }) as SchemedId),
+        : (tidy({ scheme: endpointScheme, value: endpointValue }) as OptionalSchemeId),
     address,
     contact,
   });
@@ -1359,7 +1360,7 @@ function deliveryOf(r: Reader, el: XmlElement | undefined): Delivery | undefined
           : (tidy({
               scheme: idScheme === undefined ? undefined : bookkeeScheme(idScheme, idValue),
               value: idValue,
-            }) as SchemedId),
+            }) as OptionalSchemeId),
       address: addressOf(r, r.one(location, cac("Address"))),
     }),
     party_name: r.get(el, cac("DeliveryParty"), cac("PartyName"), cbc("Name")),

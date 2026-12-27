@@ -23,15 +23,26 @@ export type IsoDate = string;
  */
 export type DocumentType = "invoice" | "credit_note" | "debit_note" | "other";
 
-/** An identifier with its scheme (`AU:ABN`, `NZ:NZBN`, `GLN`, an ISO 6523 ICD code, ...). */
-export interface SchemedId {
-  /** Absent when the document printed the id with no scheme. */
+/** An identifier with its scheme: a tax id's, for one. */
+export interface Identifier {
+  scheme: string;
+  value: string;
+}
+
+/**
+ * An identifier whose scheme may be absent: a party's (ibt-029, ibt-046) or a
+ * delivery location's (ibt-071), where PINT A-NZ doesn't require one, and an
+ * electronic address or barcode, where it does and `toUbl` refuses one with
+ * none.
+ */
+export interface OptionalSchemeId {
+  /** Absent when the document gives the id with no scheme; written with no schemeID. */
   scheme?: string;
   value: string;
 }
 
 /** An identifier printed for a party. */
-export interface PartyIdentifier extends SchemedId {
+export interface PartyIdentifier extends OptionalSchemeId {
   /** True for the party's legal registration (UBL `PartyLegalEntity/CompanyID`). */
   legal?: boolean;
 }
@@ -66,10 +77,14 @@ export interface Party {
    * The GST registration the document quotes: `AU:ABN` or `NZ:GST`. An NZBN
    * isn't one, and is refused here: give it in `identifiers`.
    */
-  tax_id?: SchemedId;
+  tax_id?: Identifier;
   identifiers?: PartyIdentifier[];
-  /** Peppol electronic address. `scheme` is an EAS code such as "0151". */
-  endpoint?: SchemedId;
+  /**
+   * Peppol electronic address. `scheme` is an EAS code such as "0151".
+   * @remarks The scheme is mandatory: `toUbl` refuses one with none under
+   * ibr-062 (seller) or ibr-063 (buyer).
+   */
+  endpoint?: OptionalSchemeId;
   address?: Address;
   contact?: Contact;
 }
@@ -92,7 +107,7 @@ export interface References {
 /** A delivery. */
 export interface Delivery {
   date?: IsoDate;
-  location?: { id?: SchemedId; address?: Address };
+  location?: { id?: OptionalSchemeId; address?: Address };
   party_name?: string;
 }
 
@@ -217,9 +232,11 @@ export interface Line {
   buyer_item_id?: string;
   /**
    * The item's standard id (ibt-157): its scheme an ISO 6523 ICD code, such
-   * as `0160`, or `GTIN` (ibr-064, ibr-cl-21).
+   * as `0160`, or `GTIN` (ibr-cl-21).
+   * @remarks The scheme is mandatory: `toUbl` refuses one with none under
+   * ibr-064.
    */
-  barcode?: SchemedId;
+  barcode?: OptionalSchemeId;
   /** ISO 3166-1 alpha-2 (ibt-159, ibr-cl-15). */
   origin_country?: string;
   order_line_ref?: string;

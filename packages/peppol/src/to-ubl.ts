@@ -43,9 +43,10 @@ import {
   type BookkeeDocument,
   type Line,
   type LineAllowanceCharge,
+  type OptionalSchemeId,
   type Party,
+  type PartyIdentifier,
   type PaymentMeans,
-  type SchemedId,
   type TaxCode,
   type Totals,
   type UnmappedFragment,
@@ -3534,9 +3535,9 @@ function convert(
         [`${ptr}/tax_id/scheme`],
         `${ptr === "/buyer" ? "The buyer" : "The seller"}'s tax id (${terms.tax}) is its GST registration: an NZBN belongs in identifiers`,
       );
-    const listed: [SchemedId | undefined, string, string][] = [
+    const listed: [OptionalSchemeId | undefined, string, string][] = [
       [party?.endpoint, `${ptr}/endpoint/value`, terms.endpoint],
-      ...(party?.identifiers ?? []).map((id, i): [SchemedId, string, string] => [
+      ...(party?.identifiers ?? []).map((id, i): [OptionalSchemeId, string, string] => [
         id,
         `${ptr}/identifiers/${i}/value`,
         id.legal === true ? terms.legal : terms.id,
@@ -3711,7 +3712,7 @@ function convert(
   const legalFor = (party: Party | undefined, ptr: string, ibt: string): Ref | undefined => {
     const index = (party?.identifiers ?? []).findIndex((id) => id.legal === true);
     if (index !== -1) {
-      const id = party?.identifiers?.[index] as SchemedId;
+      const id = party?.identifiers?.[index] as PartyIdentifier;
       const scheme = icdFor(id.scheme);
       const at = `${ptr}/identifiers/${index}/value`;
       // One with no ISO 6523 code is refused under ibr-cl-11, below.
@@ -4551,7 +4552,7 @@ function convert(
     );
   }
 
-  function locationId(id: SchemedId | undefined): Built {
+  function locationId(id: OptionalSchemeId | undefined): Built {
     if (id === undefined) return undefined;
     // One with no ISO 6523 code is refused under ibr-cl-26.
     const scheme = icdFor(id.scheme);
