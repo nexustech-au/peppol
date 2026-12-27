@@ -1974,3 +1974,55 @@ describe("an item's GST is derived to the decimals GST is given with, as toUbl c
     ).toEqual(["Line 2's GST is 6; its net 55.00 × 10% is 5.50, more than 0.01 away"]);
   });
 });
+
+describe("a party's trading name", () => {
+  const named = (xml: string, ...names: string[][]) => {
+    let out = xml;
+    let from = 0;
+    for (const party of names) {
+      const at = out.indexOf("<cac:PostalAddress>", from);
+      const inserted = party
+        .map((n) => `<cac:PartyName><cbc:Name>${n}</cbc:Name></cac:PartyName>`)
+        .join("");
+      out = out.slice(0, at) + inserted + out.slice(at);
+      from = at + inserted.length + 1;
+    }
+    return out;
+  };
+
+  test("is its PartyName (ibt-028, ibt-045), read and written; the legal name stays its RegistrationName", () => {
+    const xml = named(INVOICE, ["Harbour Supplies"], ["Bayside Cafe"]);
+    const { document } = toJson(xml);
+    expect(document.supplier?.trading_name).toBe("Harbour Supplies");
+    expect(document.buyer?.trading_name).toBe("Bayside Cafe");
+    expect(document.supplier?.name).toBe(toJson(INVOICE).document.supplier?.name);
+    expect(document.ext).toEqual(toJson(INVOICE).document.ext);
+    for (const target of TARGETS) {
+      const back = toUbl(document, { target });
+      if (!back.ok) throw new Error(JSON.stringify(back.refusals));
+      for (const [party, name] of [
+        ["AccountingSupplierParty", "Harbour Supplies"],
+        ["AccountingCustomerParty", "Bayside Cafe"],
+      ])
+        expect(back.xml).toMatch(
+          new RegExp(
+            `<cac:${party}>[\\s\\S]*?<cac:PartyName>\\s*<cbc:Name>${name}</cbc:Name>\\s*</cac:PartyName>\\s*<cac:PostalAddress>`,
+          ),
+        );
+      expect(Object.values(back.paths)).toEqual(
+        expect.arrayContaining(["/supplier/trading_name", "/buyer/trading_name"]),
+      );
+      expect(toJson(back.xml).document.supplier?.trading_name).toBe("Harbour Supplies");
+    }
+  });
+
+  test("a second one is kept, and refused as PINT A-NZ allows one (ibr-099)", () => {
+    const { document } = toJson(named(INVOICE, ["Harbour Supplies", "Harbour Trading"]));
+    expect(document.supplier?.trading_name).toBe("Harbour Supplies");
+    expect(document.ext?.["org.peppol"]?.unmapped?.map((f) => f.path)).toContain(
+      "/Invoice/cac:AccountingSupplierParty[1]/cac:Party[1]/cac:PartyName[2]",
+    );
+    const back = toUbl(document, { target: "pint-aunz@1.1.4" });
+    expect(back.ok ? [] : back.refusals.map((r) => r.rule)).toContain("ibr-099");
+  });
+});

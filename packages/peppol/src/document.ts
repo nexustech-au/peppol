@@ -60,6 +60,8 @@ export interface Contact {
 export interface Party {
   /** The legal (registration) name. */
   name?: string;
+  /** Trading name. PINT ibt-028 (seller) and ibt-045 (buyer): the party's `PartyName`. */
+  trading_name?: string;
   /**
    * The GST registration the document quotes: `AU:ABN` or `NZ:GST`. An NZBN
    * isn't one, and is refused here: give it in `identifiers`.

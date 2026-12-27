@@ -4296,6 +4296,7 @@ function convert(
               schemeID: endpoint.scheme,
             }),
         ...ids,
+        b.group("cac:PartyName", [b.leaf("cbc:Name", p?.trading_name, `${ptr}/trading_name`)]),
         address("cac:PostalAddress", p?.address, `${ptr}/address`, country),
         b.group("cac:PartyTaxScheme", [
           b.leaf("cbc:CompanyID", taxValue, `${ptr}/tax_id/value`),

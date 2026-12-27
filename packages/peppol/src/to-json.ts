@@ -1331,6 +1331,8 @@ function partyOf(
 
   return tidy<Party>({
     name,
+    // The first; a second is kept, and refused (ibr-099, ibr-112).
+    trading_name: r.get(el, cac("PartyName"), cbc("Name")),
     tax_id: taxId,
     identifiers,
     endpoint:

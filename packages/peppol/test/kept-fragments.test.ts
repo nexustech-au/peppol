@@ -36,7 +36,8 @@ describe("kept fragments", () => {
               if (unchecked.length > 0 || elementMismatch(f)) flagged.push([f.path, unchecked]);
             }
         }
-      expect(kept).toBeGreaterThan(400);
+      // A floor, so the test reads fragments at all (a trading name is read, not kept).
+      expect(kept).toBeGreaterThan(350);
       expect(flagged).toEqual([]);
     },
   );
