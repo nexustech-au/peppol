@@ -126,8 +126,12 @@ describe("toJson maps the document", () => {
     expect(files).toEqual([]);
   });
 
-  test("the report's target is null unless given: toJson reads every version the same", () => {
-    expect(toJson(INVOICE).report.target).toBeNull();
+  test("the report's target is the one given, or the latest, 1.1.4", () => {
+    expect(toJson(INVOICE).report.target).toBe("pint-aunz@1.1.4");
+    expect(toJson(INVOICE, { target: "pint-aunz@1.1.3" }).report.target).toBe("pint-aunz@1.1.3");
+    expect(JSON.stringify(toJson(INVOICE))).toBe(
+      JSON.stringify(toJson(INVOICE, { target: "pint-aunz@1.1.4" })),
+    );
   });
 
   test("a credit note: type, the due date from the first payment means, two preceding invoices", () => {
@@ -897,13 +901,15 @@ describe("toJson maps the document", () => {
         "/Invoice/cac:TaxTotal[1]",
       ]);
       // Two tax totals with a breakdown: aligned-ibrp-021, as the validator fires;
-      // and ibr-co-15, which reads the first tax total, the WET one (observed).
+      // ibr-co-15, which reads the first tax total, the WET one (observed); and,
+      // at 1.1.4, ibr-sr-65 on two tax totals in the document currency.
       expect(report.warnings.map((w) => [w.code, w.path ?? w.rule])).toEqual([
         ["W_CURRENCY", "aligned-ibrp-021"],
         ["W_ARITH_TOTAL", "ibr-co-15"],
         ["W_TAX_NOT_GST", "/Invoice/cac:TaxTotal[1]/cac:TaxSubtotal[1]"],
         ["W_TAX_NOT_GST", "/Invoice/cac:TaxTotal[1]/cac:TaxSubtotal[1]"],
         ["W_TAX_NOT_GST", "/Invoice/cac:TaxTotal[1]/cac:TaxSubtotal[1]"],
+        ["W_CURRENCY", "/Invoice/cbc:DocumentCurrencyCode[1]"],
       ]);
     });
 
@@ -1027,11 +1033,13 @@ describe("toJson maps the document", () => {
         "<cac:TaxTotal>",
         `<cac:TaxTotal><cbc:TaxAmount currencyID="AUD">29.00</cbc:TaxAmount>${WET}</cac:TaxTotal><cac:TaxTotal>`,
       );
+      // W_CURRENCY: aligned-ibrp-021, and ibr-sr-65 at 1.1.4 (two in the document currency).
       expect(codes(total(withWet, "208.90"))).toEqual([
         "W_CURRENCY",
         "W_TAX_NOT_GST",
         "W_TAX_NOT_GST",
         "W_TAX_NOT_GST",
+        "W_CURRENCY",
       ]);
       expect(codes(total(withWet, "226.89"))).toContain("W_ARITH_TOTAL");
       // With it second, net + GST holds, and net + GST + WET doesn't.
@@ -1160,8 +1168,8 @@ describe("toJson maps the document", () => {
         const warned = toJson(xml, target === undefined ? {} : { target }).report.warnings.filter(
           (w) => w.code === "W_CURRENCY",
         );
-        // With no target, only what both targets fire.
-        const expected = both || target === "pint-aunz@1.1.4" ? ends.length : 0;
+        // With no target, what 1.1.4 fires.
+        const expected = both || target !== "pint-aunz@1.1.3" ? ends.length : 0;
         expect({ target, n: warned.length }).toEqual({ target, n: expected });
         for (const [i, w] of warned.entries())
           expect(w.path?.endsWith(ends[i] as string)).toBe(true);
@@ -1222,6 +1230,8 @@ describe("toJson maps the document", () => {
       "(PINT A-NZ's ibr-co-14: 1.1.3's check doesn't run on a credit note, and the library applies it anyway)",
     );
     expect(detail("pint-aunz@1.1.4")).not.toContain("1.1.3");
+    // With no target, as at 1.1.4: no 1.1.3 note.
+    expect(detail()).toBe(detail("pint-aunz@1.1.4"));
     expect(rules("pint-aunz@1.1.3")).toContain("ibr-co-15");
   });
 
@@ -1739,10 +1749,10 @@ describe("toJson: each item's GST is its net × its percent, rounded, and its to
       toJson(xml, target === undefined ? {} : { target })
         .report.warnings.filter((w) => w.code === "W_LINE_GST")
         .map((w) => w.detail);
-    // With no target, the GST is rounded to the fewest decimals of any: two.
+    // With no target, as at 1.1.4.
     const atRow = (sum: string) =>
       `The GST of the items at S10, each its net × its percent rounded, sums to ${sum}; the breakdown's is 1.005, more than 0.001 an item away (1 item), which toUbl refuses`;
-    expect(detail()).toEqual([`${atRow("1.00")} at pint-aunz@1.1.4`]);
+    expect(detail()).toEqual([atRow("1.000")]);
     expect(detail("pint-aunz@1.1.4")).toEqual([atRow("1.000")]);
     expect(detail("pint-aunz@1.1.3")).toEqual([]);
     // toUbl's own check, at each target.
@@ -1901,8 +1911,7 @@ describe("an item's GST is derived to the decimals GST is given with, as toUbl c
         (l) => l.tax?.amount,
       );
     // Given with two: two, in JPY, BHD and CLF at each target, as the floor
-    // is the currency's minor unit or 2, the fewer. With no target, the
-    // fewest of any target's, so it's written at each.
+    // is the currency's minor unit or 2, the fewer. With no target, as at 1.1.4.
     expect(amounts("JPY")).toEqual(["10.00", "5.50"]);
     expect(amounts("BHD", "pint-aunz@1.1.4")).toEqual(["10.00", "5.50"]);
     expect(amounts("BHD", "pint-aunz@1.1.3")).toEqual(["10.00", "5.50"]);

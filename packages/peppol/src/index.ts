@@ -43,12 +43,11 @@ export {
 export type { ConversionReport, ConversionWarning, DerivedTerm } from "./report";
 export {
   CUSTOMIZATION_ID,
+  DEFAULT_TARGET,
   isTarget,
-  PINT_AUNZ_1_1_4_MANDATORY,
   PROFILE_ID,
   TARGETS,
   type Target,
-  targetOn,
 } from "./targets";
 export { type EmbeddedFile, type ToJsonOptions, type ToJsonResult, toJson } from "./to-json";
 export {

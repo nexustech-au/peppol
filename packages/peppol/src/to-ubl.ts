@@ -85,7 +85,7 @@ import {
   newReport,
 } from "./report";
 import { icdFor, identifierRule } from "./schemes";
-import { CUSTOMIZATION_ID, isTarget, PROFILE_ID, type Target, targetOn } from "./targets";
+import { CUSTOMIZATION_ID, DEFAULT_TARGET, isTarget, PROFILE_ID, type Target } from "./targets";
 import { UBL_AGGREGATE_TYPES, UBL_MODELS } from "./ubl-schema";
 import { isUuidv7 } from "./uuid";
 import { parseXml } from "./xml/parse";
@@ -104,10 +104,8 @@ import { countProblems, elementType } from "./xsd";
 
 /** Options for {@link toUbl}. */
 export interface ToUblOptions {
-  /** The PINT A-NZ version to write. Default: the version mandatory on `conversionDate`. */
+  /** The PINT A-NZ version to write. Default: {@link DEFAULT_TARGET}, the latest. */
   target?: Target;
-  /** The day of the conversion (YYYY-MM-DD), to pick the default target. The function reads no clock. */
-  conversionDate?: string;
   /**
    * Validation-only mode: for a supplier with neither an
    * ABN nor an NZBN, write the UBL without the seller's electronic address
@@ -1335,8 +1333,8 @@ const isSecondCategory = (r: RefusalEntry) =>
  * to ibr-co-16 exactly).
  *
  * It does not validate: run the Rust validator on the UBL. Pure: no I/O, no
- * clock, no network. Pass `target`, or `conversionDate` to pick the version
- * mandatory that day.
+ * clock, no network. It writes {@link DEFAULT_TARGET}, the latest version,
+ * unless `target` names another.
  *
  * A document allowance or charge with a second standard rate in GST, kept as
  * received, is read by its first category and written with both. Only when
@@ -1380,10 +1378,7 @@ function convert(
   if (options.target !== undefined && !isTarget(options.target)) {
     throw new RangeError(`Unknown target ${String(options.target)}`);
   }
-  if (options.target === undefined && options.conversionDate === undefined) {
-    throw new TypeError("Give a target or a conversionDate: toUbl reads no clock");
-  }
-  const target = options.target ?? targetOn(options.conversionDate as string);
+  const target = options.target ?? DEFAULT_TARGET;
   // The code lists PINT A-NZ checks against at this target.
   const lists = pintCodeLists(target);
 

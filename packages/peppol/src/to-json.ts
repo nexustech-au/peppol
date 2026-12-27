@@ -59,7 +59,7 @@ import { currencyDecimals, pintCodeLists } from "./pint-code-lists";
 import { PUBLISHED_RULES } from "./published-rules";
 import { type ConversionReport, type DerivedTerm, newReport } from "./report";
 import { bookkeeScheme, identifierRule } from "./schemes";
-import { CUSTOMIZATION_ID, isTarget, TARGETS, type Target } from "./targets";
+import { CUSTOMIZATION_ID, DEFAULT_TARGET, isTarget, type Target } from "./targets";
 import { isUuidv7 } from "./uuid";
 import { parseXml, type XmlLimits } from "./xml/parse";
 import { NS, stepName, textOf, type XmlElement } from "./xml/tree";
@@ -72,7 +72,7 @@ export interface ToJsonOptions extends XmlLimits {
   /**
    * The PINT A-NZ version the caller received the document under: recorded in the
    * report, and the version whose rules a warning follows where 1.1.3 and 1.1.4
-   * differ. With none, a warning is given where either version's rule fires.
+   * differ. Default: {@link DEFAULT_TARGET}, the latest.
    */
   target?: Target;
   /**
@@ -249,7 +249,8 @@ export function toJson(xml: string | Uint8Array, options: ToJsonOptions = {}): T
   }
 
   const r = new Reader(root);
-  const report = newReport("ubl_to_bookkee", options.target ?? null);
+  const target: Target = options.target ?? DEFAULT_TARGET;
+  const report = newReport("ubl_to_bookkee", target);
   const warn = (code: string, detail: string, pointer?: string, rule?: string) =>
     report.warnings.push({
       code,
@@ -302,7 +303,7 @@ export function toJson(xml: string | Uint8Array, options: ToJsonOptions = {}): T
     // PINT A-NZ reads some amounts as raw text: padding that it counts is warned.
     const raw = textOf(el);
     if (raw !== printed) {
-      const rules = rawTextRules(el.local, parent?.local, raw, printed, cur, options.target);
+      const rules = rawTextRules(el.local, parent?.local, raw, printed, cur, target);
       if (rules.length > 0)
         report.warnings.push({
           code: "W_AMOUNT_TRIMMED",
@@ -727,18 +728,11 @@ export function toJson(xml: string | Uint8Array, options: ToJsonOptions = {}): T
 
   // Each item's GST is derived to the decimals GST is given with (its
   // breakdown and total), at least the currency's ISO 4217 minor unit (or 2,
-  // where it has more) and at most what the target allows, as toUbl checks it; with no target, the fewest of
-  // any, so the document is written at each.
-  // A row is checked at one unit of it an item, at each target in scope.
+  // where it has more) and at most what the target allows, as toUbl checks it.
+  // A row is checked at one unit of it an item.
   const given = [...taxes.map((t) => t.amount), totals?.tax];
-  const minors = (options.target === undefined ? TARGETS : [options.target]).map((target) => ({
-    target,
-    minor: gstDecimals(given, currency, target),
-  }));
-  const scale = Math.min(...minors.map((m) => m.minor));
-  report.derived.push(
-    ...allocateGst(codes.list, lines, allowancesCharges, taxes, scale, minors, warn),
-  );
+  const scale = gstDecimals(given, currency, target);
+  report.derived.push(...allocateGst(codes.list, lines, allowancesCharges, taxes, scale, warn));
 
   const document = tidy<BookkeeDocument>({
     bookkee: BOOKKEE_VERSION,
@@ -828,8 +822,8 @@ export function toJson(xml: string | Uint8Array, options: ToJsonOptions = {}): T
     );
   }
   // 1.1.3's ibr-co-14 doesn't run on a credit note: the library applies it
-  // anyway, as its own limit, and says so at 1.1.3 or with no target.
-  const co14Note = isCreditNote && options.target !== "pint-aunz@1.1.4" ? CO14_CREDIT_NOTE_113 : "";
+  // anyway, as its own limit, and says so at 1.1.3.
+  const co14Note = isCreditNote && target === "pint-aunz@1.1.3" ? CO14_CREDIT_NOTE_113 : "";
   let mappedCo15: ReturnType<typeof checkArithmetic>[number] | undefined;
   for (const failure of checkArithmetic(document, nets, linesTotal, ZERO)) {
     const eight = /^aligned-ibrp-([szego])-08-aunz$/.exec(failure.rule);
@@ -864,15 +858,13 @@ export function toJson(xml: string | Uint8Array, options: ToJsonOptions = {}): T
   // ibr-co-15 reads one tax total's amount as the document's tax (observed):
   // 1.1.4 the first in the document currency, 1.1.3 the first tax total, and
   // none when that one is in another currency, which fails the rule. Where
-  // that isn't the total mapped, it is read on its own; with no target, it is
-  // warned where both targets fire it.
+  // that isn't the total mapped, it is read on its own.
   {
-    const read = (target: Target) =>
+    const tt =
       target === "pint-aunz@1.1.3"
-        ? taxTotals.slice(0, 1).filter((tt) => inCurrency.includes(tt))[0]
+        ? taxTotals.slice(0, 1).filter((t) => inCurrency.includes(t))[0]
         : inCurrency[0];
-    const fails = (target: Target): string | undefined => {
-      const tt = read(target);
+    const fails = (): string | undefined => {
       if (tt !== undefined && tt === taxTotal)
         return mappedCo15 === undefined ? undefined : `[ibr-co-15] ${mappedCo15.message}`;
       const el = tt === undefined ? undefined : r.one(tt, cbc("TaxAmount"));
@@ -889,15 +881,12 @@ export function toJson(xml: string | Uint8Array, options: ToJsonOptions = {}): T
         ? undefined
         : `[ibr-co-15] The total, ${totals?.total}, isn't the net plus the tax PINT A-NZ ${target.slice(-5)} reads, ${xmlTrim(amount as string)}, from another tax total than the one mapped`;
     };
-    const at = options.target === undefined ? TARGETS : [options.target];
-    const found = at.map(fails);
-    if (found.every((f) => f !== undefined))
+    const found = fails();
+    if (found !== undefined)
       warn(
         "W_ARITH_TOTAL",
-        found[0] as string,
-        at.some((t) => read(t) !== taxTotal)
-          ? "/totals/total"
-          : (mappedCo15?.pointers[0] as string),
+        found,
+        tt !== taxTotal ? "/totals/total" : (mappedCo15?.pointers[0] as string),
         "ibr-co-15",
       );
   }
@@ -988,17 +977,11 @@ export function toJson(xml: string | Uint8Array, options: ToJsonOptions = {}): T
   }
 
   // The document currency is kept as given. The warnings are each rule the source
-  // fails, at the target; with none given, only what both targets fire.
-  const at114 = options.target === "pint-aunz@1.1.4";
+  // fails, at the target.
+  const at114 = target === "pint-aunz@1.1.4";
   const currencyEl = r.one(root, cbc("DocumentCurrencyCode"));
-  // A currency code fails at the target's list; with no target, only one on neither
-  // list fails at both.
-  const currencyLists = (
-    options.target === undefined
-      ? (["pint-aunz@1.1.3", "pint-aunz@1.1.4"] as const)
-      : [options.target]
-  ).map((t) => pintCodeLists(t).currency);
-  const listed = (code: string) => currencyLists.some((list) => list.has(code));
+  const currencyList = pintCodeLists(target).currency;
+  const listed = (code: string) => currencyList.has(code);
   const currencyWarning = (rule: string, detail: string, el: XmlElement) =>
     report.warnings.push({
       code: "W_CURRENCY",
@@ -1184,7 +1167,7 @@ export function toJson(xml: string | Uint8Array, options: ToJsonOptions = {}): T
       });
       return;
     }
-    const unchecked = keptUnchecked(fragment, options.target);
+    const unchecked = keptUnchecked(fragment, target);
     if (unchecked.length > 0)
       report.warnings.push({
         code: "W_UNMAPPED_REFUSED",
@@ -1626,7 +1609,6 @@ function allocateGst(
   acs: AllowanceCharge[],
   taxes: readonly TaxBreakdown[],
   scale: number,
-  minors: readonly { target: Target; minor: number }[],
   warn: Warn,
 ): DerivedTerm[] {
   const dec = (v: string | undefined) =>
@@ -1714,16 +1696,10 @@ function allocateGst(
     const row = sum(rowAmounts as Decimal[]);
     const off = subtract(row, itemsSum);
     const distance = off.units < 0n ? times(off, -1n) : off;
-    const refusing = minors.filter(
-      ({ minor }) => compare(distance, { units: BigInt(members.length), scale: minor }) > 0,
-    );
-    if (refusing.length === 0) return;
-    const units = [...new Set(refusing.map(({ minor }) => format({ units: 1n, scale: minor })))];
-    const where =
-      refusing.length === minors.length ? "" : ` at ${refusing.map((m) => m.target).join(" and ")}`;
+    if (compare(distance, { units: BigInt(members.length), scale }) <= 0) return;
     warn(
       "W_LINE_GST",
-      `The GST of the items at ${code.id}, each its net × its percent rounded, sums to ${format(itemsSum)}; the breakdown's is ${format(row)}, more than ${units.join(" or ")} an item away (${members.length} ${members.length === 1 ? "item" : "items"}), which toUbl refuses${where}`,
+      `The GST of the items at ${code.id}, each its net × its percent rounded, sums to ${format(itemsSum)}; the breakdown's is ${format(row)}, more than ${format({ units: 1n, scale })} an item away (${members.length} ${members.length === 1 ? "item" : "items"}), which toUbl refuses`,
       pointer,
     );
   });
@@ -1816,7 +1792,7 @@ const RAW_TOTAL_RULES: ReadonlyMap<string, string> = new Map([
  * aligned-ibrp-005 (any amount but a price) and, on a monetary total or the tax
  * total's amount, ibr-091 or ibr-121 to -125. Both count the characters after the
  * point (2 at 1.1.3, the currency's decimals at 1.1.4); 1.1.4's totals refuse any
- * whitespace. With no target, either version's.
+ * whitespace.
  */
 function rawTextRules(
   name: string,
@@ -1824,7 +1800,7 @@ function rawTextRules(
   raw: string,
   printed: string,
   currency: string | undefined,
-  target: Target | undefined,
+  target: Target,
 ): string[] {
   const total =
     parent === "LegalMonetaryTotal"
@@ -1832,21 +1808,18 @@ function rawTextRules(
       : parent === "TaxTotal" && name === "TaxAmount"
         ? "ibr-124"
         : undefined;
-  const at113 = target !== "pint-aunz@1.1.4";
-  const at114 = target !== "pint-aunz@1.1.3";
+  const at114 = target === "pint-aunz@1.1.4";
   const decimals = (text: string) => {
     const point = text.indexOf(".");
     return point === -1 ? 0 : text.length - point - 1;
   };
   const counts = (allowed: number) => decimals(raw) > allowed && decimals(printed) <= allowed;
   const rules: string[] = [];
-  if (total !== undefined && ((at114 && /[ \t\n\r]/.test(raw)) || (at113 && counts(2))))
-    rules.push(total);
+  if (total !== undefined && (at114 ? /[ \t\n\r]/.test(raw) : counts(2))) rules.push(total);
   if (
     name.endsWith("Amount") &&
     !name.endsWith("PriceAmount") &&
-    ((at113 && counts(currencyDecimals(currency, "pint-aunz@1.1.3"))) ||
-      (at114 && counts(currencyDecimals(currency, "pint-aunz@1.1.4"))))
+    counts(currencyDecimals(currency, target))
   )
     rules.push("aligned-ibrp-005");
   return rules;

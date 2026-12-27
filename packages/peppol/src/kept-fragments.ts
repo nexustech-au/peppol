@@ -19,7 +19,7 @@ import { EXISTS_RULE_IDS } from "./kept-exists";
 import { keptEvaluated } from "./kept-rules";
 import { valueRulesAt } from "./kept-values";
 import { PUBLISHED_RULES } from "./published-rules";
-import type { Target } from "./targets";
+import { DEFAULT_TARGET, type Target } from "./targets";
 import { parseXml } from "./xml/parse";
 import { childrenNamed, NS, stepName, textOf, type XmlElement, xmlTrim } from "./xml/tree";
 import { attributeProblems, childProblems, parentType, schemaProblems } from "./xsd";
@@ -548,14 +548,14 @@ function holdsOtherScheme(el: XmlElement): boolean {
 
 /**
  * The rules that can fail on a kept fragment at its place, at the target
- * (either, with none), that the library doesn't evaluate there: toUbl
+ * (default {@link DEFAULT_TARGET}), that the library doesn't evaluate there: toUbl
  * refuses a fragment with any under `unmapped`, and toJson warns of it.
  * None for one holding a tax scheme other than GST, which toUbl refuses as
  * such (keptNotGst), and none for one keptRules reads no rule on (an
  * element that isn't what its path names, or one that isn't well-formed:
  * placing it says so).
  */
-export function keptUnchecked(fragment: KeptFragment, target?: Target): string[] {
+export function keptUnchecked(fragment: KeptFragment, target: Target = DEFAULT_TARGET): string[] {
   if (typeof fragment?.path !== "string" || typeof fragment.xml !== "string") return [];
   const el = elementOf(fragment);
   if (el !== undefined && holdsOtherScheme(el)) return [];
@@ -627,12 +627,11 @@ export function keptSchemaFailures(fragments: readonly KeptFragment[]): number[]
 
 /**
  * The rules that can fail on what a kept fragment holds, placed at its path,
- * at the target: the PINT A-NZ rules tested at a node of it or reading one.
- * With no target, the rules of either. In a fixed
- * order. Empty for a fragment that isn't what its path names, or isn't
+ * at the target (default {@link DEFAULT_TARGET}): the PINT A-NZ rules tested
+ * at a node of it or reading one. In a fixed order. Empty for a fragment that isn't what its path names, or isn't
  * well-formed (see elementMismatch).
  */
-export function keptRules(fragment: KeptFragment, target?: Target): string[] {
+export function keptRules(fragment: KeptFragment, target: Target = DEFAULT_TARGET): string[] {
   return reachingRules(COVERAGE, fragment, target);
 }
 
@@ -640,7 +639,7 @@ export function keptRules(fragment: KeptFragment, target?: Target): string[] {
 export function reachingRules(
   rules: readonly CoveredRule[],
   fragment: KeptFragment,
-  target?: Target,
+  target: Target,
 ): string[] {
   if (elementMismatch(fragment)) return [];
   const el = elementOf(fragment);
@@ -649,8 +648,7 @@ export function reachingRules(
   if (tree === undefined) return [];
   const out: string[] = [];
   for (const rule of rules) {
-    const at = target === undefined || rule.targets.includes(target);
-    if (at && ruleReaches(rule, tree.root, tree.kept)) out.push(rule.id);
+    if (rule.targets.includes(target) && ruleReaches(rule, tree.root, tree.kept)) out.push(rule.id);
   }
   return out;
 }
@@ -664,7 +662,7 @@ export function reachingRules(
  */
 export function uncheckedRules(
   fragment: KeptFragment,
-  target: Target | undefined,
+  target: Target,
   evaluated: ReadonlySet<string>,
 ): string[] {
   return keptRules(fragment, target).filter(

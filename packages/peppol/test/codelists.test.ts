@@ -33,7 +33,7 @@ import {
 } from "../src/participant";
 import { pintCodeLists } from "../src/pint-code-lists";
 import { bookkeeScheme, icdFor } from "../src/schemes";
-import { isTarget, PINT_AUNZ_1_1_4_MANDATORY, TARGETS, targetOn } from "../src/targets";
+import { DEFAULT_TARGET, isTarget, TARGETS } from "../src/targets";
 import { parseXml } from "../src/xml/parse";
 import { childElements, textOf } from "../src/xml/tree";
 import { ARTEFACTS } from "./helpers";
@@ -294,12 +294,9 @@ describe("schemes and targets", () => {
     expect(bookkeeScheme("0160", "x")).toBe("0160");
   });
 
-  test("the default target follows the mandatory date, and reads no clock", () => {
+  test("the default target is the latest", () => {
     expect(TARGETS).toEqual(["pint-aunz@1.1.3", "pint-aunz@1.1.4"]);
-    expect(PINT_AUNZ_1_1_4_MANDATORY).toBe("2027-03-08");
-    expect(targetOn("2027-03-07")).toBe("pint-aunz@1.1.3");
-    expect(targetOn("2027-03-08")).toBe("pint-aunz@1.1.4");
-    expect(() => targetOn("8 March 2027")).toThrow(RangeError);
+    expect(DEFAULT_TARGET).toBe("pint-aunz@1.1.4");
     expect(isTarget("pint-aunz@1.1.4")).toBe(true);
     expect(isTarget("pint-aunz@1.0")).toBe(false);
     expect(isTarget(4)).toBe(false);

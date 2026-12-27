@@ -120,17 +120,15 @@ const figuresDoc = (
   });
 
 describe("options", () => {
-  test("the target defaults to the version mandatory on the conversion date", () => {
+  test("the target defaults to the latest, 1.1.4; 1.1.3 is written when asked for", () => {
     const d = doc("payment");
-    expect(ok(d, { conversionDate: "2027-03-07" }).report.target).toBe("pint-aunz@1.1.3");
-    expect(ok(d, { conversionDate: "2027-03-08" }).report.target).toBe("pint-aunz@1.1.4");
-    expect(ok(d, { target: "pint-aunz@1.1.3", conversionDate: "2027-12-18" }).report.target).toBe(
-      "pint-aunz@1.1.3",
-    );
+    expect(ok(d).report.target).toBe("pint-aunz@1.1.4");
+    expect(ok(d, {}).report.target).toBe("pint-aunz@1.1.4");
+    expect(JSON.stringify(toUbl(d))).toBe(JSON.stringify(toUbl(d, { target: "pint-aunz@1.1.4" })));
+    expect(ok(d, { target: "pint-aunz@1.1.3" }).report.target).toBe("pint-aunz@1.1.3");
   });
 
-  test("toUbl reads no clock: with neither target nor date it throws", () => {
-    expect(() => toUbl(doc("payment"))).toThrow(TypeError);
+  test("an unknown target throws", () => {
     expect(() => toUbl(doc("payment"), { target: "pint-aunz@2" as never })).toThrow(RangeError);
   });
 
@@ -2438,8 +2436,8 @@ describe("values outside the types, and bad values", () => {
       const r = refused(value as never);
       expect(refusalsOf(r)).toEqual([["type", "invalid_value", [""]]]);
     }
-    // Options of null are read as none: no target, so it throws as documented.
-    expect(() => toUbl(doc("payment"), null as never)).toThrow(TypeError);
+    // Options of null are read as none: the default target.
+    expect(ok(doc("payment"), null as never).report.target).toBe("pint-aunz@1.1.4");
     expect(refused(null as never, { target: "pint-aunz@1.1.3" }).target).toBe("pint-aunz@1.1.3");
   });
 

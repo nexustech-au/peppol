@@ -716,7 +716,7 @@ describe.skipIf(!READY)(
     });
 
     // The document currency and, with a tax currency, a second tax total in it: each
-    // rule the source fails is warned at its target; with none, what both fire.
+    // rule the source fails is warned at its target; with none, at 1.1.4.
     test.each([
       ["aud", "NZD", true, "AUD"],
       [" AUD", "NZD", true, "AUD"],
@@ -745,9 +745,6 @@ describe.skipIf(!READY)(
             `</cac:TaxTotal><cac:TaxTotal><cbc:TaxAmount currencyID="NZD">${amount}</cbc:TaxAmount></cac:TaxTotal>`,
           );
         const fired = Object.fromEntries(TARGETS.map((t) => [t, validate(xml, t).all]));
-        const both = (fired[TARGETS[0]] as string[]).filter((r) =>
-          (fired[TARGETS[1]] as string[]).includes(r),
-        );
         for (const target of [...TARGETS, undefined]) {
           const warned = [
             ...new Set(
@@ -756,7 +753,7 @@ describe.skipIf(!READY)(
                 .map((w) => w.rule),
             ),
           ].sort();
-          const want = target === undefined ? both : (fired[target] as string[]);
+          const want = fired[target ?? "pint-aunz@1.1.4"] as string[];
           expect({ target, warned }).toEqual({ target, warned: want });
         }
       },
