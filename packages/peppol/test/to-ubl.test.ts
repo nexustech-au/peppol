@@ -5306,6 +5306,22 @@ describe("mandatory fields refused at themselves, with no knock-ons", () => {
     ]);
   });
 
+  test("a null allowance or charge is refused at it alone, under its group, with no missing kind", () => {
+    const docLevel = doc("allowances-charges", (d) => {
+      (d as { allowances_charges: unknown[] }).allowances_charges = [null];
+    });
+    expect(rulesOf(docLevel).map((r) => [r[0], r[2]])).toEqual([
+      ["ibg-20", ["/allowances_charges/0"]],
+    ]);
+    const lineLevel = doc("payment", (d) => {
+      const line = d.lines?.[0] as { allowances_charges?: unknown[] } | undefined;
+      if (line !== undefined) line.allowances_charges = [null];
+    });
+    expect(rulesOf(lineLevel).map((r) => [r[0], r[2]])).toEqual([
+      ["ibg-27", ["/lines/0/allowances_charges/0"]],
+    ]);
+  });
+
   test("a tax id with no scheme: missing at its scheme, with no electronic-address knock-on", () => {
     for (const who of ["supplier", "buyer"] as const) {
       const d = doc("payment", (x) => {

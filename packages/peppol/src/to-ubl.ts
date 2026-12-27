@@ -2068,7 +2068,8 @@ function convert(
   const kindOf = (ac: { kind?: unknown } | undefined, pointer: string, term: string) => {
     if (ac === undefined || ac.kind !== undefined) return;
     kindsKnown = false;
-    if (refusedAt(`${pointer}/kind`)) return;
+    // An entry refused itself (null, say) is that one refusal.
+    if (refusedUnder(`${pointer}/kind`)) return;
     refuse(term, "missing_term", [`${pointer}/kind`], "An allowance or charge with no kind");
   };
   (given.allowances_charges ?? []).forEach((ac, i) => {
