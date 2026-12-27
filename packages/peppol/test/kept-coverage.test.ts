@@ -3,10 +3,13 @@
 // document (src/kept-counts.ts).
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
+import { keptExistsFindings } from "../src/kept-exists";
 import { type CoveredRule, keptRules, reachingRules, uncheckedRules } from "../src/kept-fragments";
 import { keptEvaluated } from "../src/kept-rules";
 import { toJson } from "../src/to-json";
 import { toUbl } from "../src/to-ubl";
+import { parseXml } from "../src/xml/parse";
+import type { XmlElement } from "../src/xml/tree";
 import { VECTORS } from "./helpers";
 
 const NS = [
@@ -146,5 +149,66 @@ describe("the count rules, on the written document", () => {
     const { document } = toJson(xml);
     const out = toUbl(document, { target: T114 });
     expect(out.ok ? [] : out.refusals.map((r) => r.rule)).toContain("ibr-sr-34");
+  });
+});
+
+describe("the existence rules, on the written document", () => {
+  const source = readFileSync(new URL("converter/out/allowances-charges.xml", VECTORS), "utf8");
+  const refusedRules = (xml: string) => {
+    const out = toUbl(toJson(xml).document, { target: T114 });
+    return out.ok ? [] : out.refusals.map((r) => [r.rule, r.pointers]);
+  };
+  test("a kept item attribute with no value fails ibr-054; with one it is written", () => {
+    const at = (inner: string) =>
+      source.replace(
+        "</cac:ClassifiedTaxCategory>\n    </cac:Item>",
+        `</cac:ClassifiedTaxCategory><cac:AdditionalItemProperty>${inner}</cac:AdditionalItemProperty>\n    </cac:Item>`,
+      );
+    expect(refusedRules(at("<cbc:Name>Colour</cbc:Name>"))).toContainEqual([
+      "ibr-054",
+      ["/ext/org.peppol/unmapped/0"],
+    ]);
+    expect(refusedRules(at("<cbc:Name>Colour</cbc:Name><cbc:Value>Red</cbc:Value>"))).toEqual([]);
+  });
+
+  test("a kept tax scheme with no company identifier fails ibr-sr-57", () => {
+    const xml = source.replace(
+      "</cac:PartyTaxScheme>\n      <cac:PartyLegalEntity>",
+      "</cac:PartyTaxScheme><cac:PartyTaxScheme><cac:TaxScheme><cbc:ID>VAT</cbc:ID></cac:TaxScheme></cac:PartyTaxScheme>\n      <cac:PartyLegalEntity>",
+    );
+    expect(refusedRules(xml).map(([rule]) => rule)).toContain("ibr-sr-57");
+  });
+
+  test("an invoicing period kept with only a description fails ibr-co-19; with a code it passes", () => {
+    const found = keptExistsFindings(
+      parseXml(
+        `<Invoice xmlns="urn:oasis:names:specification:ubl:schema:xsd:Invoice-2" ${NS}><cac:InvoicePeriod><cbc:Description>x</cbc:Description></cac:InvoicePeriod></Invoice>`,
+      ),
+      new Map(),
+      T114,
+    );
+    // Where nothing is kept, the library's own period is checked where it is given.
+    expect(found).toEqual([]);
+    const root = parseXml(
+      `<Invoice xmlns="urn:oasis:names:specification:ubl:schema:xsd:Invoice-2" ${NS}><cac:InvoicePeriod><cbc:Description>x</cbc:Description></cac:InvoicePeriod></Invoice>`,
+    );
+    const period = root.children.find((c) => c.kind === "element") as XmlElement;
+    expect(
+      keptExistsFindings(root, new Map([[3, { el: period }]]), T114).map((f) => [
+        f.rule,
+        f.indexes,
+      ]),
+    ).toEqual([["ibr-co-19", [3]]]);
+    // Kept below the period: the description in a period otherwise empty.
+    const description = period.children.find((c) => c.kind === "element") as XmlElement;
+    expect(
+      keptExistsFindings(root, new Map([[1, { el: description }]]), T114).map((f) => f.indexes),
+    ).toEqual([[1]]);
+    // With a description code, it passes.
+    const coded = parseXml(
+      `<Invoice xmlns="urn:oasis:names:specification:ubl:schema:xsd:Invoice-2" ${NS}><cac:InvoicePeriod><cbc:DescriptionCode>3</cbc:DescriptionCode></cac:InvoicePeriod></Invoice>`,
+    );
+    const codedPeriod = coded.children.find((c) => c.kind === "element") as XmlElement;
+    expect(keptExistsFindings(coded, new Map([[0, { el: codedPeriod }]]), T114)).toEqual([]);
   });
 });

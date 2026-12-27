@@ -101,6 +101,10 @@ export const KEPT_READS: Readonly<Record<string, RegExp>> = (() => {
     "ibr-017": /^\/supplier(\/|$)/,
     "ibr-092": references,
     "ibr-093": /^\/totals(\/paid)?$/,
+    // A kept period part beside the period's dates (kept-exists.ts).
+    "ibr-co-19": /^\/(lines\/\d+\/)?period(\/|$)/,
+    // A kept tax scheme beside the party's tax identifier written (kept-exists.ts).
+    "ibr-sr-57": /^\/(supplier|buyer)\/tax_id(\/|$)/,
     // The price, or what it is derived from.
     "aligned-ibrp-004": /^\/lines\/\d+\/(unit_price|base_quantity|net|quantity)(\/|$)/,
     // A kept base quantity beside its line's unit, price and net.
@@ -150,6 +154,7 @@ export const KEPT_OWN: ReadonlySet<string> = new Set([
   "aligned-ibrp-055",
   "aligned-ibrp-057",
   "aligned-ibrp-058",
+  "ibr-054",
   "ibr-079",
   "ibr-082",
   "ibr-083",

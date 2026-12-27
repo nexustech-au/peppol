@@ -14,6 +14,7 @@
 // and toJson warns of it.
 
 import { COUNTED_RULES } from "./kept-counts";
+import { EXISTS_RULE_IDS } from "./kept-exists";
 import { PUBLISHED_RULES } from "./published-rules";
 import type { Target } from "./targets";
 import { parseXml } from "./xml/parse";
@@ -670,7 +671,8 @@ export function reachingRules(
 /**
  * The rules of keptRules that the library doesn't evaluate at the
  * fragment's place, given the set it does (from kept-rules.ts) and the
- * count rules it evaluates on the written document (kept-counts.ts). toUbl
+ * count and existence rules it evaluates on the written document
+ * (kept-counts.ts, kept-exists.ts). toUbl
  * refuses a fragment with any under `unmapped`, and toJson warns of it.
  */
 export function uncheckedRules(
@@ -678,5 +680,7 @@ export function uncheckedRules(
   target: Target | undefined,
   evaluated: ReadonlySet<string>,
 ): string[] {
-  return keptRules(fragment, target).filter((id) => !evaluated.has(id) && !COUNTED_RULES.has(id));
+  return keptRules(fragment, target).filter(
+    (id) => !evaluated.has(id) && !COUNTED_RULES.has(id) && !EXISTS_RULE_IDS.has(id),
+  );
 }

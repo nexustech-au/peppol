@@ -64,6 +64,7 @@ import {
 } from "./items";
 import { KEPT_READS, keptChecks } from "./kept-checks";
 import { keptCountFindings } from "./kept-counts";
+import { keptExistsFindings } from "./kept-exists";
 import { type Carried, elementMismatch, schemaFailures, uncheckedKind } from "./kept-fragments";
 import { isNzbnEndpoint, SCHEME_ABN, SCHEME_GLN } from "./participant";
 import { currencyDecimals, pintCodeLists } from "./pint-code-lists";
@@ -4380,7 +4381,10 @@ export function toUbl(
     COUNT_REFUSALS.set(refusal, group);
     if (!group.some((p) => refusedFor.has(p))) placedNotGst.push(refusal);
   }
-  for (const f of keptCountFindings(root, placed, target))
+  for (const f of [
+    ...keptCountFindings(root, placed, target),
+    ...keptExistsFindings(root, placed, target),
+  ])
     placedNotGst.push({
       rule: f.rule,
       reason: "invalid_value",
