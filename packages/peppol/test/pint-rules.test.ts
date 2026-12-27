@@ -20,7 +20,7 @@ import type {
   Totals,
 } from "../src/document";
 import { toUbl } from "../src/to-ubl";
-import { HAVE_ARTEFACTS, VECTORS } from "./helpers";
+import { HAVE_ARTEFACTS, type ValidatorResult, VECTORS, validatorFailures } from "./helpers";
 
 // Each test runs the validator on several documents, at both targets.
 setDefaultTimeout(120_000);
@@ -144,12 +144,8 @@ function failedRules(xml: string): Record<string, string[]> {
         target,
         file,
       ]);
-      const [report] = JSON.parse(run.stdout.toString()) as {
-        result: { steps?: { failed?: { rule: string }[] }[] };
-      }[];
-      out[target] = (report?.result.steps ?? []).flatMap((s) =>
-        (s.failed ?? []).map((f) => f.rule),
-      );
+      const [report] = JSON.parse(run.stdout.toString()) as { result: ValidatorResult }[];
+      out[target] = validatorFailures(report?.result);
     }
     return out;
   } finally {
@@ -171,6 +167,28 @@ function expectPasses(xml: string) {
   for (const [target, failed] of Object.entries(failedRules(xml)))
     expect({ target, failed }).toEqual({ target, failed: [] });
 }
+
+describe("the validator helper", () => {
+  test("a result whose rules didn't run isn't a pass", () => {
+    // No steps: the validator wasn't ready.
+    expect(validatorFailures({ status: "not-ready" })).toEqual([
+      "parse: missing",
+      "xsd: missing",
+      "pint: missing",
+      "pint-aunz: missing",
+    ]);
+    if (!READY) return;
+    // A schema-invalid document: the validator skips both rule steps.
+    const failed = failedRules(
+      '<Invoice xmlns="urn:oasis:names:specification:ubl:schema:xsd:Invoice-2"/>',
+    );
+    for (const target of Object.keys(failed))
+      expect({ target, failed: failed[target] }).toEqual({
+        target,
+        failed: ["xsd: fail cvc-complex-type.2.4", "pint: skipped", "pint-aunz: skipped"],
+      });
+  });
+});
 
 describe("issue #42: refused where PINT A-NZ fails", () => {
   const allowance = (amount: string): AllowanceCharge => ({

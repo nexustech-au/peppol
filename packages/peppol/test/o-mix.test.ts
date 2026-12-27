@@ -24,7 +24,13 @@ import type {
   Totals,
 } from "../src/document";
 import { type ToUblOptions, toUbl } from "../src/to-ubl";
-import { HAVE_ARTEFACTS, toJson, VECTORS } from "./helpers";
+import {
+  HAVE_ARTEFACTS,
+  toJson,
+  type ValidatorResult,
+  VECTORS,
+  validatorFailures,
+} from "./helpers";
 
 setDefaultTimeout(120_000);
 
@@ -170,11 +176,12 @@ function firedORules(xml: string, target: string): string[] {
       target,
       file,
     ]);
-    const [report] = JSON.parse(run.stdout.toString()) as {
-      result: { steps?: { failed?: { rule: string }[] }[] };
-    }[];
-    const failed = (report?.result.steps ?? []).flatMap((s) => (s.failed ?? []).map((f) => f.rule));
-    return [...new Set(failed.filter((rule) => O_RULES.test(rule)))].sort();
+    const [report] = JSON.parse(run.stdout.toString()) as { result: ValidatorResult }[];
+    // The rules that didn't run are kept: an O rule can't be absent because it was skipped.
+    const failed = validatorFailures(report?.result).filter(
+      (rule) => O_RULES.test(rule) || rule.includes(": "),
+    );
+    return [...new Set(failed)].sort();
   } finally {
     rmSync(tmp, { recursive: true, force: true });
   }

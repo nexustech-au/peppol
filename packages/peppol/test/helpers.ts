@@ -90,3 +90,39 @@ export const TEST_ID = "019400a0-0000-7000-8000-000000000000";
 /** toJson, given {@link TEST_ID} as its id unless the call gives one. */
 export const toJson: typeof realToJson = (xml, options = {}) =>
   realToJson(xml, { id: TEST_ID, ...options });
+
+/** One file's result from the validator's JSON report. */
+export interface ValidatorResult {
+  status?: string;
+  steps?: {
+    step?: string;
+    status?: string;
+    failed?: { rule: string }[];
+    errors?: { code?: string }[];
+  }[];
+}
+
+/**
+ * The rules a validator result fails on, and anything that kept its rules
+ * from running: a parse or XSD step that didn't pass, or a PINT or PINT A-NZ
+ * step that was skipped or missing (the validator skips both when the XSD
+ * step fails, and gives no steps when it isn't ready). So an empty list means
+ * the document went through every rule and failed none.
+ */
+export function validatorFailures(result: ValidatorResult | undefined): string[] {
+  const steps = result?.steps ?? [];
+  const out: string[] = [];
+  for (const name of ["parse", "xsd"]) {
+    const step = steps.find((s) => s.step === name);
+    if (step?.status !== "pass")
+      out.push(
+        `${name}: ${step?.status ?? "missing"}${(step?.errors ?? []).map((e) => ` ${e.code}`).join("")}`,
+      );
+  }
+  for (const name of ["pint", "pint-aunz"]) {
+    const step = steps.find((s) => s.step === name);
+    if (step?.status !== "pass" && step?.status !== "fail")
+      out.push(`${name}: ${step?.status ?? "missing"}`);
+  }
+  return [...out, ...steps.flatMap((s) => (s.failed ?? []).map((f) => f.rule))];
+}
