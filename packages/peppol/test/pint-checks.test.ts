@@ -7,9 +7,8 @@
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import type { BookkeeDocument, Party, PaymentMeans } from "../src/document";
-import { toJson } from "../src/to-json";
 import { type Refusal, type ToUblOptions, type ToUblResult, toUbl } from "../src/to-ubl";
-import { VECTORS } from "./helpers";
+import { toJson, VECTORS } from "./helpers";
 
 const T114: ToUblOptions = { target: "pint-aunz@1.1.4" };
 const T113: ToUblOptions = { target: "pint-aunz@1.1.3" };

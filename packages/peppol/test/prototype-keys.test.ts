@@ -6,8 +6,8 @@ import { PeppolXmlError } from "../src/errors";
 import { identifierFormatRule } from "../src/identifier-formats";
 import { pintCodeLists } from "../src/pint-code-lists";
 import type { Target } from "../src/targets";
-import { toJson } from "../src/to-json";
 import { parseXml } from "../src/xml/parse";
+import { toJson } from "./helpers";
 
 const NAMES = [
   "constructor",

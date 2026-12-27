@@ -1,4 +1,5 @@
 import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { toJson as realToJson } from "../src/to-json";
 import { parseXml } from "../src/xml/parse";
 import type { XmlElement } from "../src/xml/tree";
 
@@ -82,3 +83,10 @@ export function leafFacts(xml: string): string[] {
   walk(parseXml(xml), "");
   return out.sort();
 }
+
+/** The fixed UUIDv7 the tests' documents are given: toJson invents none. */
+export const TEST_ID = "019400a0-0000-7000-8000-000000000000";
+
+/** toJson, given {@link TEST_ID} as its id unless the call gives one. */
+export const toJson: typeof realToJson = (xml, options = {}) =>
+  realToJson(xml, { id: TEST_ID, ...options });

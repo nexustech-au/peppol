@@ -9,9 +9,8 @@ import { describe, expect, setDefaultTimeout, test } from "bun:test";
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { toJson } from "../src/to-json";
 import { toUbl } from "../src/to-ubl";
-import { HAVE_ARTEFACTS, VECTORS } from "./helpers";
+import { HAVE_ARTEFACTS, toJson, VECTORS } from "./helpers";
 
 setDefaultTimeout(60_000);
 

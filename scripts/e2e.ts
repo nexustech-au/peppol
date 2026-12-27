@@ -127,7 +127,10 @@ for (const target of ["pint-aunz@1.1.3", "pint-aunz@1.1.4"]) {
   for (const kind of ["trn-invoice", "trn-creditnote"]) {
     const ex = join(repo, "artefacts/cache", target, kind, "example");
     for (const name of readdirSync(ex)) {
-      const { document } = toJson(readFileSync(join(ex, name)), { target: target as any });
+      const { document } = toJson(readFileSync(join(ex, name)), {
+        target: target as any,
+        id: "019400a0-0000-7000-8000-000000000001",
+      });
       const res: any = toUbl(document, { target: target as any });
       if (!res.ok) {
         problems++;

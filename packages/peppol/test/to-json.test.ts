@@ -7,9 +7,8 @@ import { readFileSync } from "node:fs";
 import { BOOKKEE_VERSION, type TaxBreakdown } from "../src/document";
 import { PeppolXmlError } from "../src/errors";
 import { TARGETS } from "../src/targets";
-import { toJson } from "../src/to-json";
 import { type ToUblResult, toUbl } from "../src/to-ubl";
-import { HAVE_ARTEFACTS, officialExamples, VECTORS } from "./helpers";
+import { HAVE_ARTEFACTS, officialExamples, toJson, VECTORS } from "./helpers";
 
 /** The pointers of toUbl's `unmapped` refusals for a document, each refusal's list. */
 function unmappedRefusals(document: Parameters<typeof toUbl>[0]): string[][] {
@@ -72,11 +71,11 @@ describe("toJson maps the document", () => {
   test("a plain invoice: header, parties, payment, totals, lines", () => {
     const { document, report, files } = toJson(new TextEncoder().encode(INVOICE), {
       target: "pint-aunz@1.1.4",
-      id: "doc-1",
+      id: "019400A0-0000-7000-B000-0000000000AB",
     });
     expect(document.bookkee).toBe(BOOKKEE_VERSION);
     expect(document.bookkee).toBe("0.3");
-    expect(document.id).toBe("doc-1");
+    expect(document.id).toBe("019400A0-0000-7000-B000-0000000000AB");
     expect(document.type).toBe("invoice");
     expect(document.number).toBe("INV-1004");
     expect(document.supplier?.endpoint).toEqual({ scheme: "0151", value: "51824753556" });

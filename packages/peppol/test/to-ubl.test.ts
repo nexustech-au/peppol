@@ -13,7 +13,6 @@ import type {
   TaxCode,
   Totals,
 } from "../src/document";
-import { toJson } from "../src/to-json";
 import {
   isIgnorableFailure,
   type Refusal,
@@ -21,7 +20,7 @@ import {
   type ToUblResult,
   toUbl,
 } from "../src/to-ubl";
-import { VECTORS } from "./helpers";
+import { toJson, VECTORS } from "./helpers";
 
 interface Vector {
   document: BookkeeDocument;

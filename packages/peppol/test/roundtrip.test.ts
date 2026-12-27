@@ -7,11 +7,17 @@
 import { describe, expect, test } from "bun:test";
 import { readdirSync, readFileSync, writeFileSync } from "node:fs";
 import type { BookkeeDocument } from "../src/document";
-import { toJson } from "../src/to-json";
 import { type ToUblOptions, toUbl } from "../src/to-ubl";
 import { parseXml } from "../src/xml/parse";
 import { NS, stepName, type XmlElement } from "../src/xml/tree";
-import { businessTerms, HAVE_ARTEFACTS, leafFacts, officialExamples, VECTORS } from "./helpers";
+import {
+  businessTerms,
+  HAVE_ARTEFACTS,
+  leafFacts,
+  officialExamples,
+  toJson,
+  VECTORS,
+} from "./helpers";
 
 const examples = officialExamples();
 
@@ -229,7 +235,7 @@ describe("converter vectors (vectors/converter)", () => {
 
     // JSON → UBL → JSON is equal but for derived terms, toUbl's or toJson's
     // (an item's total, the net plus its GST, say).
-    const read = toJson(result.xml);
+    const read = toJson(result.xml, { id: vector.document.id });
     const back = read.document;
     const readDerived = read.report.derived.flatMap((d) =>
       d.pointer === undefined ? [] : [d.pointer],

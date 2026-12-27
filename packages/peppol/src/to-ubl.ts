@@ -86,6 +86,7 @@ import {
 import { icdFor, identifierRule } from "./schemes";
 import { CUSTOMIZATION_ID, isTarget, PROFILE_ID, type Target, targetOn } from "./targets";
 import { UBL_AGGREGATE_TYPES, UBL_MODELS } from "./ubl-schema";
+import { isUuidv7 } from "./uuid";
 import { parseXml } from "./xml/parse";
 import {
   childrenNamed,
@@ -994,7 +995,8 @@ const byKind = (allowance: Field, charge: Field) => (entry: Record<string, unkno
 export const DOCUMENT_SHAPE: Field = field("type", {
   fields: {
     bookkee: always("bookkee"),
-    id: text("type"),
+    // Checked as a UUIDv7 below.
+    id: text("bookkee"),
     type: field("ibt-003", { oneOf: ["invoice", "credit_note", "debit_note", "other"] }),
     type_code: text("ibt-003"),
     currency: text("ibt-005"),
@@ -1425,6 +1427,22 @@ function convert(
       );
     return { ok: false, code: "PEPPOL_RULES_FAILED", target, refusals, warnings: report.warnings };
   }
+  // The document's id, a UUIDv7 its first producer chose: never made up here.
+  const docId = (document as unknown as Record<string, unknown>).id;
+  if (docId === undefined || (typeof docId === "string" && docId.trim() === ""))
+    refuse(
+      "bookkee",
+      "missing_term",
+      ["/id"],
+      "The document has no id: give the UUIDv7 its first producer chose",
+    );
+  else if (typeof docId === "string" && !isUuidv7(docId))
+    refuse(
+      "bookkee",
+      "invalid_value",
+      ["/id"],
+      `The document id ${JSON.stringify(docId)} isn't a UUIDv7`,
+    );
   // Options 0.3 removed: refused, never ignored. A document of another
   // version is that one refusal, so these are read after it.
   for (const option of REMOVED_OPTIONS)

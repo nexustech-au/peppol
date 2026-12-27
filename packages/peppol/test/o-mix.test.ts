@@ -23,9 +23,8 @@ import type {
   TaxCode,
   Totals,
 } from "../src/document";
-import { toJson } from "../src/to-json";
 import { type ToUblOptions, toUbl } from "../src/to-ubl";
-import { HAVE_ARTEFACTS, VECTORS } from "./helpers";
+import { HAVE_ARTEFACTS, toJson, VECTORS } from "./helpers";
 
 setDefaultTimeout(120_000);
 

@@ -6,6 +6,7 @@
   "covers": ["ibg-25", "ibt-151"],
   "document": {
     "bookkee": "0.3",
+    "id": "019400a0-0000-7000-8000-00000000000a",
     "type": "invoice",
     "currency": "NZD",
     "number": "K-0412",

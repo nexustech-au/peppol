@@ -60,6 +60,7 @@ import { PUBLISHED_RULES } from "./published-rules";
 import { type ConversionReport, type DerivedTerm, newReport } from "./report";
 import { bookkeeScheme, identifierRule } from "./schemes";
 import { CUSTOMIZATION_ID, isTarget, TARGETS, type Target } from "./targets";
+import { isUuidv7 } from "./uuid";
 import { parseXml, type XmlLimits } from "./xml/parse";
 import { NS, stepName, textOf, type XmlElement } from "./xml/tree";
 import { canonicalXml, escapeAttribute } from "./xml/write";
@@ -74,7 +75,12 @@ export interface ToJsonOptions extends XmlLimits {
    * differ. With none, a warning is given where either version's rule fires.
    */
   target?: Target;
-  /** The Bookkee document id to write (`id`). The converter invents none. */
+  /**
+   * The Bookkee document id to write (`id`): the UUIDv7 Bookkee, the first
+   * producer of its record, chose for it. The converter invents none: with
+   * no id, the document has none, a partial one, and `toUbl` refuses it at
+   * `/id`. One that isn't a UUIDv7 is a RangeError.
+   */
   id?: string;
 }
 
@@ -228,6 +234,9 @@ function accountScheme(branch: string | undefined, id: string): string | undefin
 export function toJson(xml: string | Uint8Array, options: ToJsonOptions = {}): ToJsonResult {
   if (options.target !== undefined && !isTarget(options.target)) {
     throw new RangeError(`Unknown target ${String(options.target)}`);
+  }
+  if (options.id !== undefined && (typeof options.id !== "string" || !isUuidv7(options.id))) {
+    throw new RangeError(`The id ${JSON.stringify(options.id)} isn't a UUIDv7`);
   }
   const root = parseXml(xml, options);
   const isInvoice = root.ns === NS.invoice && root.local === "Invoice";

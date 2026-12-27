@@ -6,6 +6,7 @@
   "covers": ["ibt-001"],
   "document": {
     "bookkee": "0.3",
+    "id": "019400a0-0000-7000-8000-000000000019",
     "type": "invoice",
     "currency": "AUD",
     "issue_date": "2026-11-28",

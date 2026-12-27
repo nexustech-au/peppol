@@ -6,6 +6,7 @@
   "covers": ["ibt-109", "ibt-110", "ibt-151"],
   "document": {
     "bookkee": "0.3",
+    "id": "019400a0-0000-7000-8000-00000000000b",
     "type": "invoice",
     "currency": "AUD",
     "number": "2293",

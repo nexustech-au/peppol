@@ -32,6 +32,7 @@ import { type BookkeeDocument, toUbl } from "@nexustech/au-einvoice";
 
 const invoice: BookkeeDocument = {
   bookkee: "0.3",
+  id: "019400a0-0000-7000-8000-000000000001",
   type: "invoice",
   number: "INV-1004",
   issue_date: "2026-11-28",
@@ -285,7 +286,7 @@ if (!refusal.ok) {
 }
 ```
 
-Each refusal has a `rule`, a `reason`, the JSON `pointers` it's about, and a `kind`. The `rule` is the PINT A-NZ rule the UBL would fail, such as `ibr-cl-01` for a self-billed type code or `aligned-ibrp-018` for a credit transfer with no account id; the message then names the business term. Where no rule would fire, because the term can't be written at all, the `rule` is the business term. Eight rules are neither a PINT rule nor a business term: `type`, for a value outside the types in a field with no business term, or a document that isn't an object (`invalid_value`), and for an unmapped fragment's `path` or `xml` left out (`missing_term`); `decimal`, for a figure that isn't a decimal string (`not_a_decimal`); `xml-char`, for a string with a character XML can't hold (`invalid_value`); `bookkee`, for the document's version; `tax_codes`, for a fault in the codes list itself: a list left out or of the wrong type, a code with no or a blank id, a duplicate id, a code with no category, a GST code with no rate, an `other` code with no `pint_category` or a GST code with one, and an unused code's percent (a standard-rated code with none, or at 0 or below; a Z, E, G or O code at another rate); `tax.amount`, for an item that gives only its net; `options`, for an option 0.3 removed; and `unmapped`, for a kept fragment that can't be written as it is: one whose element isn't what its path names, an allowance or charge in it whose ChargeIndicator isn't true, false, 1 or 0, or a kept tax category that the document's category row would count (`invalid_value`).
+Each refusal has a `rule`, a `reason`, the JSON `pointers` it's about, and a `kind`. The `rule` is the PINT A-NZ rule the UBL would fail, such as `ibr-cl-01` for a self-billed type code or `aligned-ibrp-018` for a credit transfer with no account id; the message then names the business term. Where no rule would fire, because the term can't be written at all, the `rule` is the business term. Eight rules are neither a PINT rule nor a business term: `type`, for a value outside the types in a field with no business term, or a document that isn't an object (`invalid_value`), and for an unmapped fragment's `path` or `xml` left out (`missing_term`); `decimal`, for a figure that isn't a decimal string (`not_a_decimal`); `xml-char`, for a string with a character XML can't hold (`invalid_value`); `bookkee`, for the document's version, and for its `id` left out or blank (`missing_term`) or not a UUIDv7 (`invalid_value`): the id is the UUIDv7 Bookkee chose for the record, never made up here, and is not written to the UBL; `tax_codes`, for a fault in the codes list itself: a list left out or of the wrong type, a code with no or a blank id, a duplicate id, a code with no category, a GST code with no rate, an `other` code with no `pint_category` or a GST code with one, and an unused code's percent (a standard-rated code with none, or at 0 or below; a Z, E, G or O code at another rate); `tax.amount`, for an item that gives only its net; `options`, for an option 0.3 removed; and `unmapped`, for a kept fragment that can't be written as it is: one whose element isn't what its path names, an allowance or charge in it whose ChargeIndicator isn't true, false, 1 or 0, or a kept tax category that the document's category row would count (`invalid_value`).
 
 - `invoice_invalid`: the invoice's own arithmetic is wrong. The totals formulas (ibr-co-10 to ibr-co-16) are tested exactly, as the validator tests them, so a cent off is refused; a line net may be up to 0.02 off (aligned-ibrp-053). A code's printed row must equal its items' nets exactly, and its GST within a minor unit an item (the -08 rules, 051 and the -09 rules where they fire, else ibt-116 and ibt-117). A Z, E, G or O row's GST must be zero exactly (aligned-ibrp-z-09-aunz, and e-, g- and o-09). The supplier must fix it.
 - `structural`: something is missing or can't be written. A line has no tax code, an amount has more decimals than the currency allows, or there is no ABN or NZBN for an electronic address.
@@ -327,7 +328,9 @@ if (result.ok) {
 import { toJson } from "@nexustech/au-einvoice";
 
 if (result.ok) {
-  const { document, report, files } = toJson(result.xml);
+  const { document, report, files } = toJson(result.xml, {
+    id: "019400a0-0000-7000-8000-000000000002",
+  });
   document.number; // "INV-1004"
   document.lines?.[0]?.unit_code; // "EA"
   document.tax_codes; // [{ id: "S10", category: "GST", rate: "standard", percent: "10" }]
@@ -337,7 +340,7 @@ if (result.ok) {
 }
 ```
 
-`toJson` takes a string or UTF-8 bytes. It reads 1.1.3 and 1.1.4 the same way. Pass `target` to record it in the report and to warn under that version's rules where 1.1.3 and 1.1.4 differ (`W_CURRENCY`, `W_AMOUNT_TRIMMED`); with none, a warning is given where either version's rule would fire. Pass `id` to set the document's id. Any document currency is read, as stated.
+`toJson` takes a string or UTF-8 bytes. It reads 1.1.3 and 1.1.4 the same way. Pass `target` to record it in the report and to warn under that version's rules where 1.1.3 and 1.1.4 differ (`W_CURRENCY`, `W_AMOUNT_TRIMMED`); with none, a warning is given where either version's rule would fire. Pass `id`, the UUIDv7 Bookkee chose for the record, to set the document's id: an id that isn't a UUIDv7 is a `RangeError`. `toJson` invents no id, so with none the document has none, and `toUbl` refuses it at `/id` until one is given. `isUuidv7` tests one. Any document currency is read, as stated.
 
 Bytes are read as UTF-8, so bytes whose XML declaration names another encoding are refused with `XML_NOT_WELL_FORMED`. A string has no bytes, so its declared encoding doesn't apply: it is read as given, whatever the declaration says.
 

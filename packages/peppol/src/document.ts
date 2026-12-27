@@ -379,6 +379,12 @@ export interface PeppolExtension {
 export interface BookkeeDocument {
   /** The schema version: "0.3". Any other is refused. */
   bookkee: string;
+  /**
+   * A UUIDv7 chosen by the first producer of the record, Bookkee: `toUbl`
+   * refuses a document with none, or one that isn't a UUIDv7, under
+   * `bookkee`. Not written to UBL. Optional in the type, so a partial
+   * document, such as `toJson`'s with no `options.id`, can be held.
+   */
   id?: string;
   type?: DocumentType;
   /** The UNCL1001 type code (ibt-003), for `type` "other" only. */

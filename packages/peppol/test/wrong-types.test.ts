@@ -118,7 +118,7 @@ const documentAc = (reason: string, code: string, tax: string) =>
 
 const DOCUMENT: Spec = obj("type", {
   bookkee: S("bookkee"),
-  id: S("type"),
+  id: S("bookkee"),
   type: oneOf("ibt-003", "invoice", "credit_note", "debit_note", "other"),
   type_code: S("ibt-003"),
   currency: S("ibt-005"),
@@ -395,7 +395,7 @@ const BOOKKEEPING = {
 
 function base(): Doc {
   const d = vectorDocument("payment");
-  d.id = "doc-1";
+  d.id = "019400a0-0000-7000-8000-000000000000";
   d.period = { start: "2026-11-01", end: "2026-11-30" };
   fullParty(d.supplier, "51824753556");
   fullParty(d.buyer, "99000000032");

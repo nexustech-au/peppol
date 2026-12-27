@@ -2,10 +2,10 @@ import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { keptValueFindings, VALUE_RULE_IDS, valueRulesAt } from "../src/kept-values";
 import type { Target } from "../src/targets";
-import { toJson } from "../src/to-json";
 import { toUbl } from "../src/to-ubl";
 import { parseXml } from "../src/xml/parse";
 import type { XmlElement } from "../src/xml/tree";
+import { toJson } from "./helpers";
 
 const T113 = "pint-aunz@1.1.3" as const;
 const T114 = "pint-aunz@1.1.4" as const;

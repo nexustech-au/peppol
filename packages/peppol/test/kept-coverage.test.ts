@@ -6,11 +6,10 @@ import { readFileSync } from "node:fs";
 import { keptExistsFindings } from "../src/kept-exists";
 import { type CoveredRule, keptRules, reachingRules, uncheckedRules } from "../src/kept-fragments";
 import { keptEvaluated } from "../src/kept-rules";
-import { toJson } from "../src/to-json";
 import { toUbl } from "../src/to-ubl";
 import { parseXml } from "../src/xml/parse";
 import type { XmlElement } from "../src/xml/tree";
-import { VECTORS } from "./helpers";
+import { toJson, VECTORS } from "./helpers";
 
 const NS = [
   'xmlns:cac="urn:oasis:names:specification:ubl:schema:xsd:CommonAggregateComponents-2"',

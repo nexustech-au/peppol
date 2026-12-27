@@ -8,9 +8,8 @@ import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import type { BookkeeDocument, Line } from "../src/document";
 import { keptUnchecked } from "../src/kept-fragments";
-import { toJson } from "../src/to-json";
 import { type Refusal, type ToUblResult, toUbl } from "../src/to-ubl";
-import { VECTORS } from "./helpers";
+import { toJson, VECTORS } from "./helpers";
 
 const TARGET = { target: "pint-aunz@1.1.4" } as const;
 

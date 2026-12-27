@@ -37,6 +37,7 @@ const line = (net = "100.00", code = "S10", gst = "10.00") => ({
 type Doc = any;
 const base = (): Doc => ({
   bookkee: "0.3",
+  id: "019400a0-0000-7000-8000-000000000000",
   type: "invoice",
   currency: "AUD",
   number: "INV-1",

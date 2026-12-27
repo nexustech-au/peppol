@@ -8,8 +8,7 @@ import { describe, expect, test } from "bun:test";
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { elementMismatch, keptUnchecked } from "../src/kept-fragments";
-import { toJson } from "../src/to-json";
-import { HAVE_ARTEFACTS } from "./helpers";
+import { HAVE_ARTEFACTS, toJson } from "./helpers";
 
 const REPO = new URL("../../../", import.meta.url).pathname;
 const NS =

@@ -8,10 +8,10 @@ import * as keptChecksModule from "../src/kept-checks";
 import { KEPT_OWN, KEPT_READS, type KeptFinding, keptChecks } from "../src/kept-checks";
 import { KEPT_RULES, keptEvaluated, keptPlace } from "../src/kept-rules";
 import { TARGETS } from "../src/targets";
-import { toJson } from "../src/to-json";
 import { toUbl } from "../src/to-ubl";
 import { parseXml } from "../src/xml/parse";
 import type { XmlElement } from "../src/xml/tree";
+import { toJson } from "./helpers";
 import { CASES, SECOND_TOTALS } from "./kept-checks-cases";
 
 /** The element at a path such as /Invoice/cac:TaxTotal[2], and its parent. */

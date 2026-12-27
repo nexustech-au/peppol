@@ -6,6 +6,7 @@ Changes since 0.2.1.
 
 ### Breaking changes
 
+- **A document id is required.** `toUbl` refuses a document with no `id`, a blank one, or one that isn't a UUIDv7, under `bookkee` at `/id`. `toJson` still invents none: it writes the `options.id` given, and throws a `RangeError` for one that isn't a UUIDv7. `isUuidv7` is exported.
 - **Missing kinds and schemes, refused at themselves.** An allowance or charge with no `kind`, on a line or the document, is refused as `missing_term` at its `kind` (`ibt-136`, `ibt-092`). A line's was written before, as if an allowance. None of the items' arithmetic is checked behind it, as with a figure that isn't a decimal. A tax id with no `scheme` is refused at its `scheme` (`ibt-031`, `ibt-048`), with no electronic-address refusal behind it.
 - `Totals.converted` and `$schema` are gone, and so is the `BOOKKEE_SCHEMA` export: `toJson` no longer writes `$schema`, and `toUbl` reads either key as an unknown one.
 - **Identifier types.** `SchemedId` is gone. A tax id is an `Identifier`, `{ scheme, value }`, its scheme required. A party's identifiers (ibt-029, ibt-046, as `PartyIdentifier`), a delivery location's id (ibt-071), an electronic address (ibt-034, ibt-049) and a barcode (ibt-157) are an `OptionalSchemeId`, `{ scheme?, value }`: absent when the document gives the id with no scheme, and written with no `schemeID`. PINT A-NZ requires an electronic address's and a barcode's scheme, and `toUbl` refuses one with none under `ibr-062`, `ibr-063` or `ibr-064`, as before.
