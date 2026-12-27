@@ -2370,16 +2370,44 @@ export function toUbl(
     ["Z", "E", "G", "O"].includes(g.code) || g.rate === undefined
       ? { units: 0n, scale: minor }
       : round(divide(multiply(g.base, g.rate), HUNDRED, minor + 10), minor);
+  // A rate's items' GST may differ from its row's by at most 0.01 an item.
+  const gstSlack = (n: number): Decimal => ({ units: BigInt(n), scale: 2 });
+  // With no breakdown printed and one code with a rate above 0, that code's
+  // row's GST is the GST total, when it is within 0.01 an item (its lines,
+  // allowances and charges) of base × rate; otherwise it is refused there.
+  // Two codes, even at one rate, would need the GST total split: each is
+  // base × rate.
+  const printedTax = dec(printed.tax);
+  const taxed =
+    printedRows.length === 0
+      ? addedRows.filter(
+          (g) =>
+            !["Z", "E", "G", "O"].includes(g.code) && g.rate !== undefined && g.rate.units !== 0n,
+        )
+      : [];
+  const sole =
+    taxed.length === 1 &&
+    printedTax !== undefined &&
+    new Set((taxed[0] as RateGroup).items.map((item) => item.ref)).size === 1
+      ? (taxed[0] as RateGroup)
+      : undefined;
+  const soleFits =
+    sole !== undefined && within(printedTax as Decimal, rowGst(sole), gstSlack(sole.items.length));
   const rowFor = (g: RateGroup): IRow => {
     const tax = g.items[0]?.tax as ResolvedTax;
     // The base is the nets' sum, exact: each net has its currency's decimals at most.
     const row: IRow = { ...tax, id: g.ref, base: format(g.base) };
     if (g.code === "O") delete row.percent;
-    row.amount = format(rowGst(g));
+    row.amount = format(g === sole && soleFits ? (printedTax as Decimal) : rowGst(g));
     return row;
   };
-  // A rate's items' GST may differ from its row's by at most 0.01 an item.
-  const gstSlack = (n: number): Decimal => ({ units: BigInt(n), scale: 2 });
+  if (sole !== undefined && !soleFits)
+    refuse(
+      "ibt-117",
+      "arithmetic",
+      ["/totals/tax", ...itemsAt(sole)],
+      `The GST total is ${printed.tax}, and tax code ${sole.ref} the only one with GST: its taxable amount ${format(sole.base)} × ${format(sole.rate as Decimal)}% is ${format(rowGst(sole))}, more than 0.01 an item away (${sole.items.length} ${sole.items.length === 1 ? "item" : "items"})`,
+    );
   // Z, E and G rows have a rate of 0 when their code gives none, as their
   // items do: PINT A-NZ requires a row's rate (aligned-ibrp-048-aunz).
   const taxes: IRow[] = [...printedRows, ...addedRows.map(rowFor)].map((row, k) => {
@@ -2410,12 +2438,22 @@ export function toUbl(
       reason: `A rate with no printed row: Σ the nets of its items${percentOf(g)}, less allowances and plus charges`,
       pointer: `/taxes/${k}/base`,
     });
-    derive({
-      ibt: "ibt-117",
-      value: taxes[k]?.amount as string,
-      reason: `A rate with no printed row: its taxable amount × its rate${percentOf(g)}, rounded half away from zero to ${minor} decimals`,
-      pointer: `/taxes/${k}/amount`,
-    });
+    derive(
+      g === sole && soleFits
+        ? {
+            ibt: "ibt-117",
+            value: taxes[k]?.amount as string,
+            reason: `No breakdown printed, and the only code with GST: the GST total, within 0.01 an item of its taxable amount × its rate${percentOf(g)}`,
+            pointer: `/taxes/${k}/amount`,
+            from: ["/totals/tax"],
+          }
+        : {
+            ibt: "ibt-117",
+            value: taxes[k]?.amount as string,
+            reason: `A rate with no printed row: its taxable amount × its rate${percentOf(g)}, rounded half away from zero to ${minor} decimals`,
+            pointer: `/taxes/${k}/amount`,
+          },
+    );
   });
   // An added row's GST is within 0.01 an item of its items' GST, unless
   // one of them is refused already.
@@ -2425,13 +2463,13 @@ export function toUbl(
   addedRows.forEach((g, j) => {
     const k = printedRows.length + j;
     const rowGst = dec(taxes[k]?.amount) as Decimal;
-    if (g.items.some((item) => itemRefused.has(item.at))) return;
+    if (g.items.some((item) => itemRefused.has(item.at)) || (g === sole && !soleFits)) return;
     if (within(g.gst, rowGst, gstSlack(g.items.length))) return;
     refuse(
       "ibt-117",
       "arithmetic",
       itemsAt(g),
-      `The tax breakdown row${percentOf(g)} added from its items: its GST is ${format(rowGst)}, its taxable amount × its rate; the GST of its items, less allowances and plus charges, sums to ${format(g.gst)}, more than 0.01 an item away (${g.items.length} ${g.items.length === 1 ? "item" : "items"})`,
+      `The tax breakdown row${percentOf(g)} added from its items: its GST is ${format(rowGst)}, ${g === sole ? "the GST total" : "its taxable amount × its rate"}; the GST of its items, less allowances and plus charges, sums to ${format(g.gst)}, more than 0.01 an item away (${g.items.length} ${g.items.length === 1 ? "item" : "items"})`,
     );
   });
   // A rate's printed rows, together, are its items' sums: their bases and
@@ -2939,8 +2977,9 @@ export function toUbl(
       if (/^aligned-ibrp-[szego]-08-aunz$/.test(f.rule)) rowRuleFired.base.add(k);
       if (/^aligned-ibrp-(051|[szego]-09)-aunz$/.test(f.rule)) rowRuleFired.gst.add(k);
       if (f.rule === "ibr-co-14") {
-        // With an item's rate, from its code, in no row, the rows aren't all known.
-        if (!rowsComplete) continue;
+        // With an item's rate, from its code, in no row, the rows aren't all
+        // known; a sole code's GST total too far off is refused already.
+        if (!rowsComplete || (sole !== undefined && !soleFits)) continue;
         refuse(
           f.rule,
           "arithmetic",
