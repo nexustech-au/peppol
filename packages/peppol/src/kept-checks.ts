@@ -103,6 +103,21 @@ function shadowed113(el: XmlElement, chain: readonly XmlElement[]): boolean {
   return chain.length === 1 && el.local === "TaxCurrencyCode";
 }
 
+/**
+ * True for xs:time, XML whitespace aside: hh:mm:ss with optional fractional
+ * seconds and time zone, 24:00:00 allowed.
+ */
+export function isTime(value: string): boolean {
+  const m = /^(\d{2}):(\d{2}):(\d{2})(?:\.\d+)?(Z|[+-](\d{2}):(\d{2}))?$/.exec(xmlTrim(value));
+  if (m === null) return false;
+  const [h, min, sec] = [Number(m[1]), Number(m[2]), Number(m[3])];
+  const midnight = h === 24 && min === 0 && sec === 0 && !/\.\d*[1-9]/.test(value);
+  if (!(midnight || (h < 24 && min < 60 && sec < 60))) return false;
+  if (m[5] === undefined) return true;
+  const [zh, zm] = [Number(m[5]), Number(m[6])];
+  return zm < 60 && (zh < 14 || (zh === 14 && zm === 0));
+}
+
 /** True for xs:base64Binary: groups of four, XML whitespace between, padded as the type allows. */
 function isBase64(value: string): boolean {
   const v = value.replace(/[ \t\r\n]/g, "");
@@ -172,6 +187,22 @@ export function keptChecks(
         `A kept fragment holds an empty ${empty.local}: PINT A-NZ refuses an empty element`,
       );
   }
+
+  // A kept time is an xs:time, as the schema reads one.
+  for (const p of placed)
+    for (const el of subtree(p.el))
+      if (
+        el.ns === NS.cbc &&
+        el.local.endsWith("Time") &&
+        !el.children.some((c) => c.kind === "element") &&
+        !isTime(textOf(el))
+      )
+        fail(
+          "xs:time",
+          "invalid_value",
+          p.index,
+          `A kept ${el.local}, "${textOf(el)}", isn't a time as the schema reads one (hh:mm:ss)`,
+        );
 
   // Amounts in a kept tax total or price discount.
   for (const p of placed) {

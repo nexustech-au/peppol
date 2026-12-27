@@ -376,7 +376,7 @@ Elements it can't map are kept in `ext["org.peppol"].unmapped`, each as a path a
 - a line's price discount: in the document's currency (`ibr-126`), its base less its amount the line's price (`aligned-ibrp-004`), a base of zero or more (`ibr-028`), and one of them (`ibr-111`);
 - a second payee, tax representative or tax currency code, which the schema refuses, under `xsd`.
 
-Any kept element with an empty element in it is refused under `ibr-079`, except where the validator doesn't test it there: 1.1.3 doesn't for an identifier under a scheme with a format rule, an attached document, a line's document reference type, a line item's classification code or standard identifier, or the tax currency code; and at 1.1.4 an empty identifier fails `ibr-079` alone, not its scheme's format rule.
+A kept time (such as the issue time, which `toJson` always keeps) is refused under `xs:time` unless it is one as the schema reads it: `hh:mm:ss`, with optional fractions of a second and time zone, and `24:00:00`. A valid one is written as given. Any kept element with an empty element in it is refused under `ibr-079`, except where the validator doesn't test it there: 1.1.3 doesn't for an identifier under a scheme with a format rule, an attached document, a line's document reference type, a line item's classification code or standard identifier, or the tax currency code; and at 1.1.4 an empty identifier fails `ibr-079` alone, not its scheme's format rule.
 
 Embedded files are listed in `document.attachments` with their SHA-256. Their bytes are in `files`, for you to store.
 

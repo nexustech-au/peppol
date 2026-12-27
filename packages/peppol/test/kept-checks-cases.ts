@@ -155,7 +155,34 @@ const c = (
   expect,
 });
 
+const issueTime = (time: string) => ({
+  xml: before(INVOICE, "<cbc:DueDate>", `<cbc:IssueTime>${time}</cbc:IssueTime>`),
+  kept: ["/Invoice/cbc:IssueTime[1]"],
+});
+
 export const CASES: KeptCase[] = [
+  // A kept time, read as the schema reads an xs:time.
+  c("an issue time", issueTime("10:30:00"), both([])),
+  c("an issue time with fractions and a zone", issueTime(" 10:30:00.25+10:00 "), both([])),
+  c("an issue time at the day's end", issueTime("24:00:00Z"), both([])),
+  c("an issue time with no seconds (the schema refuses it)", issueTime("10:30"), both(["xs:time"])),
+  c(
+    "an issue time past the day's end (the schema refuses it)",
+    issueTime("24:00:00.5"),
+    both(["xs:time"]),
+  ),
+  c("an issue time of no hour (the schema refuses it)", issueTime("25:00:00"), both(["xs:time"])),
+  c(
+    "an issue time in no zone (the schema refuses it)",
+    issueTime("10:30:00+14:30"),
+    both(["xs:time"]),
+  ),
+  c(
+    "an issue time in a zone past its minutes (the schema refuses it)",
+    issueTime("10:30:00-10:60"),
+    both(["xs:time"]),
+  ),
+
   // The payee.
   c("a payee", withPayee(payee(PAYEE_ID + PAYEE_NAME + PAYEE_LEGAL)), both([])),
   c(

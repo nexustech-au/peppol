@@ -71,12 +71,13 @@ const TAX_CURRENCY = [
 ];
 
 /**
- * Rules evaluated on every kept fragment: an empty element, a kept
+ * Rules evaluated on every kept fragment: an empty element, a time, a kept
  * allowance or charge's indicator, and the tax category and scheme rules
  * the kept categories are read for.
  */
 const EVERYWHERE = [
   "ibr-079",
+  "xs:time",
   "ibr-082",
   "ibr-083",
   "aligned-ibrp-cl-01-aunz",
