@@ -38,7 +38,7 @@ export const TARGETS: readonly Target[] = ["pint-aunz@1.1.3", "pint-aunz@1.1.4"]
  */
 export function artefactLists(
   target: Target,
-): { list: keyof PintCodeLists; rule: string; codes: Set<string> }[] {
+): { list: keyof PintCodeLists; rule: string; codes: Set<string>; more: Set<string> }[] {
   return ["trn-invoice", "trn-creditnote"].flatMap((kind) => {
     // The jurisdiction's rules narrow the media types to PINT A-NZ's.
     const text = ["PINT-UBL-validation-preprocessed.sch", "PINT-jurisdiction-aligned-rules.sch"]
@@ -48,7 +48,12 @@ export function artefactLists(
       ([list, rules]) =>
         rules.map((rule) => {
           const test = new RegExp(`<assert id="${rule}"[^>]*test="([^"]*)"`).exec(text)?.[1];
-          const codes = test === undefined ? undefined : /contains\(\s*'([^']*)'/.exec(test)?.[1];
+          // Each code list the test names: the first is the list; any other is
+          // a code it also takes somewhere (SEPA, in ibr-cl-10).
+          const lists = [...(test ?? "").matchAll(/contains\(\s*'([^']*)'/g)].map((m) =>
+            (m[1] as string).split(/\s+/).filter((c) => c !== ""),
+          );
+          const codes = lists[0]?.join(" ");
           const each = [...(test ?? "").matchAll(/@mimeCode = '([^']*)'/g)].map(
             (m) => m[1] as string,
           );
@@ -56,6 +61,7 @@ export function artefactLists(
             list,
             rule,
             codes: new Set(codes === undefined ? each : codes.split(/\s+/).filter((c) => c !== "")),
+            more: new Set(lists.slice(1).flat()),
           };
         }),
     );

@@ -37,8 +37,10 @@ const PLACES: readonly [KeptPlace, string][] = [
   ["tax-representative", `R/cac:TaxRepresentativeParty${N}`],
   ["document-reference", `R/cac:AdditionalDocumentReference${N}`],
   ["price-discount", `L/cac:Price${N}/cac:AllowanceCharge${N}`],
-  ["charge-category", `R/cac:AllowanceCharge${N}/cac:TaxCategory${N}`],
-  ["charge-category", `L/cac:AllowanceCharge${N}/cac:TaxCategory${N}`],
+  // A whole allowance or charge category, or anything kept inside a mapped one
+  // (a second exemption reason, say).
+  ["charge-category", `R/cac:AllowanceCharge${N}/cac:TaxCategory${N}(?:/.+)?`],
+  ["charge-category", `L/cac:AllowanceCharge${N}/cac:TaxCategory${N}(?:/.+)?`],
   ["despatch-line", `L/cac:DespatchLineReference${N}`],
   ["prepaid-payment", `R/cac:PrepaidPayment${N}`],
   ["line-tax-total", `L/cac:TaxTotal${N}`],

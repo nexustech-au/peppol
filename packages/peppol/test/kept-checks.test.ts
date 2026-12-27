@@ -211,6 +211,31 @@ describe("a kept pass that can't run", () => {
   });
 });
 
+describe("a reason kept inside a mapped allowance's tax category", () => {
+  // Observed at both targets: one reason on the S category passes, two fail ibr-sr-61.
+  const received = (reasons: string[]) => {
+    const vector = JSON.parse(
+      readFileSync(
+        new URL("../../../vectors/converter/allowances-charges.json", import.meta.url),
+        "utf8",
+      ),
+    );
+    const xml = (toUbl(vector.document, { target: "pint-aunz@1.1.4" }) as { xml: string }).xml
+      .replace(/>\s+</g, "><")
+      .replace(
+        /(<cac:AllowanceCharge><cbc:ChargeIndicator>(?:(?!<\/cac:AllowanceCharge>).)*?<cac:TaxCategory><cbc:ID>S<\/cbc:ID><cbc:Percent>[^<]*<\/cbc:Percent>)/,
+        `$1${reasons.map((r) => `<cbc:TaxExemptionReason>${r}</cbc:TaxExemptionReason>`).join("")}`,
+      );
+    return toJson(xml).document;
+  };
+  for (const target of TARGETS)
+    test(`one is written, two are refused under ibr-sr-61 (${target})`, () => {
+      expect(toUbl(received(["A"]), { target }).ok).toBe(true);
+      const two = toUbl(received(["A", "B"]), { target });
+      expect(two.ok ? [] : two.refusals.map((r) => r.rule)).toEqual(["ibr-sr-61"]);
+    });
+});
+
 describe("a kept second tax total", () => {
   test.each(SECOND_TOTALS.map((t) => [t.name, t] as const))(
     "%s: refused as the validator fires on it, s-08 aside",

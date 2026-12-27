@@ -3052,6 +3052,20 @@ describe("what toUbl writes", () => {
     }
   });
 
+  test("a seller in AU with an ABN endpoint and no legal registration is refused under aligned-ibr-001-aunz", () => {
+    // Observed at both targets: the UBL with no CompanyID fails aligned-ibr-001-aunz alone.
+    const d = doc("payment", (d) => {
+      const { tax_id: _, ...rest } = d.supplier ?? {};
+      d.supplier = { ...rest, endpoint: { scheme: "0151", value: "51824753556" } } as never;
+    });
+    for (const target of ["pint-aunz@1.1.3", "pint-aunz@1.1.4"] as const) {
+      const out = toUbl(d, { target });
+      expect(out.ok ? [] : out.refusals.map((r) => [r.rule, r.reason, r.pointers])).toEqual([
+        ["aligned-ibr-001-aunz", "missing_term", ["/supplier/identifiers"]],
+      ]);
+    }
+  });
+
   test("two legal registration identifiers for a party are refused", () => {
     for (const [party, rule, ibt] of [
       ["supplier", "ibr-100", "ibt-030"],
