@@ -2297,7 +2297,7 @@ export function toUbl(
 
   // --- Tax breakdown ----------------------------------------------------
   // A printed row's base is its rate's items' nets, exactly, and its GST is
-  // within 0.01 an item of their GST. A rate with no printed row gets one,
+  // within a minor unit an item of their GST. A rate with no printed row gets one,
   // after the printed ones: the nets' sum, and its GST that × its rate.
   const inRow = (g: RateGroup, row: IRow) => {
     const code = categoryCode(row);
@@ -2370,10 +2370,13 @@ export function toUbl(
     ["Z", "E", "G", "O"].includes(g.code) || g.rate === undefined
       ? { units: 0n, scale: minor }
       : round(divide(multiply(g.base, g.rate), HUNDRED, minor + 10), minor);
-  // A rate's items' GST may differ from its row's by at most 0.01 an item.
-  const gstSlack = (n: number): Decimal => ({ units: BigInt(n), scale: 2 });
+  // A rate's items' GST may differ from its row's by at most one minor unit
+  // an item, at the decimals the GST is rounded to: 0.01 in AUD, 0.001 in
+  // BHD at 1.1.4. The allowance is for each item's rounding.
+  const unit = format({ units: 1n, scale: minor });
+  const gstSlack = (n: number): Decimal => ({ units: BigInt(n), scale: minor });
   // With no breakdown printed and one code with a rate above 0, that code's
-  // row's GST is the GST total, when it is within 0.01 an item (its lines,
+  // row's GST is the GST total, when it is within a minor unit an item (its lines,
   // allowances and charges) of base × rate; otherwise it is refused there.
   // Two codes, even at one rate, would need the GST total split: each is
   // base × rate.
@@ -2406,7 +2409,7 @@ export function toUbl(
       "ibt-117",
       "arithmetic",
       ["/totals/tax", ...itemsAt(sole)],
-      `The GST total is ${printed.tax}, and tax code ${sole.ref} the only one with GST: its taxable amount ${format(sole.base)} × ${format(sole.rate as Decimal)}% is ${format(rowGst(sole))}, more than 0.01 an item away (${sole.items.length} ${sole.items.length === 1 ? "item" : "items"})`,
+      `The GST total is ${printed.tax}, and tax code ${sole.ref} the only one with GST: its taxable amount ${format(sole.base)} × ${format(sole.rate as Decimal)}% is ${format(rowGst(sole))}, more than ${unit} an item away (${sole.items.length} ${sole.items.length === 1 ? "item" : "items"})`,
     );
   // Z, E and G rows have a rate of 0 when their code gives none, as their
   // items do: PINT A-NZ requires a row's rate (aligned-ibrp-048-aunz).
@@ -2443,7 +2446,7 @@ export function toUbl(
         ? {
             ibt: "ibt-117",
             value: taxes[k]?.amount as string,
-            reason: `No breakdown printed, and the only code with GST: the GST total, within 0.01 an item of its taxable amount × its rate${percentOf(g)}`,
+            reason: `No breakdown printed, and the only code with GST: the GST total, within ${unit} an item of its taxable amount × its rate${percentOf(g)}`,
             pointer: `/taxes/${k}/amount`,
             from: ["/totals/tax"],
           }
@@ -2455,7 +2458,7 @@ export function toUbl(
           },
     );
   });
-  // An added row's GST is within 0.01 an item of its items' GST, unless
+  // An added row's GST is within a minor unit an item of its items' GST, unless
   // one of them is refused already.
   const itemRefused = new Set(
     itemRefusals.map((r) => /^\/(?:lines|allowances_charges)\/\d+/.exec(r.pointers[0] ?? "")?.[0]),
@@ -2469,7 +2472,7 @@ export function toUbl(
       "ibt-117",
       "arithmetic",
       itemsAt(g),
-      `The tax breakdown row${percentOf(g)} added from its items: its GST is ${format(rowGst)}, ${g === sole ? "the GST total" : "its taxable amount × its rate"}; the GST of its items, less allowances and plus charges, sums to ${format(g.gst)}, more than 0.01 an item away (${g.items.length} ${g.items.length === 1 ? "item" : "items"})`,
+      `The tax breakdown row${percentOf(g)} added from its items: its GST is ${format(rowGst)}, ${g === sole ? "the GST total" : "its taxable amount × its rate"}; the GST of its items, less allowances and plus charges, sums to ${format(g.gst)}, more than ${unit} an item away (${g.items.length} ${g.items.length === 1 ? "item" : "items"})`,
     );
   });
   // A rate's printed rows, together, are its items' sums: their bases and
@@ -2528,7 +2531,7 @@ export function toUbl(
               ibt,
               "arithmetic",
               [`/taxes/${k}/${key}`, ...mine.map((item) => item.at)],
-              `Tax breakdown ${k + 1}'s ${of} is ${row[key]}; the ${key === "base" ? "nets" : "GST"} of the items at tax code ${row.id}, less allowances and plus charges, ${verb} to ${format(expected)}${key === "base" ? "" : `, more than 0.01 an item away (${mine.length} ${mine.length === 1 ? "item" : "items"})`}`,
+              `Tax breakdown ${k + 1}'s ${of} is ${row[key]}; the ${key === "base" ? "nets" : "GST"} of the items at tax code ${row.id}, less allowances and plus charges, ${verb} to ${format(expected)}${key === "base" ? "" : `, more than ${unit} an item away (${mine.length} ${mine.length === 1 ? "item" : "items"})`}`,
             );
           }
         }
@@ -2558,7 +2561,7 @@ export function toUbl(
             reason: "arithmetic",
             kind: "invoice_invalid",
             pointers: [...ks.map((k) => `/taxes/${k}/${key}`), ...itemsAt(g)],
-            message: `${which} ${ks.length === 1 ? of : part === "base" ? "taxable amounts" : "GST"} ${ks.length === 1 ? "is" : part === "base" ? "sum to" : "sums to"} ${format(printed)}; the ${part === "base" ? "nets" : "GST"} of the items${percentOf(g)}, less allowances and plus charges, ${part === "base" ? "sum" : "sums"} to ${format(expected)}${part === "base" ? "" : `, more than 0.01 an item away (${g.items.length} ${g.items.length === 1 ? "item" : "items"})`}`,
+            message: `${which} ${ks.length === 1 ? of : part === "base" ? "taxable amounts" : "GST"} ${ks.length === 1 ? "is" : part === "base" ? "sum to" : "sums to"} ${format(printed)}; the ${part === "base" ? "nets" : "GST"} of the items${percentOf(g)}, less allowances and plus charges, ${part === "base" ? "sum" : "sums"} to ${format(expected)}${part === "base" ? "" : `, more than ${unit} an item away (${g.items.length} ${g.items.length === 1 ? "item" : "items"})`}`,
           },
         });
       }

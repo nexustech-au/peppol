@@ -790,9 +790,31 @@ describe("refusals: every reason at once, no partial output", () => {
     expect(
       rowsOf(ok(bhd([{ net: "1.005" }, { net: "1.005" }], T("2.010", "0.201", "2.211")))),
     ).toEqual(["S 2.010/0.201"]);
+    // The allowance is one minor unit, 0.001, not 0.01: an item's GST of
+    // 0.102 passes beside its 0.101, and 0.103 doesn't.
+    ok(bhd([{ net: "1.005", gst: "0.102" }], T("1.005", "0.101", "1.106")));
+    const item = refused(bhd([{ net: "1.005", gst: "0.103" }], T("1.005", "0.101", "1.106")));
+    expect(refusalsOf(item)).toEqual([["ibt-152", "arithmetic", ["/lines/0/tax/amount"]]]);
+    expect(item.refusals[0]?.message).toBe(
+      "Line 1's GST is 0.103; its net 1.005 × 10% is 0.101, more than 0.001 away",
+    );
+    // The only code's row: the GST total within 0.001 an item of 0.201.
     expect(
-      rules(refused(bhd([{ net: "1.005" }, { net: "1.005" }], T("2.010", "0.223", "2.233")))),
-    ).toEqual(["ibt-117:arithmetic"]);
+      rowsOf(ok(bhd([{ net: "1.005" }, { net: "1.005" }], T("2.010", "0.203", "2.213")))),
+    ).toEqual(["S 2.010/0.203"]);
+    const row = refused(bhd([{ net: "1.005" }, { net: "1.005" }], T("2.010", "0.204", "2.214")));
+    expect(refusalsOf(row)).toEqual([
+      ["ibt-117", "arithmetic", ["/totals/tax", "/lines/0", "/lines/1"]],
+    ]);
+    expect(row.refusals[0]?.message).toContain("more than 0.001 an item away (2 items)");
+    // A printed row: within 0.001 an item of its items' GST, 0.101.
+    const printed = (amount: string, tax: string, total: string) =>
+      figuresDoc([{ net: "1.005" }], T("1.005", tax, total), (d) => {
+        d.currency = "BHD";
+        d.taxes = [{ code: "S10", base: "1.005", amount }];
+      });
+    ok(printed("0.102", "0.102", "1.107"));
+    expect(rules(refused(printed("0.103", "0.103", "1.108")))).toEqual(["ibt-117:arithmetic"]);
   });
 
   test("the category rules: an S row with no S item, two rows in Z, E, G or O", () => {

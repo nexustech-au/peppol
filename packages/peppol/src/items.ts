@@ -10,7 +10,8 @@
  * - net and total: its GST is total − net.
  * A filled-in GST is rounded half away from zero to the currency's decimals,
  * and recorded. A GST alone, or no figure, is refused. When all three are
- * given they agree exactly. The GST is within 0.01 of net × the code's
+ * given they agree exactly. The GST is within one minor unit of the
+ * currency (0.01 in AUD, 0.001 in BHD at 1.1.4) of net × the code's
  * percent, and 0.00 in categories Z, E, G and O.
  */
 import { categoryCode, type ResolvedTax } from "./arithmetic";
@@ -30,7 +31,6 @@ import type { DerivedTerm } from "./report";
 
 const ZERO: Decimal = { units: 0n, scale: 0 };
 const ZERO_CENTS: Decimal = { units: 0n, scale: 2 };
-const CENT: Decimal = { units: 1n, scale: 2 };
 const HUNDRED: Decimal = { units: 100n, scale: 0 };
 /** Categories whose GST is 0.00, with a rate of 0. */
 const ZERO_RATED = new Set(["Z", "E", "G", "O"]);
@@ -206,14 +206,19 @@ export function resolveItem(
       pointers.gst,
     ]);
   }
-  // The GST is within 0.01 of net × rate, and 0.00 in Z, E, G and O.
-  const expected = round(divide(multiply(figures.net, rate), HUNDRED, 10), 2);
+  // The GST is within one minor unit of net × rate, rounded to the
+  // currency's decimals, and 0.00 in Z, E, G and O.
+  const cent: Decimal = { units: 1n, scale: input.minor };
+  const expected = round(
+    divide(multiply(figures.net, rate), HUNDRED, input.minor + 10),
+    input.minor,
+  );
   const fromNetAndTotal = gst === undefined && net !== undefined && total !== undefined;
   // Its GST has its net's sign, or is zero; with a net of 0.00, it is 0.00.
   const opposite =
     (figures.gst.units < 0n && figures.net.units >= 0n) ||
     (figures.gst.units > 0n && figures.net.units <= 0n);
-  if (!within(figures.gst, zero ? ZERO : expected, zero ? ZERO : CENT) || opposite) {
+  if (!within(figures.gst, zero ? ZERO : expected, zero ? ZERO : cent) || opposite) {
     const shown = fromNetAndTotal
       ? `its net ${format(figures.net)} and total ${format(figures.total)} differ by ${format(figures.gst)}`
       : `its GST is ${format(figures.gst)}`;
@@ -223,9 +228,9 @@ export function resolveItem(
       pointers: fromNetAndTotal ? [pointers.net, pointers.total] : [pointers.gst],
       message: zero
         ? `${input.label} is in category ${code}, with no GST; ${shown}`
-        : opposite && within(figures.gst, expected, CENT)
+        : opposite && within(figures.gst, expected, cent)
           ? `${input.label}'s GST is ${format(figures.gst)}${fromNetAndTotal ? ", its total less its net" : ""}: its net is ${format(figures.net)}, and its GST has the net's sign or is 0.00${figures.net.units === 0n ? " (with a net of 0.00, it is 0.00)" : ""}`
-          : `${input.label}'s GST is ${format(figures.gst)}${fromNetAndTotal ? ", its total less its net" : ""}; its net ${format(figures.net)} × ${format(rate)}% is ${format(expected)}, more than 0.01 away`,
+          : `${input.label}'s GST is ${format(figures.gst)}${fromNetAndTotal ? ", its total less its net" : ""}; its net ${format(figures.net)} × ${format(rate)}% is ${format(expected)}, more than ${format(cent)} away`,
     });
   }
   return {
