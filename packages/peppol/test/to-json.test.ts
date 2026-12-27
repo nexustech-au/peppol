@@ -404,6 +404,33 @@ describe("toJson maps the document", () => {
     });
   });
 
+  test("a tax category's percent in another xs:decimal form is one code, in the JSON form", () => {
+    const plain = toJson(INVOICE).document;
+    const forms = ["+10", "10.", "010", "\n10\t"];
+    let n = 0;
+    // Each printed percent in a different form, in turn.
+    const xml = INVOICE.replace(/<cbc:Percent>10<\/cbc:Percent>/g, () => {
+      const form = forms[n++ % forms.length];
+      return `<cbc:Percent>${form}</cbc:Percent>`;
+    });
+    expect(n).toBeGreaterThan(1);
+    const { document } = toJson(xml);
+    expect(document.tax_codes).toEqual(plain.tax_codes);
+    const back = toUbl(document, { target: "pint-aunz@1.1.4" });
+    const again = toUbl(plain, { target: "pint-aunz@1.1.4" });
+    expect(back.ok && again.ok && back.xml === again.xml).toBe(true);
+    // "10" and "10.00" keep their decimal places: two codes.
+    let m = 0;
+    const two = INVOICE.replace(/<cbc:Percent>10<\/cbc:Percent>/g, (x) =>
+      m++ === 0 ? "<cbc:Percent>10.00</cbc:Percent>" : x,
+    );
+    expect(
+      toJson(two)
+        .document.tax_codes.map((c) => c.percent)
+        .sort(),
+    ).toEqual(["10", "10.00"]);
+  });
+
   test("warnings: GST rate, tax category, arithmetic, charge indicator, differing payment ids", () => {
     expect(
       codes(edit(INVOICE, /<cbc:Percent>10<\/cbc:Percent>/g, "<cbc:Percent>15</cbc:Percent>")),

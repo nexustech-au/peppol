@@ -1214,7 +1214,8 @@ function readTax(
   // space isn't S.
   r.value(idEl);
   const category = xmlTrim(textOf(idEl));
-  const percent = category === "O" ? undefined : r.code(el, cbc("Percent"));
+  // In the JSON form, every decimal place kept: "+10", "10." and "010" are "10".
+  const percent = category === "O" ? undefined : plainOf(r.code(el, cbc("Percent")));
   const schemeEl = r.one(el, cac("TaxScheme"));
   if (schemeEl !== undefined) {
     const schemeId = r.one(schemeEl, cbc("ID"));
@@ -1262,7 +1263,8 @@ class TaxCodes {
     const canonical = raw.percent === undefined ? undefined : canonicalPercent(raw.percent);
     const percentKey =
       category === "O" ? undefined : ZERO_RATED.has(category) ? (canonical ?? "0") : canonical;
-    // Each percent as written is its own code, so "10" and "10.00" are both kept.
+    // Each percent in the JSON form is its own code: "10." and "+10" are "10",
+    // one code; "10" and "10.00" are two, each keeping its decimal places.
     const key = `${category}|${category === "O" ? "" : (raw.percent ?? "")}`;
     const known = this.byKey.get(key);
     if (known !== undefined) return known;
