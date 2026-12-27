@@ -2666,11 +2666,13 @@ export function toUbl(
     let qty = line.quantity;
     let price = line.unit_price;
     const net = lineNets[i];
-    // A base quantity given that can't be read (refused at it already) leaves the
-    // line's price and net unchecked: they would be read as if it were absent.
+    // A base quantity given that can't be read, or at zero or below (each
+    // refused at it already), leaves the line's price and net unchecked: no
+    // price is worked out from it, and none is read as if it were absent.
+    const givenBase = line.base_quantity === undefined ? undefined : dec(line.base_quantity.value);
     const baseUnread =
       keptBaseLines.has(i) ||
-      (line.base_quantity !== undefined && dec(line.base_quantity.value) === undefined);
+      (line.base_quantity !== undefined && (givenBase === undefined || givenBase.units <= 0n));
     // The base quantity written: the line's, or one kept as received.
     const baseValue = line.base_quantity?.value ?? keptBase.get(i);
     if (net !== undefined && decimalsOk && !baseUnread) {

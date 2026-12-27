@@ -3381,6 +3381,22 @@ describe("base quantity (ibt-149, ibt-150)", () => {
       expect(refusalsOf(bad)).toEqual([
         ["ibr-087", "invalid_value", ["/lines/0/base_quantity/value"]],
       ]);
+      // With no price, none is worked out from it: no other refusal, such
+      // as a negative price (ibr-027), comes of it.
+      for (const quantity of ["2", undefined]) {
+        const noPrice = refused(
+          doc("payment", (d) => {
+            const line = line0(d);
+            delete line.unit_price;
+            if (quantity === undefined) delete line.quantity;
+            else line.quantity = quantity;
+            line.base_quantity = { value: base };
+          }),
+        );
+        expect(refusalsOf(noPrice)).toEqual([
+          ["ibr-087", "invalid_value", ["/lines/0/base_quantity/value"]],
+        ]);
+      }
     }
   });
 
