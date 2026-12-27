@@ -423,8 +423,6 @@ function unsafeStrings(value: unknown, pointer: string, out: string[]): void {
   }
 }
 
-let secondPass = false;
-/** Set while writing a document only for its kept fragments' findings. */
 /**
  * SEPA (a SEPA creditor identifier) is on PINT A-NZ's list for a party
  * identifier where ibr-cl-10 reads it, which for a Bookkee document is the
@@ -433,6 +431,8 @@ let secondPass = false;
 const isSepa = (scheme: string | undefined, ptr: string) =>
   ptr === "/supplier" && scheme === "SEPA";
 
+let secondPass = false;
+/** Set while writing a document only for its kept fragments' findings. */
 let keptOnly = false;
 
 /** True for a refusal that is only about kept fragments. */
