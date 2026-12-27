@@ -906,14 +906,15 @@ describe("toJson maps the document", () => {
       ]);
     });
 
-    test("with no GST breakdown at all, the breakdown is read as before, with a warning", () => {
-      // All category K; a VAT scheme; WET only. Each is read into the breakdown, with its
-      // scheme kept as received when it isn't GST. toUbl refuses the K code, which the
-      // document types don't allow, and the kept VAT and WET schemes (aligned-ibrp-047-aunz).
+    test("with no GST breakdown at all: another scheme's subtotal kept whole, a GST one in another category read, each warned", () => {
+      // A VAT scheme; WET only: kept as received, the taxes hold no row, and
+      // toUbl adds none, as a breakdown was printed, naming what the kept rows
+      // fail (047, 048, 051). All category K, in GST: read into the taxes, as
+      // nothing is rewritten, and toUbl refuses the K code, which the
+      // document types don't allow.
       const cases = [
         {
           xml: INVOICE.replace(/<cbc:ID>S<\/cbc:ID>/g, "<cbc:ID>K</cbc:ID>"),
-          row: { code: "K10" },
           detail: "A GST subtotal in category K of 17.99 is not GST",
           rule: undefined,
         },
@@ -922,8 +923,6 @@ describe("toJson maps the document", () => {
             /(<cac:TaxSubtotal>[\s\S]*?<cac:TaxScheme>\s*<cbc:ID>)GST</,
             "$1VAT<",
           ),
-          // JSON 0.3 has no tax scheme: the row's is kept.
-          row: { code: "S10" },
           detail: "A VAT subtotal in category S of 17.99 is not GST",
           rule: "aligned-ibrp-047-aunz",
         },
@@ -932,66 +931,91 @@ describe("toJson maps the document", () => {
             /<cac:TaxSubtotal>[\s\S]*<\/cac:TaxSubtotal>/,
             WET.replace(">29.00<", ">17.99<").replace(">29<", ">10<"),
           ),
-          row: { code: "S10" },
           detail: "A WET subtotal in category S of 17.99 is not GST",
           rule: "aligned-ibrp-047-aunz",
         },
       ];
+      const path = "/Invoice/cac:TaxTotal[1]/cac:TaxSubtotal[1]";
       for (const c of cases) {
         const { document, report } = toJson(c.xml);
         expect(document.totals?.tax).toBe("17.99");
-        expect(document.taxes).toEqual([
-          { ...c.row, base: "179.90", amount: "17.99" } as TaxBreakdown,
-        ]);
-        expect(document.ext?.["org.peppol"]?.unmapped?.map((f) => f.path)).toEqual(
-          c.rule === undefined
-            ? undefined
-            : ["/Invoice/cac:TaxTotal[1]/cac:TaxSubtotal[1]/cac:TaxCategory[1]/cac:TaxScheme[1]"],
-        );
-        expect(report.warnings.filter((w) => w.code === "W_TAX_NOT_GST")).toEqual([
-          {
-            code: "W_TAX_NOT_GST",
-            ...(c.rule === undefined ? {} : { rule: c.rule }),
-            detail: `${c.detail}: no GST breakdown is printed, so it is read as the tax breakdown`,
-            pointer: "/taxes/0",
-          },
-          // In another scheme, with tax: 048 and 051 too (observed).
-          ...(c.rule === undefined
-            ? []
-            : [
-                {
-                  code: "W_TAX_NOT_GST",
-                  rule: "aligned-ibrp-048-aunz",
-                  detail: `[aligned-ibrp-048-aunz] ${c.detail}: its rate isn't a GST rate`,
-                  pointer: "/taxes/0",
-                },
-                {
-                  code: "W_TAX_NOT_GST",
-                  rule: "aligned-ibrp-051-aunz",
-                  detail: `[aligned-ibrp-051-aunz] ${c.detail}: its tax amount isn't GST on its taxable amount`,
-                  pointer: "/taxes/0",
-                },
-              ]),
-        ]);
-        const back = toUbl(document, { target: "pint-aunz@1.1.4" });
-        if (c.row.code === "K10") {
+        if (c.rule === undefined) {
+          expect(document.taxes).toEqual([{ code: "K10", base: "179.90", amount: "17.99" }]);
+          expect(document.ext?.["org.peppol"]?.unmapped).toBeUndefined();
+          expect(report.warnings.filter((w) => w.code === "W_TAX_NOT_GST")).toEqual([
+            {
+              code: "W_TAX_NOT_GST",
+              detail: `${c.detail}: no GST breakdown is printed, so it is read as the tax breakdown`,
+              pointer: "/taxes/0",
+            },
+          ]);
+          const back = toUbl(document, { target: "pint-aunz@1.1.4" });
           if (back.ok) throw new Error("expected the K code to be refused");
           expect(back.refusals.map((x) => x.pointers)).toEqual([["/tax_codes/0/pint_category"]]);
           continue;
         }
-        if (back.ok) throw new Error("expected the kept scheme to be refused");
-        expect(back.refusals.map((x) => [x.rule, x.reason, x.pointers, x.message])).toEqual([
+        expect(document.taxes).toBeUndefined();
+        expect(document.ext?.["org.peppol"]?.unmapped?.map((f) => f.path)).toEqual([path]);
+        expect(
+          report.warnings
+            .filter((w) => w.code === "W_TAX_NOT_GST")
+            .map((w) => [w.rule, w.detail, w.pointer, w.path]),
+        ).toEqual([
+          [c.rule, `${c.detail}: kept as received, out of the GST taxes`, "/taxes", path],
+          // In another scheme, with tax: 048 and 051 too (observed).
           [
-            "aligned-ibrp-047-aunz",
-            "tax_not_gst",
-            ["/ext/org.peppol/unmapped/0", "/taxes/0"],
-            `Tax breakdown 1's kept tax scheme is ${c.detail.split(" ")[1]}, not GST: PINT A-NZ invoices carry GST only`,
+            "aligned-ibrp-048-aunz",
+            `[aligned-ibrp-048-aunz] ${c.detail}: its rate isn't a GST rate`,
+            "/taxes",
+            path,
+          ],
+          [
+            "aligned-ibrp-051-aunz",
+            `[aligned-ibrp-051-aunz] ${c.detail}: its tax amount isn't GST on its taxable amount`,
+            "/taxes",
+            path,
           ],
         ]);
+        const back = toUbl(document, { target: "pint-aunz@1.1.4" });
+        if (back.ok) throw new Error("expected a refusal");
+        expect(back.refusals.map((x) => [x.rule, x.reason, x.pointers])).toEqual([
+          ["aligned-ibrp-047-aunz", "tax_not_gst", ["/ext/org.peppol/unmapped/0"]],
+          ["aligned-ibrp-048-aunz", "tax_not_gst", ["/ext/org.peppol/unmapped/0"]],
+          ["aligned-ibrp-051-aunz", "tax_not_gst", ["/ext/org.peppol/unmapped/0"]],
+        ]);
       }
-      // A tax total with no breakdown, in the document currency, is still the one read.
-      const bare = INVOICE.replace(/<cac:TaxSubtotal>[\s\S]*<\/cac:TaxSubtotal>/, "");
-      expect(toJson(bare).document.totals?.tax).toBe("17.99");
+      // A WET row in category E beside S lines: no row in S, in any scheme (s-01).
+      const e = toJson(
+        INVOICE.replace(
+          /<cac:TaxSubtotal>[\s\S]*<\/cac:TaxSubtotal>/,
+          WET.replace(">29.00<", ">0.00<").replace(
+            /<cbc:ID>S<\/cbc:ID>\s*<cbc:Percent>29</,
+            "<cbc:ID>E</cbc:ID><cbc:Percent>0<",
+          ),
+        ),
+      ).document;
+      const eBack = toUbl(e, { target: "pint-aunz@1.1.4" });
+      if (eBack.ok) throw new Error("expected a refusal");
+      expect(eBack.refusals.find((x) => x.rule === "aligned-ibrp-s-01-aunz")).toEqual({
+        rule: "aligned-ibrp-s-01-aunz",
+        reason: "missing_term",
+        kind: "structural",
+        pointers: (e.lines ?? []).map((_, i) => `/lines/${i}/tax`),
+        message: `The tax breakdown has no row in category S, which ${(e.lines ?? []).length === 1 ? "an item is" : "items are"} in: it holds only rows in another tax scheme, kept as received`,
+      });
+      // A document allowance in S too: at it as well.
+      e.allowances_charges = [
+        {
+          kind: "allowance",
+          reason: "Discount",
+          amount: "1.00",
+          tax: { code: e.lines?.[0]?.tax.code as string },
+        },
+      ];
+      const withAc = toUbl(e, { target: "pint-aunz@1.1.4" });
+      expect(
+        withAc.ok ? [] : withAc.refusals.find((x) => x.rule === "aligned-ibrp-s-01-aunz")?.pointers,
+      ).toEqual([...(e.lines ?? []).map((_, i) => `/lines/${i}/tax`), "/allowances_charges/0/tax"]);
     });
 
     test("a WET tax total of its own is never in the document total (ibr-co-15)", () => {

@@ -598,9 +598,11 @@ export function toJson(xml: string | Uint8Array, options: ToJsonOptions = {}): T
     inCurrency.find((tt) => subtotals(tt).some(isGstSubtotal)) ??
     inCurrency.find((tt) => subtotals(tt).length === 0) ??
     inCurrency[0];
-  // With no GST breakdown printed at all, the mapped total's subtotals are read as before
-  // (each warned); other taxes are split out only from beside a GST breakdown.
-  const splitOthers = taxTotal !== undefined && subtotals(taxTotal).some(isGstSubtotal);
+  // Another scheme's subtotal is kept whole, out of the GST taxes, wherever it
+  // is. A GST one in a category PINT A-NZ doesn't use is too, beside a GST
+  // breakdown; with none printed, it is read as the breakdown, each warned.
+  const gstBreakdown = taxTotal !== undefined && subtotals(taxTotal).some(isGstSubtotal);
+  const readAsRow = (st: XmlElement) => isGstSubtotal(st) || (!gstBreakdown && inGstScheme(st));
   const otherTaxes: { el: XmlElement; amount: Decimal | undefined; inMapped: boolean }[] = [];
   // A breakdown in another currency's tax total is kept as received, not read: PINT A-NZ
   // allows one tax total with a breakdown, and the other currency's is the tax total alone.
@@ -640,18 +642,16 @@ export function toJson(xml: string | Uint8Array, options: ToJsonOptions = {}): T
     );
   for (const tt of inCurrency) {
     for (const st of subtotals(tt)) {
-      if (isGstSubtotal(st) || (tt === taxTotal && !splitOthers)) continue;
+      if (isGstSubtotal(st) || (tt === taxTotal && readAsRow(st))) continue;
       const amount = parseDecimal(textOf(r.one(st, cbc("TaxAmount")) ?? st)) ?? undefined;
       otherTaxes.push({ el: st, amount, inMapped: tt === taxTotal });
     }
   }
   const notGstRows: { el: XmlElement; index: number }[] = [];
   const taxes: TaxBreakdown[] = (taxTotal === undefined ? [] : subtotals(taxTotal))
-    .filter((st) => !splitOthers || isGstSubtotal(st))
+    .filter(readAsRow)
     .map((st, index) => {
-      const notGst = !isGstSubtotal(st);
-      if (notGst) notGstRows.push({ el: st, index });
-      // A row's scheme that isn't GST is kept, and warned once, as W_TAX_NOT_GST, below.
+      if (!isGstSubtotal(st)) notGstRows.push({ el: st, index });
       const raw = readTax(r, r.one(st, cac("TaxCategory")), `/taxes/${index}`, warn);
       if (raw !== undefined) itemCategories.add(raw.category);
       const base = money(st, cbc("TaxableAmount"));
@@ -824,14 +824,6 @@ export function toJson(xml: string | Uint8Array, options: ToJsonOptions = {}): T
   for (const failure of checkArithmetic(document, nets, linesTotal, ZERO)) {
     const eight = /^aligned-ibrp-([szego])-08-aunz$/.exec(failure.rule);
     if (eight !== null && unsummed.has((eight[1] as string).toUpperCase())) continue;
-    // The row rules read GST rows only: a row in another scheme read as the
-    // breakdown fails 047, 048 and 051 as warned below, never its GST sums.
-    const row = Number(/^\/taxes\/(\d+)(\/|$)/.exec(failure.pointers[0] ?? "")?.[1] ?? -1);
-    if (
-      notGstRows.some((n) => n.index === row) &&
-      /^aligned-ibrp-(051|[szego]-0[89])-aunz$/.test(failure.rule)
-    )
-      continue;
     // Beside other taxes' rows, the rule sums every row in the tax total (below).
     if (failure.rule === "ibr-co-14" && otherInTotal.length > 0) continue;
     // 1.1.3 doesn't test a credit note's tax total by ibr-co-14: with no target,
@@ -953,15 +945,12 @@ export function toJson(xml: string | Uint8Array, options: ToJsonOptions = {}): T
   };
   for (const { el, index } of notGstRows) {
     const { what, ...rule } = describe(el);
-    const pointer = `/taxes/${index}`;
     report.warnings.push({
       code: "W_TAX_NOT_GST",
       ...rule,
       detail: `${what}: no GST breakdown is printed, so it is read as the tax breakdown`,
-      pointer,
+      pointer: `/taxes/${index}`,
     });
-    for (const [also, why] of alsoFails(el, rule.rule))
-      warn("W_TAX_NOT_GST", `[${also}] ${what}: ${why}`, pointer, also);
   }
   for (const { el } of otherTaxes) {
     const { what, ...rule } = describe(el);
@@ -1216,20 +1205,22 @@ const GST_CATEGORIES = new Set(["S", "Z", "E", "G", "O"]);
  * blank one isn't GST) and a category PINT A-NZ uses (or none).
  */
 function isGstSubtotal(st: XmlElement): boolean {
-  const child = (el: XmlElement | undefined, ns: string, local: string) =>
-    el?.children.find(
-      (c): c is XmlElement => c.kind === "element" && c.ns === ns && c.local === local,
-    );
-  const category = child(st, NS.cac, "TaxCategory");
-  const schemeEl = child(category, NS.cac, "TaxScheme");
-  const scheme = child(schemeEl, NS.cbc, "ID");
-  const code = child(category, NS.cbc, "ID");
+  const category = childOf(st, NS.cac, "TaxCategory");
+  const code = childOf(category, NS.cbc, "ID");
   const codeText = code === undefined ? "" : xmlTrim(textOf(code));
-  // No TaxScheme is read as GST; one with no ID isn't GST.
-  return (
-    (schemeEl === undefined || (scheme !== undefined && isGstScheme(textOf(scheme)))) &&
-    (codeText === "" || GST_CATEGORIES.has(codeText))
+  return inGstScheme(st) && (codeText === "" || GST_CATEGORIES.has(codeText));
+}
+
+const childOf = (el: XmlElement | undefined, ns: string, local: string) =>
+  el?.children.find(
+    (c): c is XmlElement => c.kind === "element" && c.ns === ns && c.local === local,
   );
+
+/** Whether a subtotal's scheme is GST: no TaxScheme is read as GST; one with no ID isn't. */
+function inGstScheme(st: XmlElement): boolean {
+  const schemeEl = childOf(childOf(st, NS.cac, "TaxCategory"), NS.cac, "TaxScheme");
+  const scheme = childOf(schemeEl, NS.cbc, "ID");
+  return schemeEl === undefined || (scheme !== undefined && isGstScheme(textOf(scheme)));
 }
 
 /** A line's base quantity: its value, and its unit code with that code's label, as for the line. */

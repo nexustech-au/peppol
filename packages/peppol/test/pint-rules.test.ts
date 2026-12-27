@@ -656,7 +656,7 @@ describe("issue #42: refused where PINT A-NZ fails", () => {
 
   test("a Z, E or G row whose code's rate isn't 0 is refused at it (ibt-119), though PINT passes a small one", () => {
     const totals = totalsOf("105.00", "10.00", "115.00");
-    for (const [rate, letter] of ZERO_RATES) {
+    for (const [rate] of ZERO_RATES) {
       const X0 = code("X0", rate, "0");
       const X10 = code("X10", rate, "10");
       const lines = [line("100.00"), line("5.00", nil("X0"))];
@@ -665,11 +665,10 @@ describe("issue #42: refused where PINT A-NZ fails", () => {
         { code: id, base: "5.00", amount: "0.00" },
       ];
       // The row is X10's, which no item uses: its base is refused as well
-      // (rows are keyed by code), and, merged with X0's, z-08 fires on it.
+      // (rows are keyed by code); z-08 on the row merged with X0's follows.
       expect(refusals(invoice(lines, [], totals, rows("X10"), [S10, X0, X10]))).toEqual([
         ["ibt-116", "arithmetic", ["/taxes/1/base"]],
         ["ibt-119", "invalid_value", ["/tax_codes/2/percent"]],
-        [`aligned-ibrp-${letter}-08-aunz`, "arithmetic", ["/taxes/1/base", "/lines/1", "/lines"]],
       ]);
       const xml = written(invoice(lines, [], totals, rows("X0"), [S10, X0]));
       expectPasses(xml);

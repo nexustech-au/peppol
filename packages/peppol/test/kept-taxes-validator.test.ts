@@ -1209,10 +1209,7 @@ describe.skipIf(!READY)(
             target,
             warned: fired,
           });
-          // toUbl names exactly what the written document would fail. As the
-          // only breakdown, the row is read into the taxes, where the JSON has
-          // no scheme for it, and checked as a GST row: not this case.
-          if (layout === "only") continue;
+          // toUbl names exactly what the written document would fail.
           const out = toUbl(toJson(xml, { target }).document, { target });
           const named = out.ok ? [] : [...new Set(out.refusals.map((r) => r.rule))].sort();
           expect({ layout, target, named }).toEqual({ layout, target, named: fired });

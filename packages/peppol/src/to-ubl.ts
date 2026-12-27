@@ -2400,7 +2400,31 @@ function convert(
   };
   // Every printed row of a rate: one a code, or more.
   const rowsOfGroup = (g: RateGroup) => printedRows.flatMap((row, k) => (inRow(g, row) ? [k] : []));
-  const addedRows = codeGroups.filter((g) => !printedRows.some((row) => row.id === g.ref));
+  // A breakdown printed in the GST tax total with rows in another scheme
+  // only, kept as received: it was printed, so no GST row is added, and the
+  // categories with no row are refused (-01, below).
+  const keptRowCategories = (doc.ext?.["org.peppol"]?.unmapped ?? []).flatMap((fragment) => {
+    if (
+      typeof fragment?.path !== "string" ||
+      typeof fragment.xml !== "string" ||
+      !new RegExp(`^/${keptRoot}/cac:TaxTotal\\[1\\]/cac:TaxSubtotal\\[\\d+\\]$`).test(
+        fragment.path,
+      )
+    )
+      return [];
+    try {
+      const [category] = childrenNamed(parseXml(fragment.xml), NS.cac, "TaxCategory");
+      return [category === undefined ? "" : categoryIdOf(category)];
+    } catch {
+      return [""];
+    }
+  });
+  // (Not in the pass for the kept fragments' findings, which leaves the
+  // refused rows out: there the rows are added, as before.)
+  const keptRowsOnly = !keptOnly && printedRows.length === 0 && keptRowCategories.length > 0;
+  const addedRows = keptRowsOnly
+    ? []
+    : codeGroups.filter((g) => !printedRows.some((row) => row.id === g.ref));
   // Beside a printed row whose code can't be read, which codes have none isn't known.
   const rowCodesKnown = printedRows.every((row) => row.id !== undefined);
   // A rate's rows, printed and added, by their index in the rows written.
@@ -2456,6 +2480,68 @@ function convert(
   // BHD at 1.1.4. The allowance is for each item's rounding.
   const unit = format({ units: 1n, scale: minor });
   const gstSlack = (n: number): Decimal => ({ units: BigInt(n), scale: minor });
+  // Each printed row is its own code's items' sums. In a rate with rows for
+  // more than one code, printed or added, no PINT rule tests that, as the
+  // UBL has only their sum: it is checked here, and where one fails, what
+  // reads that row (the GST total less the printed rows, and the rate's row
+  // as written) isn't checked beside it.
+  // Nor, beside a code whose percent isn't a decimal, which codes are one rate.
+  const percentsRead = !refusals.some((r) =>
+    r.pointers.some((p) => /^\/tax_codes(\/\d+(\/percent)?)?$/.test(p)),
+  );
+  const rowsReadable =
+    absentRows.size === 0 &&
+    percentsRead &&
+    printedRows.every(
+      (row) =>
+        categoryCode(row) !== undefined &&
+        (categoryCode(row) !== "S" || dec(row.percent) !== undefined),
+    );
+  const ownChecked = new Set<RateGroup>();
+  const ownRefusals: { group: RateGroup; refusal: RefusalEntry }[] = [];
+  if (rowsReadable)
+    for (const g of groups) {
+      const ks = rowsOfGroup(g);
+      if (
+        ks.length === 0 ||
+        (!mergedRows.has(ks[0] as number) && rowsInGroup(g).length === ks.length)
+      )
+        continue;
+      ownChecked.add(g);
+      for (const k of ks) {
+        const row = printedRows[k] as IRow;
+        const mine = g.items.filter((item) => item.ref === row.id);
+        const signed = (d: Decimal, item: Item) => ({
+          units: d.units * item.sign,
+          scale: d.scale,
+        });
+        for (const [key, expected, ibt, of, verb] of [
+          ["base", sum(mine.map((i) => signed(i.net, i))), "ibt-116", "taxable amount", "sum"],
+          ["amount", sum(mine.map((i) => signed(i.gst, i))), "ibt-117", "GST", "sums"],
+        ] as const) {
+          const given = dec(row[key]);
+          if (given === undefined) continue;
+          if (
+            key === "base"
+              ? compare(given, expected) === 0
+              : within(given, expected, gstSlack(mine.length))
+          )
+            continue;
+          if (key === "base" && keptDocCategories.has(g.code)) continue;
+          ownRefusals.push({
+            group: g,
+            refusal: {
+              rule: ibt,
+              reason: "arithmetic",
+              kind: "invoice_invalid",
+              pointers: [`/taxes/${k}/${key}`, ...mine.map((item) => item.at)],
+              message: `Tax breakdown ${k + 1}'s ${of} is ${row[key]}; the ${key === "base" ? "nets" : "GST"} of the items at tax code ${row.id}, less allowances and plus charges, ${verb} to ${format(expected)}${key === "base" ? "" : `, more than ${unit} an item away (${mine.length} ${mine.length === 1 ? "item" : "items"})`}`,
+            },
+          });
+        }
+      }
+    }
+  const ownFailed = new Set(ownRefusals.map((o) => o.group));
   // When one code with a rate above 0 has no printed row, its row's GST is
   // the GST total less the other rows' (printed, or 0.00 for the zero
   // categories), when that is within a minor unit an item (its lines,
@@ -2487,7 +2573,7 @@ function convert(
     return row;
   };
   const otherRows = printedRows.map((_, k) => `/taxes/${k}/amount`);
-  if (sole !== undefined && !soleFits)
+  if (sole !== undefined && !soleFits && ownFailed.size === 0)
     refuse(
       "ibt-117",
       "arithmetic",
@@ -2594,54 +2680,14 @@ function convert(
     refusal: RefusalEntry;
     group: RateGroup;
   }[] = [];
-  // Nor, beside a code whose percent isn't a decimal, which codes are one rate.
-  const percentsRead = !refusals.some((r) =>
-    r.pointers.some((p) => /^\/tax_codes(\/\d+(\/percent)?)?$/.test(p)),
-  );
-  if (
-    absentRows.size === 0 &&
-    percentsRead &&
-    printedRows.every(
-      (row) =>
-        categoryCode(row) !== undefined &&
-        (categoryCode(row) !== "S" || dec(row.percent) !== undefined),
-    )
-  )
+  if (rowsReadable)
     for (const g of groups) {
       const ks = rowsOfGroup(g);
       if (ks.length === 0) continue;
-      // A rate with rows for more than one code, printed or added: each
-      // printed row is its own code's items' sums, which no PINT rule tests,
-      // as the UBL has only their sum.
-      if (mergedRows.has(ks[0] as number) || rowsInGroup(g).length > ks.length) {
-        for (const k of ks) {
-          const row = printedRows[k] as IRow;
-          const mine = g.items.filter((item) => item.ref === row.id);
-          const signed = (d: Decimal, item: Item) => ({
-            units: d.units * item.sign,
-            scale: d.scale,
-          });
-          for (const [key, expected, ibt, of, verb] of [
-            ["base", sum(mine.map((i) => signed(i.net, i))), "ibt-116", "taxable amount", "sum"],
-            ["amount", sum(mine.map((i) => signed(i.gst, i))), "ibt-117", "GST", "sums"],
-          ] as const) {
-            const given = dec(row[key]);
-            if (given === undefined) continue;
-            if (
-              key === "base"
-                ? compare(given, expected) === 0
-                : within(given, expected, gstSlack(mine.length))
-            )
-              continue;
-            if (key === "base" && keptDocCategories.has(g.code)) continue;
-            refuse(
-              ibt,
-              "arithmetic",
-              [`/taxes/${k}/${key}`, ...mine.map((item) => item.at)],
-              `Tax breakdown ${k + 1}'s ${of} is ${row[key]}; the ${key === "base" ? "nets" : "GST"} of the items at tax code ${row.id}, less allowances and plus charges, ${verb} to ${format(expected)}${key === "base" ? "" : `, more than ${unit} an item away (${mine.length} ${mine.length === 1 ? "item" : "items"})`}`,
-            );
-          }
-        }
+      // A rate with rows for more than one code: each printed row is checked
+      // against its own code's items, above.
+      if (ownChecked.has(g)) {
+        for (const o of ownRefusals) if (o.group === g) refusals.push(o.refusal);
         continue;
       }
       const which = ks.length === 1 ? `Tax breakdown ${(ks[0] as number) + 1}'s` : "The rows'";
@@ -2750,6 +2796,24 @@ function convert(
     const itemCodes = new Set(
       [...lines, ...acs].map((x) => categoryCode(x.tax)).filter((c) => c !== undefined),
     );
+    // With only kept rows, a category in use with none of its own, in any
+    // scheme (as the rules count them), fires its -01.
+    if (keptRowsOnly)
+      for (const code of itemCodes) {
+        if (keptRowCategories.includes(code as string)) continue;
+        const at = [
+          ...lines.flatMap((x, i) => (categoryCode(x.tax) === code ? [`/lines/${i}/tax`] : [])),
+          ...acs.flatMap((x, i) =>
+            categoryCode(x.tax) === code ? [`/allowances_charges/${i}/tax`] : [],
+          ),
+        ];
+        refuse(
+          `aligned-ibrp-${(code as string).toLowerCase()}-01-aunz`,
+          "missing_term",
+          at,
+          `The tax breakdown has no row in category ${code}, which ${at.length === 1 ? "an item is" : "items are"} in: it holds only rows in another tax scheme, kept as received`,
+        );
+      }
     const codes = new Set(
       [...printedRows.map((row) => categoryCode(row)), ...itemCodes].filter(
         (c): c is string => c !== undefined,
@@ -3081,6 +3145,7 @@ function convert(
       given !== undefined &&
       rowsComplete &&
       !(sole !== undefined && !soleFits) &&
+      ownFailed.size === 0 &&
       !(isCreditNote && target === "pint-aunz@1.1.3") &&
       rowAmounts.every((a) => a !== undefined)
     ) {
@@ -3107,6 +3172,13 @@ function convert(
       const eight = /^aligned-ibrp-([szego])-08-aunz$/.exec(f.rule);
       if (eight !== null && keptDocCategories.has((eight[1] as string).toUpperCase())) continue;
       const k = Number(/^\/taxes\/(\d+)\//.exec(f.pointers[0] ?? "")?.[1] ?? -1);
+      // A rate's row as written, beside a printed row of it off its own code's
+      // items: that is refused, and the sums of the row it is in follow from it.
+      if (
+        /^aligned-ibrp-(051|[szego]-0[89])-aunz$/.test(f.rule) &&
+        groups.some((g) => ownFailed.has(g) && rowsInGroup(g).includes(k))
+      )
+        continue;
       if (/^aligned-ibrp-[szego]-08-aunz$/.test(f.rule)) rowRuleFired.base.add(k);
       if (/^aligned-ibrp-(051|[szego]-09)-aunz$/.test(f.rule)) rowRuleFired.gst.add(k);
       if (f.rule === "ibr-co-14") {
@@ -3114,7 +3186,7 @@ function convert(
         if (keptRows.length > 0) continue;
         // With an item's rate, from its code, in no row, the rows aren't all
         // known; a sole code's GST total too far off is refused already.
-        if (!rowsComplete || (sole !== undefined && !soleFits)) continue;
+        if (!rowsComplete || (sole !== undefined && !soleFits) || ownFailed.size > 0) continue;
         // 1.1.3's rule names a credit note's tax total "Taxtotal", so it never
         // fires there (observed).
         if (isCreditNote && target === "pint-aunz@1.1.3") continue;

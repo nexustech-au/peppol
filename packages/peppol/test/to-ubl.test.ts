@@ -3845,15 +3845,17 @@ describe("the rule that fires: renamed rules, row sums, blank strings and remove
     expect(rowsOf(s10b)).toEqual(["S 150.00/15.00"]);
     expect(derivedOf(s10b, "ibt-118")).toEqual(["/taxes/1/code=S10B"]);
     // A row for the rate's items under one code isn't that code's: refused
-    // there; S10B's row, the GST total less it, is 0.00, not 5.00; and the
-    // row written, with S10B's added, is 200.00 (s-08).
+    // there, and only there. S10B's row (the GST total less S10's) and the
+    // row written (with S10B's added) follow from it, and aren't checked.
     expect(
       refusalsOf(refused(twoCodes([{ code: "S10", base: "150.00", amount: "15.00" }]))),
     ).toEqual([
-      ["ibt-117", "arithmetic", ["/totals/tax", "/taxes/0/amount", "/lines/1"]],
       ["ibt-116", "arithmetic", ["/taxes/0/base", "/lines/0"]],
       ["ibt-117", "arithmetic", ["/taxes/0/amount", "/lines/0"]],
-      ["aligned-ibrp-s-08-aunz", "arithmetic", ["/taxes/0/base", "/lines/1", "/lines"]],
+    ]);
+    // Fixed to S10's own, it is written.
+    expect(rowsOf(ok(twoCodes([{ code: "S10", base: "100.00", amount: "10.00" }])))).toEqual([
+      "S 150.00/15.00",
     ]);
   });
 
@@ -4375,30 +4377,52 @@ describe("one rate's codes merged; the rules that fire", () => {
   });
 
   test("the PINT row rules run on the merged row, naming each row merged into it", () => {
-    // S10's row 10.00 short: its own check, then s-08 on the merged 140.00.
-    const r = refused(
-      twoCodes([
-        { code: "S10", base: "90.00", amount: "10.00" },
-        { code: "S10c", base: "50.00", amount: "5.00" },
-      ]),
-    );
-    expect(refusalsOf(r)).toEqual([
-      ["ibt-116", "arithmetic", ["/taxes/0/base", "/lines/0"]],
-      ["aligned-ibrp-s-08-aunz", "arithmetic", ["/taxes/0/base", "/taxes/1/base", "/lines"]],
-    ]);
-    expect(r.refusals[1]?.message).toBe("/taxes/0/base is 140.00; the formula gives 150.00");
-    // GST off by more than 1.00 at the merged row: 051 and s-09, at both rows.
-    const g = refused(
-      twoCodes(
+    // S10's row 10.00 short: refused at it, against its own items, and the
+    // merged row's s-08, which follows from it, isn't checked.
+    expect(
+      refusalsOf(
+        refused(
+          twoCodes([
+            { code: "S10", base: "90.00", amount: "10.00" },
+            { code: "S10c", base: "50.00", amount: "5.00" },
+          ]),
+        ),
+      ),
+    ).toEqual([["ibt-116", "arithmetic", ["/taxes/0/base", "/lines/0"]]]);
+    // Its GST 2.00 over: refused at it alone; 051 and s-09 follow from it.
+    expect(
+      refusalsOf(
+        refused(
+          twoCodes(
+            [
+              { code: "S10", base: "100.00", amount: "12.00" },
+              { code: "S10c", base: "50.00", amount: "5.00" },
+            ],
+            (d) => (d.totals = T("150.00", "17.00", "167.00")),
+          ),
+        ),
+      ),
+    ).toEqual([["ibt-117", "arithmetic", ["/taxes/0/amount", "/lines/0"]]]);
+    // Each row its own code's, 120 items of 1.00 at 0.11 each within 0.01:
+    // the merged row's GST is 1.20 over base × rate, and 051 and s-09 fire on
+    // it, at both rows.
+    const many = refused(
+      figuresDoc(
         [
-          { code: "S10", base: "100.00", amount: "12.00" },
-          { code: "S10c", base: "50.00", amount: "5.00" },
+          ...Array.from({ length: 120 }, () => ({ net: "1.00", gst: "0.11" })),
+          { net: "50.00", gst: "5.00", code: "S10c" },
         ],
-        (d) => (d.totals = T("150.00", "17.00", "167.00")),
+        T("170.00", "18.20", "188.20"),
+        (d) => {
+          d.tax_codes.push(structuredClone(S10C));
+          d.taxes = [
+            { code: "S10", base: "120.00", amount: "13.20" },
+            { code: "S10c", base: "50.00", amount: "5.00" },
+          ];
+        },
       ),
     );
-    expect(refusalsOf(g)).toEqual([
-      ["ibt-117", "arithmetic", ["/taxes/0/amount", "/lines/0"]],
+    expect(refusalsOf(many)).toEqual([
       [
         "aligned-ibrp-051-aunz",
         "arithmetic",
@@ -5166,7 +5190,7 @@ describe("two free codes, a row each: one Z row, whatever can't be read", () => 
   });
 
   test("beside an item that can't be read, with 2+ rows, no row rule: which rows merge isn't known", () => {
-    // The Z2 row has GST on a free rate: z-09 and 051 fire with every item read.
+    // The Z2 row has GST on a free rate: refused at it, with every item read.
     const gstOnZ2 = (third: Figures, tax: string, total: string) =>
       twoFree((d) => {
         d.tax_codes.push(structuredClone(CODES[0]) as TaxCode);
@@ -5174,14 +5198,9 @@ describe("two free codes, a row each: one Z row, whatever can't be read", () => 
         (d.taxes?.[1] as { amount: string }).amount = "0.50";
         d.totals = { net: "180.00", tax, total, due: total };
       });
+    // (z-09 and 051 on the merged row follow from the Z2 row's own refusal.)
     expect(refusalsOf(refused(gstOnZ2({ net: "30.00", gst: "3.00" }, "3.50", "183.50")))).toEqual([
       ["ibt-117", "arithmetic", ["/taxes/1/amount", "/lines/1"]],
-      ["aligned-ibrp-z-09-aunz", "arithmetic", ["/taxes/0/amount", "/taxes/1/amount"]],
-      [
-        "aligned-ibrp-051-aunz",
-        "arithmetic",
-        ["/taxes/0/amount", "/taxes/1/amount", "/taxes/0/base", "/taxes/1/base"],
-      ],
     ]);
     // A line with its GST alone can't be read: only its refusal.
     expect(refusalsOf(refused(gstOnZ2({ gst: "3.00" }, "3.50", "183.50")))).toEqual([
