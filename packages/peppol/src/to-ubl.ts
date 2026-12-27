@@ -52,6 +52,7 @@ import {
   type Wallet,
 } from "./document";
 import { PeppolXmlError } from "./errors";
+import { gstDecimals } from "./gst-decimals";
 import { identifierFormatRule } from "./identifier-formats";
 import {
   codeGroupsOf,
@@ -1949,6 +1950,20 @@ function convert(
   // --- Decimals ---------------------------------------------------------------
   const currency = doc.currency;
   const minor = currencyDecimals(currency, target);
+  // GST's own: the decimals its figures are given with, at least the
+  // currency's ISO 4217 minor unit (or 2, where it has more) and at most what
+  // the target allows. Each item's
+  // GST, a row's and the sole code's are checked at one unit of it an item.
+  const gstMinor = gstDecimals(
+    [
+      ...lineGst,
+      ...acGst,
+      ...(doc.taxes ?? []).map((row) => (row as { amount?: string } | undefined)?.amount),
+      doc.totals?.tax,
+    ],
+    currency,
+    target,
+  );
   const checkMoney = (value: string | undefined, pointer: string) => {
     if (value === undefined) return;
     if (typeof value !== "string" || !isDecimalString(value))
@@ -2326,7 +2341,7 @@ function convert(
         percentAt: `/lines/${i}/tax/percent`,
         netField: "net",
         terms: { net: "ibt-131", category: "ibt-151", rate: "ibt-152" },
-        minor,
+        minor: gstMinor,
       }),
     ),
     ...acs.map((ac, i): ItemInput => {
@@ -2342,7 +2357,7 @@ function convert(
         ref: ac.tax?.id,
         percentAt: `/allowances_charges/${i}/tax/percent`,
         netField: "amount",
-        minor,
+        minor: gstMinor,
         terms:
           kind === "charge"
             ? { net: "ibt-099", category: "ibt-102", rate: "ibt-103" }
@@ -2473,13 +2488,14 @@ function convert(
   // the currency's decimals; 0 in Z, E, G and O.
   const rowGst = (g: RateGroup): Decimal =>
     ["Z", "E", "G", "O"].includes(g.code) || g.rate === undefined
-      ? { units: 0n, scale: minor }
-      : round(divide(multiply(g.base, g.rate), HUNDRED, minor + 10), minor);
+      ? { units: 0n, scale: gstMinor }
+      : round(divide(multiply(g.base, g.rate), HUNDRED, gstMinor + 10), gstMinor);
   // A rate's items' GST may differ from its row's by at most one minor unit
-  // an item, at the decimals the GST is rounded to: 0.01 in AUD, 0.001 in
-  // BHD at 1.1.4. The allowance is for each item's rounding.
-  const unit = format({ units: 1n, scale: minor });
-  const gstSlack = (n: number): Decimal => ({ units: BigInt(n), scale: minor });
+  // an item, at the decimals the GST is given with (gstMinor): 0.01 in AUD,
+  // 0.001 in BHD at 1.1.4, 1 in JPY given in whole yen. The allowance is for
+  // each item's rounding.
+  const unit = format({ units: 1n, scale: gstMinor });
+  const gstSlack = (n: number): Decimal => ({ units: BigInt(n), scale: gstMinor });
   // Each printed row is its own code's items' sums. In a rate with rows for
   // more than one code, printed or added, no PINT rule tests that, as the
   // UBL has only their sum: it is checked here, and where one fails, what
@@ -2622,7 +2638,7 @@ function convert(
         : {
             ibt: "ibt-117",
             value: taxes[k]?.amount as string,
-            reason: `A code with no printed row: its taxable amount × its rate${percentOf(g)}, rounded half away from zero to ${minor} decimals`,
+            reason: `A code with no printed row: its taxable amount × its rate${percentOf(g)}, rounded half away from zero to ${gstMinor} decimals`,
             pointer: `/taxes/${k}/amount`,
           },
     );

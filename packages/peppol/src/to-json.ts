@@ -52,6 +52,7 @@ import {
   type UnmappedFragment,
 } from "./document";
 import { PeppolXmlError } from "./errors";
+import { gstDecimals } from "./gst-decimals";
 import { categoryFailures } from "./kept-categories";
 import { keptUnchecked, schemaFailures } from "./kept-fragments";
 import { currencyDecimals, pintCodeLists } from "./pint-code-lists";
@@ -715,27 +716,17 @@ export function toJson(xml: string | Uint8Array, options: ToJsonOptions = {}): T
     }
   }
 
-  // Each item's GST is derived to the decimals the document prints its own GST
-  // with (its breakdown and total), else its line nets, else two: never more
-  // or fewer than the figures it is checked against.
-  const decimalsOf = (values: readonly (string | undefined)[]) => {
-    const counts = values.flatMap((v) => {
-      if (v === undefined || parseDecimal(v) === null) return [];
-      const point = xmlTrim(v).indexOf(".");
-      return [point === -1 ? 0 : xmlTrim(v).length - point - 1];
-    });
-    return counts.length === 0 ? undefined : Math.max(...counts);
-  };
-  const scale =
-    decimalsOf([...taxes.map((t) => t.amount), totals?.tax]) ??
-    decimalsOf(lines.map((l) => l.net)) ??
-    2;
-  // toUbl's allowance for a row: one minor unit an item, at each target in
-  // scope (0.01 in AUD; 0.001 in BHD at 1.1.4).
+  // Each item's GST is derived to the decimals GST is given with (its
+  // breakdown and total), at least the currency's ISO 4217 minor unit (or 2,
+  // where it has more) and at most what the target allows, as toUbl checks it; with no target, the fewest of
+  // any, so the document is written at each.
+  // A row is checked at one unit of it an item, at each target in scope.
+  const given = [...taxes.map((t) => t.amount), totals?.tax];
   const minors = (options.target === undefined ? TARGETS : [options.target]).map((target) => ({
     target,
-    minor: currencyDecimals(currency, target),
+    minor: gstDecimals(given, currency, target),
   }));
+  const scale = Math.min(...minors.map((m) => m.minor));
   report.derived.push(
     ...allocateGst(codes.list, lines, allowancesCharges, taxes, scale, minors, warn),
   );

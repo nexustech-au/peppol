@@ -1732,10 +1732,11 @@ describe("toJson: each item's GST is its net × its percent, rounded, and its to
       toJson(xml, target === undefined ? {} : { target })
         .report.warnings.filter((w) => w.code === "W_LINE_GST")
         .map((w) => w.detail);
-    const atRow =
-      "The GST of the items at S10, each its net × its percent rounded, sums to 1.000; the breakdown's is 1.005, more than 0.001 an item away (1 item), which toUbl refuses";
-    expect(detail()).toEqual([`${atRow} at pint-aunz@1.1.4`]);
-    expect(detail("pint-aunz@1.1.4")).toEqual([atRow]);
+    // With no target, the GST is rounded to the fewest decimals of any: two.
+    const atRow = (sum: string) =>
+      `The GST of the items at S10, each its net × its percent rounded, sums to ${sum}; the breakdown's is 1.005, more than 0.001 an item away (1 item), which toUbl refuses`;
+    expect(detail()).toEqual([`${atRow("1.00")} at pint-aunz@1.1.4`]);
+    expect(detail("pint-aunz@1.1.4")).toEqual([atRow("1.000")]);
     expect(detail("pint-aunz@1.1.3")).toEqual([]);
     // toUbl's own check, at each target.
     const { document } = toJson(xml);
@@ -1880,32 +1881,96 @@ describe("toJson: each item's GST is its net × its percent, rounded, and its to
   });
 });
 
-describe("an item's GST is derived to the decimals the document prints its GST with", () => {
+describe("an item's GST is derived to the decimals GST is given with, as toUbl checks it", () => {
   const source = readFileSync(new URL("converter/out/allowances-charges.xml", VECTORS), "utf8");
   const inCurrency = (code: string) =>
     source
       .replace(/currencyID="AUD"/g, `currencyID="${code}"`)
       .replace("<cbc:DocumentCurrencyCode>AUD", `<cbc:DocumentCurrencyCode>${code}`);
 
-  test("two decimals as printed, whatever the currency's minor unit, so the document is written", () => {
+  test("the decimals GST is given with, raised to the currency's ISO 4217 minor unit, lowered to the target's", () => {
+    const amounts = (code: string, target?: (typeof TARGETS)[number]) =>
+      toJson(inCurrency(code), target === undefined ? {} : { target }).document.lines?.map(
+        (l) => l.tax?.amount,
+      );
+    // Given with two: two, in JPY, BHD and CLF at each target, as the floor
+    // is the currency's minor unit or 2, the fewer. With no target, the
+    // fewest of any target's, so it's written at each.
+    expect(amounts("JPY")).toEqual(["10.00", "5.50"]);
+    expect(amounts("BHD", "pint-aunz@1.1.4")).toEqual(["10.00", "5.50"]);
+    expect(amounts("BHD", "pint-aunz@1.1.3")).toEqual(["10.00", "5.50"]);
+    expect(amounts("CLF", "pint-aunz@1.1.4")).toEqual(["10.00", "5.50"]);
+    expect(amounts("BHD")).toEqual(["10.00", "5.50"]);
+    expect(amounts("CLF")).toEqual(["10.00", "5.50"]);
     for (const code of ["JPY", "BHD", "CLF"]) {
-      const { document } = toJson(inCurrency(code));
-      expect(document.lines?.map((l) => l.tax?.amount)).toEqual(["10.00", "5.50"]);
-      for (const target of TARGETS) expect(toUbl(document, { target }).ok).toBe(true);
+      const written = (target?: (typeof TARGETS)[number]) => {
+        const { document } = toJson(inCurrency(code), target === undefined ? {} : { target });
+        return TARGETS.filter((t) => target === undefined || t === target).map((t) => {
+          const back = toUbl(document, { target: t });
+          return back.ok ? [] : back.refusals;
+        });
+      };
+      for (const target of [undefined, ...TARGETS])
+        for (const refusals of written(target)) expect(refusals).toEqual([]);
     }
   });
 
-  test("whole units, for a document that prints its GST in whole units", () => {
-    const whole = inCurrency("JPY").replace(/(currencyID="JPY">-?\d+)\.00</g, "$1<");
-    const { document } = toJson(whole);
-    expect(document.taxes?.[0]?.amount).toBe("16");
-    // 10 and 5.5 rounded, each its own: with an allowance of -1 and a charge
-    // of 2, 17. That's a yen from the row's 16, more than the 0.01 an item
-    // toUbl allows in any currency, so it's warned.
-    const { report } = toJson(whole);
-    expect(document.lines?.map((l) => l.tax?.amount)).toEqual(["10", "6"]);
-    expect(report.warnings.filter((w) => w.code === "W_LINE_GST").map((w) => w.detail)).toEqual([
-      "The GST of the items at S10, each its net × its percent rounded, sums to 17; the breakdown's is 16, more than 0.01 an item away (4 items), which toUbl refuses",
+  test("BHD at 1.1.4: two decimals given, two and a cent an item, and it round-trips; three given, three", () => {
+    const target = "pint-aunz@1.1.4";
+    const { document } = toJson(inCurrency("BHD"), { target });
+    expect(document.lines?.map((l) => l.tax?.amount)).toEqual(["10.00", "5.50"]);
+    const back = toUbl(document, { target });
+    if (!back.ok) throw new Error(JSON.stringify(back.refusals));
+    expect(toJson(back.xml, { target }).document.lines?.map((l) => l.tax?.amount)).toEqual([
+      "10.00",
+      "5.50",
     ]);
+    const three = inCurrency("BHD").replace(/(currencyID="BHD">-?\d+\.\d\d)</g, "$10<");
+    const read = toJson(three, { target }).document;
+    expect(read.lines?.map((l) => l.tax?.amount)).toEqual(["10.000", "5.500"]);
+    const again = toUbl(read, { target });
+    expect(again.ok ? [] : again.refusals).toEqual([]);
+  });
+
+  const wholeYen = () => inCurrency("JPY").replace(/(currencyID="JPY">-?\d+)\.00</g, "$1<");
+
+  test("whole yen, for a document that prints its GST in whole yen: one yen an item, and it round-trips", () => {
+    const { document, report } = toJson(wholeYen());
+    expect(document.taxes?.[0]?.amount).toBe("16");
+    // 10 and 5.5 rounded: with an allowance of -1 and a charge of 2, 17, a
+    // yen from the row's 16, within a yen an item.
+    expect(document.lines?.map((l) => l.tax?.amount)).toEqual(["10", "6"]);
+    expect(report.warnings.filter((w) => w.code === "W_LINE_GST")).toEqual([]);
+    for (const target of TARGETS) {
+      const back = toUbl(document, { target });
+      if (!back.ok) throw new Error(JSON.stringify(back.refusals));
+      expect(toJson(back.xml).document.lines?.map((l) => l.tax?.amount)).toEqual(["10", "6"]);
+    }
+  });
+
+  test("a mix of decimals never widens the allowance: the most given is used", () => {
+    // The whole-yen figures, with the GST total given to two: 0.01 an item.
+    const mixed = structuredClone(toJson(wholeYen()).document);
+    if (mixed.totals === undefined) throw new Error("expected totals");
+    mixed.totals.tax = "16.00";
+    const back = toUbl(mixed, { target: "pint-aunz@1.1.4" });
+    expect(
+      back.ok ? [] : back.refusals.filter((r) => r.rule === "ibt-152").map((r) => r.message),
+    ).toEqual(["Line 2's GST is 6; its net 55 × 10% is 5.50, more than 0.01 away"]);
+  });
+
+  test("AUD is always checked at 0.01: a GST given in whole dollars gets no dollar's allowance", () => {
+    const dollars = structuredClone(toJson(source).document);
+    // 55.00 × 10% is 5.50; every GST figure given in whole dollars, this one as 6.
+    const whole = (v: string | undefined) => (v === undefined ? v : String(Math.round(Number(v))));
+    for (const l of dollars.lines ?? []) l.tax.amount = whole(l.tax.amount) as string;
+    for (const ac of dollars.allowances_charges ?? [])
+      if (ac.tax !== undefined) ac.tax.amount = whole(ac.tax.amount) as string;
+    for (const row of dollars.taxes ?? []) row.amount = whole(row.amount) as string;
+    if (dollars.totals !== undefined) dollars.totals.tax = whole(dollars.totals.tax) as string;
+    const back = toUbl(dollars, { target: "pint-aunz@1.1.4" });
+    expect(
+      back.ok ? [] : back.refusals.filter((r) => r.rule === "ibt-152").map((r) => r.message),
+    ).toEqual(["Line 2's GST is 6; its net 55.00 × 10% is 5.50, more than 0.01 away"]);
   });
 });
