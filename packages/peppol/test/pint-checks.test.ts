@@ -522,6 +522,18 @@ describe("identifier formats", () => {
     // Others: 0211 checks only one that starts IT; a fiscal code of eleven is an integer.
     expect(withId("0211", "DE123")).toEqual([]);
     expect(withId("0210", "12345678901")).toEqual([]);
+    // A fiscal code of sixteen has letters and digits where the rule places them.
+    expect(withId("0210", "rssmra85t10a562s")).toEqual([]);
+    for (const code of [
+      "1SSMRA85T10A562S",
+      "RSSMRAX5T10A562S",
+      "RSSMRA8501XA562S",
+      "RSSMRA85T10A56XS",
+      "RSSMRA85T10A5621",
+    ])
+      expect(withId("0210", code)).toEqual([
+        ["ibr-115", "invalid_value", ["/buyer/identifiers/0/value"]],
+      ]);
     expect(withId("0007", " 1234567890 ")).toEqual([]);
   });
 });

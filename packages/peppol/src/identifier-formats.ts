@@ -33,14 +33,26 @@ function mod97(value: string, target: Target): boolean {
 }
 
 /**
- * 0210, 9907: an Italian fiscal code, sixteen characters, or eleven that an
- * integer reads. The rule's sixteen-character pattern casts to a type under
- * a prefix the schematron doesn't declare, and the validator this library is
- * tested against passes every sixteen-character value, so that is what is
- * tested here.
+ * 0210, 9907: an Italian fiscal code. Eleven characters an integer reads, or
+ * sixteen with letters and digits where the rule places them: six letters,
+ * two digits, a letter, two digits, any three characters, a digit and a
+ * letter. (The rule's test of the three casts to a type under a prefix its
+ * schematron doesn't declare, so the validator can't finish it there; this
+ * applies the rule as written.)
  */
 function fiscalCode(value: string): boolean {
-  return value.length === 16 || (value.length === 11 && isInteger(value));
+  if (value.length === 11) return isInteger(value);
+  if (value.length !== 16) return false;
+  const letters = (from: number, to: number) => /^[A-Za-z]*$/.test(value.slice(from, to));
+  const integer = (from: number, to: number) => isInteger(value.slice(from, to));
+  return (
+    letters(0, 6) &&
+    integer(6, 8) &&
+    letters(8, 9) &&
+    integer(9, 11) &&
+    integer(14, 15) &&
+    letters(15, 16)
+  );
 }
 
 /** 0211, 9906: one starting IT (or it) is that and eleven digits, with a Luhn-style check digit. */

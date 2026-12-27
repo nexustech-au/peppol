@@ -85,6 +85,7 @@ Changes since 0.2.1.
   - a kept time that isn't an `xs:time` (`hh:mm:ss`, with optional fractions and time zone), under `xs:time`, at the kept fragment: an issue time is always kept, and written as given when it is one;
   - an amount with more decimals than PINT A-NZ allows its currency at the target (`aligned-ibrp-005`): two in every currency at 1.1.3, so BHD `100.000` is refused there, and at 1.1.4 the validator's own count for each currency, so JPY `100.00` is written at both;
   - a `0088` identifier only when it isn't digits with a valid GS1 check digit (`ibr-068`), as PINT tests it: a GS1 number of another length than a GLN's 13 digits, such as a GTIN-8, is written;
+  - an Italian fiscal code (`0210`, `9907`) of sixteen characters without letters and digits where the code has them (`ibr-115`): six letters, two digits, a letter, two digits, three characters, a digit and a letter;
   - a payment means with nothing to write (no code, account, BPAY or wallet details), at `/payment/means/N`, and a payment reference with no payment means, at `/payment/means` (`missing_term`, ibt-081). 0.2.1 left both out with a `W_NOT_WRITTEN` warning;
   - a negative unit price (`ibr-027`): a given one at `/lines/N/unit_price`, and one worked out from the net and a given quantity at the net and the quantity. 0.2.1 moved the sign to the quantity; a given quantity is now never rewritten;
   - an `AU:GST_BRANCH` identifier (`invalid_value`, under ibt-031 or ibt-048): the branch belongs in `tax_id.value`, as the ABN and the branch together (14 digits).
