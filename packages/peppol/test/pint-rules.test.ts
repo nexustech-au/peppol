@@ -891,8 +891,8 @@ describe("issue #42: refused where PINT A-NZ fails", () => {
     // A rate under 0.5% rounds to 0 in 051: the row's GST must round to 0.
     // s-09 has no such exception: within 1.00 of base × rate. Each line's
     // GST is within 0.01 of its net × rate, so at 1000.00 in one line no
-    // GST meets 051; in 200 lines of 2.49 each, 0.00 GST meets 051 and not
-    // s-09; at 100.00, 0.40 meets both.
+    // GST meets 051; in 200 lines of 2.49 each, a printed row of 0.00 GST
+    // meets 051 and not s-09; at 100.00, 0.40 meets both.
     const S04 = code("S04", "standard", "0.4");
     const low = (lines: Line[], net: string, gst: string) =>
       invoice(lines, [], totalsOf(net, gst, (Number(net) + Number(gst)).toFixed(2)), undefined, [
@@ -902,7 +902,16 @@ describe("issue #42: refused where PINT A-NZ fails", () => {
       refusedRules(low([line("1000.00", { code: "S04", amount: "4.00" })], "1000.00", "4.00")),
     ).toEqual(["aligned-ibrp-051-aunz"]);
     const small = Array.from({ length: 200 }, () => line("2.49", nil("S04")));
-    expect(refusedRules(low(small, "498.00", "0.00"))).toEqual(["aligned-ibrp-s-09-aunz"]);
+    const printed = invoice(
+      small,
+      [],
+      totalsOf("498.00", "0.00", "498.00"),
+      [{ code: "S04", base: "498.00", amount: "0.00" }],
+      [S04],
+    );
+    expect(refusedRules(printed)).toEqual(["aligned-ibrp-s-09-aunz"]);
+    // With no row printed, toUbl's is 498.00 × 0.4%, 1.99, which 051 fails.
+    expect(refusedRules(low(small, "498.00", "1.99"))).toEqual(["aligned-ibrp-051-aunz"]);
     expectPasses(written(low([line("100.00", { code: "S04", amount: "0.40" })], "100.00", "0.40")));
     // At 10%, within 1.00 of round(base × rate) / 100: each line of 1.00 at
     // 0.11 GST is within its cent; 100 of them are within 1.00, 101 aren't.

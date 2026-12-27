@@ -166,8 +166,8 @@ export interface LineAllowanceCharge {
 
 /**
  * A document allowance or charge (ibg-20, ibg-21). Like a line, it gives a
- * tax code and at least two of `amount` (its net, ibt-092 or ibt-099),
- * `tax.amount` and `total`.
+ * tax code, its `amount` (its net, ibt-092 or ibt-099) or its `total`, and
+ * its `tax.amount` when it has one to give.
  */
 export interface AllowanceCharge extends LineAllowanceCharge {
   tax?: ItemTax;
@@ -183,12 +183,6 @@ export interface Period {
 }
 
 /**
- * An invoice line. It gives a tax code and at least two of `net`
- * (GST-exclusive, ibt-131), `tax.amount` (its GST) and `total`
- * (GST-inclusive): the third is net + GST = total, and all three, when
- * given, agree exactly.
- */
-/**
  * How many units a line's price is for (ibg-30's base quantity): 12.00 per
  * 100 screws is `unit_price` "12.00" and a base quantity of "100".
  */
@@ -201,6 +195,14 @@ export interface BaseQuantity {
   unit_code?: string;
 }
 
+/**
+ * An invoice line. It gives a tax code, its `net` (GST-exclusive, ibt-131)
+ * or its `total` (GST-inclusive), and its `tax.amount` (its GST) when it
+ * has one to give. Without it, `toUbl` works out the GST from the code's
+ * percent: net × percent, or total × percent ÷ (100 + percent), rounded half
+ * away from zero to the currency's decimals. Net + GST = total, and all
+ * three, when given, agree exactly.
+ */
 export interface Line {
   id?: string;
   /** The item's name (ibt-153). */

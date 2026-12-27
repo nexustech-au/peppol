@@ -2,7 +2,7 @@
   "$comment": "Converter test vector for @nexustech/au-einvoice. CC0-1.0: no rights reserved. Every party, number and address is fictitious; the ABNs are valid check-digit examples.",
   "license": "CC0-1.0",
   "name": "multi-rate-derived-tax",
-  "description": "Two standard rates, a zero-rated line and a freight charge, each with its GST, and no tax breakdown: one row per category and rate, each the sum of its items' nets and GST. The tea's GST, 1.52, is 10.05 × 15% = 1.5075 rounded up a cent, as printed, within 0.01 of its rounded rate.",
+  "description": "Two standard rates, a zero-rated line and a freight charge, each with its GST, and no tax breakdown: one row per category and rate, its taxable amount the sum of its items' nets and its GST that × its rate, rounded half away from zero. The tea's GST, 1.52, is 10.05 × 15% = 1.5075 rounded up a cent, as printed, within 0.01 of its rounded rate; its row's GST is 1.51, so the GST total is 2.62.",
   "covers": ["ibt-110", "ibt-116", "ibt-117", "ibt-118", "ibt-119"],
   "document": {
     "$schema": "https://bookkee.dev/schema/invoice/v1",
@@ -123,9 +123,9 @@
       "lines": "25.10",
       "charges": "1.00",
       "net": "26.10",
-      "tax": "2.63",
-      "total": "28.73",
-      "due": "28.73"
+      "tax": "2.62",
+      "total": "28.72",
+      "due": "28.72"
     }
   },
   "expect": {

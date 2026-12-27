@@ -1,10 +1,16 @@
 /**
  * The figures of each line and document allowance or charge (issue #43).
  *
- * An item gives a tax code and at least two of its net (an allowance's or
- * charge's `amount`), its GST (`tax.amount`) and its total. The third is
- * net + GST = total exactly, and when all three are given they must agree.
- * One amount alone is refused. The GST is within 0.01 of net × the code's
+ * An item gives a tax code, and its net (an allowance's or charge's
+ * `amount`) or its total, and optionally its GST (`tax.amount`):
+ * - net and GST, or total and GST: the third is net + GST = total;
+ * - net alone: its GST is net × the code's percent;
+ * - total alone: its GST is total × percent ÷ (100 + percent), its net
+ *   total − GST;
+ * - net and total: its GST is total − net.
+ * A filled-in GST is rounded half away from zero to the currency's decimals,
+ * and recorded. A GST alone, or no figure, is refused. When all three are
+ * given they agree exactly. The GST is within 0.01 of net × the code's
  * percent, and 0.00 in categories Z, E, G and O.
  */
 import { categoryCode, type ResolvedTax } from "./arithmetic";
@@ -87,12 +93,14 @@ export interface ItemInput {
   percentAt: string;
   netField: "net" | "amount";
   terms: Item["terms"];
+  /** The currency's decimals: a filled-in GST is rounded to them. */
+  minor: number;
 }
 
 /**
  * Resolve one item. `undefined` when its code names no category or no
  * percent where one is needed (refused by the caller), or when it gives
- * fewer than two of its figures (refused here).
+ * neither its net nor its total (refused here).
  */
 export function resolveItem(
   input: ItemInput,
@@ -110,22 +118,13 @@ export function resolveItem(
   const net = dec(input.net);
   const gst = dec(input.gst);
   const total = dec(input.total);
-  const count = [net, gst, total].filter((d) => d !== undefined).length;
-  if (count < 2) {
-    // Its net, under the rule a missing net fails, unless that is the one
-    // given: then its GST or total, which have no rule or term (tax.amount).
-    const gstMissing = net !== undefined;
+  if (net === undefined && total === undefined) {
+    // Its net, under the rule a missing net fails: its GST alone isn't enough.
     refusals.push({
-      rule: gstMissing ? "tax.amount" : input.terms.net,
+      rule: input.terms.net,
       reason: "missing_term",
-      pointers: [
-        ...(net === undefined ? [pointers.net] : []),
-        ...(gst === undefined ? [pointers.gst] : []),
-        ...(total === undefined ? [pointers.total] : []),
-      ],
-      message: gstMissing
-        ? `${input.label} gives only its net: give its GST (tax.amount) or its total too`
-        : `${input.label} gives ${total === undefined && gst === undefined ? "no amount" : `only its ${total !== undefined ? "total" : "GST"}`}: give its net (${input.terms.net}) too, or its ${total !== undefined ? "GST (tax.amount)" : "total"}`,
+      pointers: [pointers.net, pointers.total],
+      message: `${input.label} gives ${gst === undefined ? "no amount" : "only its GST"}: give its net (${input.terms.net}) or its total`,
     });
     return undefined;
   }
@@ -133,8 +132,17 @@ export function resolveItem(
   // each is refused by the caller when missing.
   if (code === undefined || (!ZERO_RATED.has(code) && given === undefined)) return undefined;
   const rate = given ?? ZERO;
-  const derive = (term: string, value: Decimal, reason: string, pointer: string) =>
-    derived.push({ ibt: term, value: format(value), reason, pointer });
+  const zero = ZERO_RATED.has(code);
+  const derive = (term: string, value: Decimal, reason: string, pointer: string, from: string[]) =>
+    derived.push({ ibt: term, value: format(value), reason, pointer, from });
+  // A GST worked out from the rate, rounded half away from zero.
+  const filled = (of: Decimal, inclusive: boolean): Decimal => {
+    if (zero) return { units: 0n, scale: input.minor };
+    const share = inclusive
+      ? divide(multiply(of, rate), add(HUNDRED, rate), input.minor + 10)
+      : divide(multiply(of, rate), HUNDRED, input.minor + 10);
+    return round(share, input.minor);
+  };
   let figures: { net: Decimal; gst: Decimal; total: Decimal; gstFrom: string[] };
   if (net !== undefined && gst !== undefined) {
     // The total isn't written: only a given one is checked.
@@ -148,16 +156,59 @@ export function resolveItem(
       });
   } else if (total !== undefined && gst !== undefined) {
     figures = { net: subtract(total, gst), gst, total, gstFrom: [pointers.gst] };
-    derive(input.terms.net, figures.net, "The total less the GST", pointers.net);
+    derive(input.terms.net, figures.net, "The total less the GST", pointers.net, [
+      pointers.total,
+      pointers.gst,
+    ]);
+  } else if (net !== undefined && total !== undefined) {
+    figures = {
+      net,
+      gst: subtract(total, net),
+      total,
+      gstFrom: [pointers.net, pointers.total],
+    };
+    derive("tax.amount", figures.gst, "The total less the net", pointers.gst, [
+      pointers.net,
+      pointers.total,
+    ]);
+  } else if (net !== undefined) {
+    const g = filled(net, false);
+    figures = { net, gst: g, total: add(net, g), gstFrom: [pointers.net, pointers.percent] };
+    derive(
+      "tax.amount",
+      g,
+      zero
+        ? `Category ${code}: no GST`
+        : `The net × ${format(rate)}%, rounded half away from zero to ${input.minor} decimals`,
+      pointers.gst,
+      zero ? [pointers.net] : [pointers.net, pointers.percent],
+    );
   } else {
-    const [n, t] = [net as Decimal, total as Decimal];
-    figures = { net: n, gst: subtract(t, n), total: t, gstFrom: [pointers.net, pointers.total] };
-    derive("tax.amount", figures.gst, "The total less the net", pointers.gst);
+    const t = total as Decimal;
+    const g = filled(t, true);
+    figures = {
+      net: subtract(t, g),
+      gst: g,
+      total: t,
+      gstFrom: [pointers.total, pointers.percent],
+    };
+    derive(
+      "tax.amount",
+      g,
+      zero
+        ? `Category ${code}: no GST`
+        : `The total × ${format(rate)} ÷ ${format(add(HUNDRED, rate))}, rounded half away from zero to ${input.minor} decimals`,
+      pointers.gst,
+      zero ? [pointers.total] : [pointers.total, pointers.percent],
+    );
+    derive(input.terms.net, figures.net, "The total less the GST", pointers.net, [
+      pointers.total,
+      pointers.gst,
+    ]);
   }
   // The GST is within 0.01 of net × rate, and 0.00 in Z, E, G and O.
-  const zero = ZERO_RATED.has(code);
   const expected = round(divide(multiply(figures.net, rate), HUNDRED, 10), 2);
-  const fromNetAndTotal = gst === undefined;
+  const fromNetAndTotal = gst === undefined && net !== undefined && total !== undefined;
   // Its GST has its net's sign, or is zero; with a net of 0.00, it is 0.00.
   const opposite =
     (figures.gst.units < 0n && figures.net.units >= 0n) ||

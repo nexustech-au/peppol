@@ -728,8 +728,8 @@ function knockOn(document: unknown, bad: readonly string[]): (refusal: RefusalEn
     if (rule === "ibr-co-12") return ["fig:charge:*:net"];
     // Which categories there are: the items' and the rows', which its pointers list.
     if (CATEGORY_RULE.test(rule)) return ["cat:item", "row:*:code", "row:*:entry"];
-    // The rows, printed or added from their items' GST.
-    if (rule === "ibr-co-14") return expand(["total:tax", ...allRows, "fig:item:*:gst"]);
+    // The rows, printed or added from their items' nets (GST = base × rate).
+    if (rule === "ibr-co-14") return expand(["total:tax", ...allRows, "fig:item:*:net"]);
     const of = RULE_TOTALS[rule];
     if (of !== undefined) return expand(of.map((k) => `total:${k}`));
     const row = ROW_RULE.exec(rule);
@@ -2200,8 +2200,8 @@ export function toUbl(
   }
 
   // --- Each item's figures (issue #43) ----------------------------------------------
-  // Each line and document allowance or charge gives two of its net, GST and
-  // total; the third follows. Every item is checked; only an item whose own
+  // Each line and document allowance or charge gives its net or total, and
+  // its GST or its code's percent; the rest follows. Every item is checked; only an item whose own
   // figures are all decimals is refused here, and the figures go on only
   // when all are.
   const malformed = new Set(
@@ -2230,6 +2230,7 @@ export function toUbl(
         percentAt: `/lines/${i}/tax/percent`,
         netField: "net",
         terms: { net: "ibt-131", category: "ibt-151", rate: "ibt-152" },
+        minor,
       }),
     ),
     ...acs.map((ac, i): ItemInput => {
@@ -2245,6 +2246,7 @@ export function toUbl(
         ref: ac.tax?.id,
         percentAt: `/allowances_charges/${i}/tax/percent`,
         netField: "amount",
+        minor,
         terms:
           kind === "charge"
             ? { net: "ibt-099", category: "ibt-102", rate: "ibt-103" }
@@ -2258,7 +2260,10 @@ export function toUbl(
     if (at === undefined || !malformed.has(at)) refuse(r.rule, r.reason, r.pointers, r.message);
   }
   const items = decimalsOk ? resolvedItems : [];
-  if (decimalsOk) for (const term of itemDerived) derive(term);
+  // A percent an item's figure comes from is its code's.
+  if (decimalsOk)
+    for (const term of itemDerived)
+      derive(term.from === undefined ? term : { ...term, from: term.from.map(external) });
   const allItems =
     lines.length > 0 &&
     items.length === lines.length + acs.length &&
@@ -2283,8 +2288,9 @@ export function toUbl(
   const itemsAt = (g: RateGroup) => g.items.map((item) => item.at);
 
   // --- Tax breakdown ----------------------------------------------------
-  // Every rate's GST is its items' sum. A printed row is checked against its
-  // group's sums; a group with no printed row gets one, after the printed ones.
+  // A printed row's base is its rate's items' nets, exactly, and its GST is
+  // within 0.01 an item of their GST. A rate with no printed row gets one,
+  // after the printed ones: the nets' sum, and its GST that × its rate.
   const inRow = (g: RateGroup, row: IRow) => {
     const code = categoryCode(row);
     return (
@@ -2350,14 +2356,22 @@ export function toUbl(
         from: ks.map((k) => `/taxes/${k}/amount`),
       });
   }
+  // A missing row's GST: its base × its rate, rounded half away from zero to
+  // the currency's decimals; 0 in Z, E, G and O.
+  const rowGst = (g: RateGroup): Decimal =>
+    ["Z", "E", "G", "O"].includes(g.code) || g.rate === undefined
+      ? { units: 0n, scale: minor }
+      : round(divide(multiply(g.base, g.rate), HUNDRED, minor + 10), minor);
   const rowFor = (g: RateGroup): IRow => {
     const tax = g.items[0]?.tax as ResolvedTax;
-    // The items' sum, exact: each net has its currency's decimals at most.
+    // The base is the nets' sum, exact: each net has its currency's decimals at most.
     const row: IRow = { ...tax, id: g.ref, base: format(g.base) };
     if (g.code === "O") delete row.percent;
-    row.amount = format(g.gst);
+    row.amount = format(rowGst(g));
     return row;
   };
+  // A rate's items' GST may differ from its row's by at most 0.01 an item.
+  const gstSlack = (n: number): Decimal => ({ units: BigInt(n), scale: 2 });
   // Z, E and G rows have a rate of 0 when their code gives none, as their
   // items do: PINT A-NZ requires a row's rate (aligned-ibrp-048-aunz).
   const taxes: IRow[] = [...printedRows, ...addedRows.map(rowFor)].map((row, k) => {
@@ -2391,9 +2405,26 @@ export function toUbl(
     derive({
       ibt: "ibt-117",
       value: taxes[k]?.amount as string,
-      reason: `A rate with no printed row: Σ the GST of its items${percentOf(g)}, less allowances and plus charges`,
+      reason: `A rate with no printed row: its taxable amount × its rate${percentOf(g)}, rounded half away from zero to ${minor} decimals`,
       pointer: `/taxes/${k}/amount`,
     });
+  });
+  // An added row's GST is within 0.01 an item of its items' GST, unless
+  // one of them is refused already.
+  const itemRefused = new Set(
+    itemRefusals.map((r) => /^\/(?:lines|allowances_charges)\/\d+/.exec(r.pointers[0] ?? "")?.[0]),
+  );
+  addedRows.forEach((g, j) => {
+    const k = printedRows.length + j;
+    const rowGst = dec(taxes[k]?.amount) as Decimal;
+    if (g.items.some((item) => itemRefused.has(item.at))) return;
+    if (within(g.gst, rowGst, gstSlack(g.items.length))) return;
+    refuse(
+      "ibt-117",
+      "arithmetic",
+      itemsAt(g),
+      `The tax breakdown row${percentOf(g)} added from its items: its GST is ${format(rowGst)}, its taxable amount × its rate; the GST of its items, less allowances and plus charges, sums to ${format(g.gst)}, more than 0.01 an item away (${g.items.length} ${g.items.length === 1 ? "item" : "items"})`,
+    );
   });
   // A rate's printed rows, together, are its items' sums: their bases and
   // their GST. Each that isn't is refused once the PINT row rules have run,
@@ -2438,14 +2469,20 @@ export function toUbl(
             ["amount", sum(mine.map((i) => signed(i.gst, i))), "ibt-117", "GST", "sums"],
           ] as const) {
             const given = dec(row[key]);
-            if (given === undefined || compare(given, expected) === 0) continue;
+            if (given === undefined) continue;
+            if (
+              key === "base"
+                ? compare(given, expected) === 0
+                : within(given, expected, gstSlack(mine.length))
+            )
+              continue;
             if (key === "base" && keptDocCategories.has(g.code)) continue;
             own = false;
             refuse(
               ibt,
               "arithmetic",
               [`/taxes/${k}/${key}`, ...mine.map((item) => item.at)],
-              `Tax breakdown ${k + 1}'s ${of} is ${row[key]}; the ${key === "base" ? "nets" : "GST"} of the items at tax code ${row.id}, less allowances and plus charges, ${verb} to ${format(expected)}`,
+              `Tax breakdown ${k + 1}'s ${of} is ${row[key]}; the ${key === "base" ? "nets" : "GST"} of the items at tax code ${row.id}, less allowances and plus charges, ${verb} to ${format(expected)}${key === "base" ? "" : `, more than 0.01 an item away (${mine.length} ${mine.length === 1 ? "item" : "items"})`}`,
             );
           }
         }
@@ -2460,7 +2497,12 @@ export function toUbl(
         const figures = ks.map((k) => dec((printedRows[k] as IRow)[key]));
         if (!figures.every((d): d is Decimal => d !== undefined)) continue;
         const printed = sum(figures);
-        if (compare(printed, expected) === 0) continue;
+        if (
+          part === "base"
+            ? compare(printed, expected) === 0
+            : within(printed, expected, gstSlack(g.items.length))
+        )
+          continue;
         rowSums.push({
           rows: ks,
           part,
@@ -2470,7 +2512,7 @@ export function toUbl(
             reason: "arithmetic",
             kind: "invoice_invalid",
             pointers: [...ks.map((k) => `/taxes/${k}/${key}`), ...itemsAt(g)],
-            message: `${which} ${ks.length === 1 ? of : part === "base" ? "taxable amounts" : "GST"} ${ks.length === 1 ? "is" : part === "base" ? "sum to" : "sums to"} ${format(printed)}; the ${part === "base" ? "nets" : "GST"} of the items${percentOf(g)}, less allowances and plus charges, ${part === "base" ? "sum" : "sums"} to ${format(expected)}`,
+            message: `${which} ${ks.length === 1 ? of : part === "base" ? "taxable amounts" : "GST"} ${ks.length === 1 ? "is" : part === "base" ? "sum to" : "sums to"} ${format(printed)}; the ${part === "base" ? "nets" : "GST"} of the items${percentOf(g)}, less allowances and plus charges, ${part === "base" ? "sum" : "sums"} to ${format(expected)}${part === "base" ? "" : `, more than 0.01 an item away (${g.items.length} ${g.items.length === 1 ? "item" : "items"})`}`,
           },
         });
       }
@@ -2902,6 +2944,7 @@ export function toUbl(
         continue;
       }
       // A row added for a rate with none printed: the items it came from.
+      // (A zero-rated code given a percent: its row's GST is 0.00.)
       const added = addedRows[k - printedRows.length];
       if (k >= printedRows.length && added !== undefined) {
         refuse(
