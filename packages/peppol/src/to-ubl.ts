@@ -893,7 +893,10 @@ const party = (
   field(group, {
     fields: {
       name: filled(name as string),
-      tax_id: schemed(taxId as string),
+      // A tax id's scheme is required: one left out is refused at it.
+      tax_id: field(taxId as string, {
+        fields: { scheme: always(taxId as string), value: always(taxId as string) },
+      }),
       identifiers: field(ids as string, {
         list: field(ids as string, {
           fields: {
@@ -2058,9 +2061,27 @@ function convert(
       checkAc(ac, `/lines/${i}/allowances_charges/${j}`);
     });
   });
-  const decimalsOk = refusals.every(
-    (r) => r.reason !== "not_a_decimal" && r.reason !== "too_many_decimals",
-  );
+  // An allowance or charge with no kind: neither's figures can be read, so,
+  // as with a figure that isn't a decimal, none of the items' arithmetic is
+  // checked behind it.
+  let kindsKnown = true;
+  const kindOf = (ac: { kind?: unknown } | undefined, pointer: string, term: string) => {
+    if (ac === undefined || ac.kind !== undefined) return;
+    kindsKnown = false;
+    if (refusedAt(`${pointer}/kind`)) return;
+    refuse(term, "missing_term", [`${pointer}/kind`], "An allowance or charge with no kind");
+  };
+  (given.allowances_charges ?? []).forEach((ac, i) => {
+    kindOf(ac, `/allowances_charges/${i}`, "ibt-092");
+  });
+  (given.lines ?? []).forEach((line, i) => {
+    (line?.allowances_charges ?? []).forEach((ac, j) => {
+      kindOf(ac, `/lines/${i}/allowances_charges/${j}`, "ibt-136");
+    });
+  });
+  const decimalsOk =
+    kindsKnown &&
+    refusals.every((r) => r.reason !== "not_a_decimal" && r.reason !== "too_many_decimals");
 
   // --- Header terms -------------------------------------------------------------
   // The UBL schema requires cbc:ID before any rule runs: the term.
@@ -3614,6 +3635,9 @@ function convert(
   const sellerEndpoint = endpointFor(doc.supplier, "/supplier");
   const buyerEndpoint = endpointFor(doc.buyer, "/buyer");
   let omitSellerEndpoint = false;
+  // A tax id given with no scheme is refused at it: no address follows from it.
+  const schemeMissing = (pointer: string) =>
+    refusals.some((r) => r.reason === "missing_term" && r.pointers[0] === pointer);
   let seller: Ref | undefined = sellerEndpoint;
   const sellerAbn = abnOf(doc.supplier);
   const sellerNzbn = sellerAbn === undefined ? nzbnOf(doc.supplier) : undefined;
@@ -3658,7 +3682,7 @@ function convert(
         reason: "Validation-only: the seller's legal registration is left out",
         pointer: "/supplier/identifiers",
       });
-    } else {
+    } else if (!schemeMissing("/supplier/tax_id/scheme")) {
       refuse(
         "ibr-081",
         "seller_address_missing",
@@ -3693,7 +3717,7 @@ function convert(
         pointer: "/buyer/endpoint",
         from: [`/buyer/${buyerNzbn.pointer}`],
       });
-    } else {
+    } else if (!schemeMissing("/buyer/tax_id/scheme")) {
       refuse(
         "ibr-080",
         "buyer_address_missing",

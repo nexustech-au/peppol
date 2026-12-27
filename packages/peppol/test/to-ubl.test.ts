@@ -2544,7 +2544,7 @@ describe("values outside the types, and bad values", () => {
         ["ibg-05", "/supplier/address"],
       ],
       [
-        (d) => ((d.supplier as Record<string, unknown>).tax_id = { value: 5 }),
+        (d) => ((d.supplier as Record<string, unknown>).tax_id = { scheme: "AU:ABN", value: 5 }),
         ["ibt-031", "/supplier/tax_id/value"],
       ],
       [(d) => ((d.buyer as Record<string, unknown>).name = 5), ["ibt-044", "/buyer/name"]],
@@ -5269,5 +5269,56 @@ describe("a line's ext", () => {
     const back = toUbl(doc("payment"), { target: "pint-aunz@1.1.4" });
     if (!back.ok) throw new Error(JSON.stringify(back.refusals));
     expect(toJson(back.xml).document.lines?.some((l) => l.ext !== undefined)).toBe(false);
+  });
+});
+
+describe("mandatory fields refused at themselves, with no knock-ons", () => {
+  const rulesOf = (d: BookkeeDocument) => {
+    const out = toUbl(d, TARGET);
+    return out.ok ? [] : out.refusals.map((r) => [r.rule, r.reason, r.pointers, r.message]);
+  };
+
+  test("an allowance or charge with no kind: under ibt-092 or ibt-136 at its kind, alone", () => {
+    const docLevel = doc("allowances-charges", (d) => {
+      const ac = d.allowances_charges?.[0] as { kind?: string } | undefined;
+      if (ac !== undefined) delete ac.kind;
+    });
+    expect(rulesOf(docLevel)).toEqual([
+      [
+        "ibt-092",
+        "missing_term",
+        ["/allowances_charges/0/kind"],
+        "An allowance or charge with no kind",
+      ],
+    ]);
+    const lineLevel = doc("payment", (d) => {
+      const line = d.lines?.[0];
+      if (line !== undefined)
+        line.allowances_charges = [{ amount: "1.00", reason: "Discount" } as never];
+    });
+    expect(rulesOf(lineLevel)).toEqual([
+      [
+        "ibt-136",
+        "missing_term",
+        ["/lines/0/allowances_charges/0/kind"],
+        "An allowance or charge with no kind",
+      ],
+    ]);
+  });
+
+  test("a tax id with no scheme: missing at its scheme, with no electronic-address knock-on", () => {
+    for (const who of ["supplier", "buyer"] as const) {
+      const d = doc("payment", (x) => {
+        const party = x[who];
+        if (party !== undefined) {
+          party.tax_id = { value: "51824753556" } as never;
+          delete party.endpoint;
+          delete party.identifiers;
+        }
+      });
+      expect(rulesOf(d).map((r) => [r[0], r[1], r[2]])).toEqual([
+        [who === "supplier" ? "ibt-031" : "ibt-048", "missing_term", [`/${who}/tax_id/scheme`]],
+      ]);
+    }
   });
 });
