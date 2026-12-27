@@ -305,7 +305,7 @@ describe.skipIf(!READY)(
         ["allowance", allowance],
         ["charge", charge],
       ] as const)(
-        "a Z category in VAT on the %s: warned and refused, whether the Z row holds or not",
+        "a Z category in VAT on the %s: refused under z-08 where the Z row leaves it out, written where it holds",
         (_kind, n) => {
           const kept = onAc(zDoc, n, second("Z", "0"));
           const sign = _kind === "allowance" ? -10 : 15;
@@ -317,9 +317,15 @@ describe.skipIf(!READY)(
             // Counting it, the row holds: nothing fires.
             expect({ target, ok: validate(holds, target).ok }).toEqual({ target, ok: true });
           }
-          // Either way: warned, no false -08 warning or refusal, and refused under `unmapped`.
-          for (const xml of [kept, holds])
-            expect(outcome(xml)).toEqual({ warned: ["W_TAX_CATEGORY"], refused: ["unmapped"] });
+          // Warned either way; refused under z-08 only where it fires.
+          expect(outcome(kept)).toEqual({
+            warned: ["W_TAX_CATEGORY"],
+            refused: ["aligned-ibrp-z-08-aunz"],
+          });
+          expect(outcome(holds)).toEqual({ warned: ["W_TAX_CATEGORY"], refused: [] });
+          const out = toUbl(toJson(holds).document, { target: "pint-aunz@1.1.4" });
+          if (!out.ok) throw new Error(JSON.stringify(out.refusals));
+          for (const target of TARGETS) expect(validate(out.xml, target).ok).toBe(true);
         },
       );
 

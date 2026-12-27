@@ -467,7 +467,12 @@ describe("kept fragments are read where they are placed", () => {
     const path = "/Invoice/cac:InvoiceLine[1]/cac:AllowanceCharge[1]/cac:TaxCategory";
     const xml = category(false).replace("<cac:TaxCategory>", `<cac:TaxCategory ${NS_DECL}>`);
     for (const target of TARGETS) {
-      expect(refusalsAt(keep(withAllowance(), { path, xml }), target)).toEqual(UNMAPPED);
+      // A GST category there isn't a kind the library checks (`unmapped`), and it reads
+      // the category rules on it: o-01, as the validator fires below.
+      expect(refusalsAt(keep(withAllowance(), { path, xml }), target)).toEqual([
+        ...UNMAPPED,
+        ["aligned-ibrp-o-01-aunz", "invalid_value", ["/ext/org.peppol/unmapped/0"]],
+      ]);
       if (!READY) continue;
       const written = writtenAt(withAllowance(), target).xml;
       const end = written.indexOf("</cac:AllowanceCharge>", written.indexOf("<cac:InvoiceLine>"));
@@ -483,20 +488,31 @@ describe("kept fragments are read where they are placed", () => {
     ).toEqual(UNMAPPED);
   });
 
-  test("a document allowance in O kept at the root: refused", () => {
-    for (const target of TARGETS)
+  test("a document allowance in O kept at the root: refused, as the validator fires o-01", () => {
+    const ac =
+      "<cac:AllowanceCharge><cbc:ChargeIndicator>false</cbc:ChargeIndicator>" +
+      '<cbc:AllowanceChargeReason>Discount</cbc:AllowanceChargeReason><cbc:Amount currencyID="AUD">0.00</cbc:Amount>' +
+      `${category(false)}</cac:AllowanceCharge>`;
+    for (const target of TARGETS) {
       expect(
         refusalsAt(
           keep(atTen(), {
             path: "/Invoice/cac:AllowanceCharge[1]",
-            xml:
-              `<cac:AllowanceCharge ${NS_DECL}><cbc:ChargeIndicator>false</cbc:ChargeIndicator>` +
-              '<cbc:AllowanceChargeReason>Discount</cbc:AllowanceChargeReason><cbc:Amount currencyID="AUD">0.00</cbc:Amount>' +
-              `${category(false)}</cac:AllowanceCharge>`,
+            xml: ac.replace("<cac:AllowanceCharge>", `<cac:AllowanceCharge ${NS_DECL}>`),
           }),
           target,
         ),
-      ).toEqual(UNMAPPED);
+      ).toEqual([
+        ...UNMAPPED,
+        ["aligned-ibrp-o-01-aunz", "invalid_value", ["/ext/org.peppol/unmapped/0"]],
+      ]);
+      if (!READY) continue;
+      const written = writtenAt(atTen(), target).xml;
+      const at = written.indexOf("<cac:TaxTotal>");
+      expect(firedORules(written.slice(0, at) + ac + written.slice(at), target)).toEqual([
+        "aligned-ibrp-o-01-aunz",
+      ]);
+    }
   });
 });
 

@@ -1,3 +1,4 @@
+import { CATEGORY_RULES } from "./kept-categories";
 // The rules toUbl evaluates on kept fragments (ext["org.peppol"].unmapped),
 // by where each fragment is placed. A rule evaluated on a fragment is
 // refused under its own id when the kept value fails it; a rule that can
@@ -15,7 +16,8 @@ export type KeptPlace =
   | "payee"
   | "tax-representative"
   | "document-reference"
-  | "price-discount";
+  | "price-discount"
+  | "charge-category";
 
 const N = "(?:\\[\\d+\\])?";
 
@@ -31,6 +33,8 @@ const PLACES: readonly [KeptPlace, string][] = [
   ["tax-representative", `R/cac:TaxRepresentativeParty${N}`],
   ["document-reference", `R/cac:AdditionalDocumentReference${N}`],
   ["price-discount", `L/cac:Price${N}/cac:AllowanceCharge${N}`],
+  ["charge-category", `R/cac:AllowanceCharge${N}/cac:TaxCategory${N}`],
+  ["charge-category", `L/cac:AllowanceCharge${N}/cac:TaxCategory${N}`],
 ];
 
 /** The place a kept fragment's path names, or undefined for one checked nowhere in particular. */
@@ -135,7 +139,33 @@ const BY_PLACE: Readonly<Record<KeptPlace, readonly string[]>> = {
     "ibr-078",
     "ibr-090",
   ],
-  "price-discount": ["ibr-cl-03", "ibr-126", "aligned-ibrp-004", "ibr-028", "ibr-111"],
+  "price-discount": [
+    "ibr-cl-03",
+    "ibr-126",
+    "aligned-ibrp-004",
+    "ibr-028",
+    "ibr-111",
+    ...CATEGORY_RULES,
+    // Observed with the validator: these don't fire on a price discount. Its
+    // amount is required by the schema (031, 036, 041, 043); its reason
+    // (033, 038, 042, 044, sr-30, sr-31) and its base amount and
+    // percentage (054, 055, 057, 058) aren't tested there.
+    "ibr-031",
+    "ibr-033",
+    "ibr-036",
+    "ibr-038",
+    "ibr-041",
+    "ibr-042",
+    "ibr-043",
+    "ibr-044",
+    "ibr-sr-30",
+    "ibr-sr-31",
+    "aligned-ibrp-054",
+    "aligned-ibrp-055",
+    "aligned-ibrp-057",
+    "aligned-ibrp-058",
+  ],
+  "charge-category": CATEGORY_RULES,
 };
 
 /**

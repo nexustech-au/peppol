@@ -572,8 +572,8 @@ describe("taxes other than GST are refused (tax_not_gst)", () => {
     const keptLine = (id: string) =>
       `<cac:InvoiceLine ${NS_ATTRS}><cbc:ID>9</cbc:ID><cbc:LineExtensionAmount currencyID="AUD">0.00</cbc:LineExtensionAmount><cac:Item><cbc:Name>Extra</cbc:Name>${classified(id).replace(` ${NS_ATTRS}`, "")}</cac:Item></cac:InvoiceLine>`;
     const F = "/ext/org.peppol/unmapped/0";
-    // A whole allowance or charge kept: PINT's row rules count it in its category's row,
-    // which the library doesn't sum, so it is refused (`unmapped`).
+    // A whole allowance or charge kept in GST isn't a kind the library checks (`unmapped`).
+    // In another scheme its row rules (-08) are read as written: of 0.00, it holds.
     const counted = ["unmapped", "invalid_value", [F]];
     const ibr082 = ["ibr-082", "invalid_value", [F]];
     const tns = (rule: string, ...at: string[]) => [
@@ -710,7 +710,7 @@ describe("taxes other than GST are refused (tax_not_gst)", () => {
         xml: kept("true"),
         placed: true,
         gst: [counted],
-        wet: [counted, tns("037")],
+        wet: [tns("037")],
       },
       {
         path: "/Invoice/cac:AllowanceCharge[9]",
@@ -718,14 +718,14 @@ describe("taxes other than GST are refused (tax_not_gst)", () => {
         placed: true,
         // 1.1.4 tests the indicator as true or false (ibr-082).
         gst: [counted, ibr082],
-        wet: [counted, tns("037"), ibr082],
+        wet: [tns("037"), ibr082],
       },
       {
         path: "/Invoice/cac:AllowanceCharge[9]",
         xml: kept("false"),
         placed: true,
         gst: [counted],
-        wet: [counted, tns("032")],
+        wet: [tns("032")],
       },
       {
         path: "/Invoice/cac:AllowanceCharge[9]",
@@ -733,7 +733,7 @@ describe("taxes other than GST are refused (tax_not_gst)", () => {
         placed: true,
         // 1.1.4 tests the indicator as true or false (ibr-082).
         gst: [counted, ibr082],
-        wet: [counted, tns("032"), ibr082],
+        wet: [tns("032"), ibr082],
       },
       { path: "/Invoice/cac:InvoiceLine[9]", xml: keptLine, placed: true, wet: [tns("050")] },
       // A whole line kept with two categories: 059, and 050 when neither is GST.

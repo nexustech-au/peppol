@@ -442,6 +442,9 @@ function keptFindings(
   refused: readonly RefusalEntry[],
   options: ToUblOptions,
 ): RefusalEntry[] {
+  // No kept fragment: nothing to find.
+  const fragments = document.ext?.["org.peppol"]?.unmapped;
+  if (!Array.isArray(fragments) || fragments.length === 0) return [];
   const clean = structuredClone(document) as unknown as Record<string, unknown>;
   const gone = refused.flatMap((r) => r.pointers).filter((p) => !p.startsWith("/ext/"));
   for (const pointer of gone) {
@@ -471,7 +474,6 @@ function keptFindings(
     // A kept fragment already refused (one outside the types, say) is said.
     if (refused.some((r) => r.pointers.some((p) => p.startsWith("/ext/")))) return [];
     // Never lost unsaid: the kept fragments couldn't be read beside the rest.
-    const fragments = document.ext?.["org.peppol"]?.unmapped ?? [];
     return [
       {
         rule: "unmapped",
@@ -3690,21 +3692,11 @@ export function toUbl(
   }
   // A kept tax scheme that isn't GST, whose parent is always in the output; the rest
   // once placed, below.
-  // The categories of the rows written: those given, and those added from the items.
-  const rowCategories = new Set(
-    [
-      ...(doc.taxes ?? []).map((row) => categoryCode(row ?? undefined)),
-      ...(doc.lines ?? []).map((line) => categoryCode(line?.tax)),
-      ...(doc.allowances_charges ?? []).map((ac) => categoryCode(ac?.tax)),
-    ].filter((c): c is string => c !== undefined),
-  );
   refusals.push(
     ...keptNotGst(
       doc,
       peppol?.unmapped ?? [],
       isCreditNote ? "CreditNote" : "Invoice",
-      rowCategories,
-      ownCategory,
       (path, i) =>
         !keptRefused.has(i) &&
         keptAlwaysWritten(doc, path, isCreditNote ? "CreditNote" : "Invoice"),
@@ -4069,7 +4061,8 @@ export function toUbl(
       const ptr = `/payment/means/${j}`;
       if (m.wallet !== undefined) return walletXml(m as PaymentMeans & { wallet: Wallet }, ptr, k);
       if (isBpay(m)) {
-        const bpay = m.bpay as { biller_code: string; crn?: string };
+        // Refused before writing when it isn't one; the kept pass writes on without it.
+        const bpay = (m.bpay ?? {}) as { biller_code?: string; crn?: string };
         // PINT does not require the CRN: a missing or blank one is left out.
         const crn = (bpay.crn ?? "").trim() === "" ? undefined : bpay.crn;
         return b.group(
@@ -4305,8 +4298,6 @@ export function toUbl(
     doc,
     fragments,
     rootName,
-    rowCategories,
-    ownCategory,
     (path, i) => placed.has(i) && !keptAlwaysWritten(doc, path, rootName),
   );
   placedNotGst.push(
@@ -4542,18 +4533,14 @@ function inGst(category: XmlElement): boolean {
  * refuses, such as a ChargeIndicator that isn't an xs:boolean.
  *
  * Whatever its scheme, a kept category whose ID isn't S, Z, E, G or O is
- * refused under aligned-ibrp-cl-01-aunz, which reads every one. A category
- * kept on a document allowance or charge, or in a whole one kept, that is the
- * category of a row is refused under `unmapped` (invalid_value): PINT's row
- * rules (-08) count the allowance or charge in that row too, whatever the
- * scheme, which the library doesn't compute.
+ * refused under aligned-ibrp-cl-01-aunz, which reads every one. The row
+ * rules (-08) a kept category counts in are read on the written document
+ * (kept-categories.ts).
  */
 function keptNotGst(
   doc: IDoc,
   fragments: readonly UnmappedFragment[],
   root: string,
-  rowCategories: ReadonlySet<string>,
-  own: (index: number) => { code?: string; percent?: string } | undefined,
   written: (path: string, index: number) => boolean,
 ): RefusalEntry[] {
   const out: RefusalEntry[] = [];
@@ -4593,15 +4580,6 @@ function keptNotGst(
         pointers: [pointer],
         message: `The kept fragment at ${path} has tax category "${id}", which isn't one PINT A-NZ uses (S, Z, E, G or O)`,
       });
-    for (const id of new Set(docAcCategories(doc, path, el, root, own).map(categoryIdOf)))
-      if (rowCategories.has(id))
-        out.push({
-          rule: "unmapped",
-          reason: "invalid_value",
-          kind: "structural",
-          pointers: [pointer],
-          message: `The kept tax category ${id} at ${path} counts its allowance or charge in the category ${id} row, as PINT A-NZ's row rule (aligned-ibrp-${id.toLowerCase()}-08-aunz) reads it, whatever its scheme: this library doesn't sum it, so it is refused, not written`,
-        });
     const lineStep = `/${root}/cac:${root}Line\\[(\\d+)\\]`;
     const lineAt = (re: string) => new RegExp(`^${lineStep}${re}$`).exec(path);
     const acAt = (re: string) =>

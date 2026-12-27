@@ -6,6 +6,7 @@
 
 import { compare, parseDecimal, subtract, XS_DECIMAL_PATTERN } from "./decimal";
 import { identifierFormatRule } from "./identifier-formats";
+import { CATEGORY_RULES, categoryFailures } from "./kept-categories";
 import { type KeptPlace, keptPlace } from "./kept-rules";
 import { currencyDecimals, pintCodeLists } from "./pint-code-lists";
 import { identifierRule } from "./schemes";
@@ -111,13 +112,41 @@ export const KEPT_READS: Readonly<Record<string, RegExp>> = (() => {
     "aligned-ibrp-o-13-aunz": rows,
     "aligned-ibrp-o-14-aunz": rows,
     "aligned-ibrp-s-10-aunz": rows,
+    ...Object.fromEntries(CATEGORY_RULES.map((r) => [r, rows])),
     "aligned-ibrp-z-10-aunz": rows,
   };
 })();
 
+/** What a kept category makes the document fail, in words. */
+function categoryMessage(rule: string): string {
+  if (rule === "ibr-sr-61") return "A kept tax category gives more than one exemption reason";
+  if (/o-1[34]-aunz$/.test(rule))
+    return "A kept allowance or charge has a GST category other than O beside a GST O row";
+  const x = /-([egosz])-\d\d-aunz$/.exec(rule)?.[1]?.toUpperCase();
+  if (rule.endsWith("-01-aunz")) return `A kept category ${x} has no GST breakdown row for it`;
+  if (rule.endsWith("-08-aunz"))
+    return `A kept category ${x} changes what the GST ${x} row's base must be`;
+  return `A kept GST category ${x} on an allowance or charge has the wrong rate`;
+}
+
 /** The kept rules that read only their own fragment: no refused field changes them. */
 export const KEPT_OWN: ReadonlySet<string> = new Set([
   "unmapped",
+  // The price discount rules that don't fire on one (kept-rules.ts).
+  "ibr-031",
+  "ibr-033",
+  "ibr-036",
+  "ibr-038",
+  "ibr-041",
+  "ibr-042",
+  "ibr-043",
+  "ibr-044",
+  "ibr-sr-30",
+  "ibr-sr-31",
+  "aligned-ibrp-054",
+  "aligned-ibrp-055",
+  "aligned-ibrp-057",
+  "aligned-ibrp-058",
   "ibr-079",
   "ibr-082",
   "ibr-083",
@@ -342,6 +371,40 @@ export function keptChecks(
           `A kept tax exemption reason is on a ${id === "S" ? "standard" : "zero"}-rated GST row, which has none`,
         );
     }
+
+  // The GST category rules, read on the document with and without each kept
+  // allowance or charge category, price discount and whole document allowance
+  // or charge (kept-categories.ts).
+  const categoryKept = placed.filter((p) => {
+    const at = placeAt.get(p.index);
+    return (
+      at === "charge-category" ||
+      at === "price-discount" ||
+      (p.parent === root && p.el.ns === NS.cac && p.el.local === "AllowanceCharge")
+    );
+  });
+  if (categoryKept.length > 0) {
+    const all = new Set(categoryKept.map((p) => p.el));
+    const without = categoryFailures(root, all);
+    const added = [...categoryFailures(root)].filter((r) => !without.has(r));
+    if (added.length > 0) {
+      const explained = new Set<string>();
+      for (const p of categoryKept) {
+        const others = new Set(all);
+        others.delete(p.el);
+        for (const r of categoryFailures(root, others))
+          if (added.includes(r)) {
+            explained.add(r);
+            fail(r, "invalid_value", p.index, categoryMessage(r));
+          }
+      }
+      // One that no fragment fails alone, such as two within S's allowance of 1.00
+      // each and over it together: at each of them.
+      for (const r of added)
+        if (!explained.has(r))
+          for (const p of categoryKept) fail(r, "invalid_value", p.index, categoryMessage(r));
+    }
+  }
 
   // A kept time is an xs:time, as the schema reads one.
   for (const p of placed)

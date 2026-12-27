@@ -173,7 +173,209 @@ const onRow = (base: string, category: string, xml: string, local: string) => {
   };
 };
 
+// --- Allowance and charge categories (kept-categories.ts) ----------------
+
+const compact = (name: string) =>
+  (toUbl(document(name), { target: T114 }) as ToUblResult).xml.replace(/>\s+</g, "><");
+const ZERO_RATED = compact("delivery");
+const OUT_OF_SCOPE = compact("out-of-scope-only");
+const MULTI = compact("multi-rate");
+const category = (id: string, percent: string | null, scheme = "GST", extra = "") =>
+  `<cac:TaxCategory><cbc:ID>${id}</cbc:ID>${percent === null ? "" : `<cbc:Percent>${percent}</cbc:Percent>`}${extra}<cac:TaxScheme><cbc:ID>${scheme}</cbc:ID></cac:TaxScheme></cac:TaxCategory>`;
+const allowance = (amount: string, categories: string, kind = "false") =>
+  `<cac:AllowanceCharge><cbc:ChargeIndicator>${kind}</cbc:ChargeIndicator><cbc:AllowanceChargeReason>Discount</cbc:AllowanceChargeReason><cbc:Amount currencyID="AUD">${amount}</cbc:Amount>${categories}</cac:AllowanceCharge>`;
+/** `base` with a document allowance (or charge) and its total; `kept` names its categories kept, from 1. */
+const withAllowance = (
+  base: string,
+  amount: string,
+  categories: string[],
+  kept: number[],
+  kind = "false",
+) => ({
+  xml: before(
+    before(base, "<cac:TaxTotal>", allowance(amount, categories.join(""), kind)),
+    "<cbc:PayableAmount",
+    `<cbc:${kind === "true" ? "Charge" : "Allowance"}TotalAmount currencyID="AUD">${amount}</cbc:${kind === "true" ? "Charge" : "Allowance"}TotalAmount>`,
+  ),
+  kept: kept.map((n) =>
+    n === 0
+      ? "/Invoice/cac:AllowanceCharge[1]"
+      : `/Invoice/cac:AllowanceCharge[1]/cac:TaxCategory[${n}]`,
+  ),
+});
+/** `base` with a discount in line 1's price, kept whole. */
+const withPriceDiscount = (base: string, inner: string) => ({
+  xml: base.replace(
+    /(<cbc:PriceAmount[^>]*>[^<]*<\/cbc:PriceAmount>)/,
+    `$1<cac:AllowanceCharge><cbc:ChargeIndicator>false</cbc:ChargeIndicator>${inner}</cac:AllowanceCharge>`,
+  ),
+  kept: ["/Invoice/cac:InvoiceLine[1]/cac:Price[1]/cac:AllowanceCharge[1]"],
+});
+const NIL = '<cbc:Amount currencyID="AUD">0.00</cbc:Amount>';
+const TWO_REASONS =
+  "<cbc:TaxExemptionReason>One</cbc:TaxExemptionReason><cbc:TaxExemptionReason>Two</cbc:TaxExemptionReason>";
+/** MULTI with a 10.00 allowance in Z: its Z row and totals hold. */
+const MULTI_LESS_TEN = MULTI.replace(
+  '<cbc:TaxableAmount currencyID="AUD">25.00</cbc:TaxableAmount>',
+  '<cbc:TaxableAmount currencyID="AUD">15.00</cbc:TaxableAmount>',
+)
+  .replace(
+    '<cbc:TaxExclusiveAmount currencyID="AUD">165.00',
+    '<cbc:TaxExclusiveAmount currencyID="AUD">155.00',
+  )
+  .replace(
+    '<cbc:TaxInclusiveAmount currencyID="AUD">175.00',
+    '<cbc:TaxInclusiveAmount currencyID="AUD">165.00',
+  )
+  .replace(
+    '<cbc:PayableAmount currencyID="AUD">175.00',
+    '<cbc:PayableAmount currencyID="AUD">165.00',
+  );
+
+/** MULTI with two standard-rated allowances of 0.60, kept whole: S's row is off by 1.20. */
+const TWO_WITHIN_ONE = {
+  xml: before(
+    MULTI.replace(
+      '<cbc:TaxExclusiveAmount currencyID="AUD">165.00',
+      '<cbc:TaxExclusiveAmount currencyID="AUD">163.80',
+    )
+      .replace(
+        '<cbc:TaxInclusiveAmount currencyID="AUD">175.00',
+        '<cbc:TaxInclusiveAmount currencyID="AUD">173.80',
+      )
+      .replace(
+        '<cbc:PayableAmount currencyID="AUD">175.00',
+        '<cbc:PayableAmount currencyID="AUD">173.80',
+      )
+      .replace(
+        "<cac:TaxTotal>",
+        `${allowance("0.60", category("S", "10")).repeat(2)}<cac:TaxTotal>`,
+      ),
+    "<cbc:PayableAmount",
+    '<cbc:AllowanceTotalAmount currencyID="AUD">1.20</cbc:AllowanceTotalAmount>',
+  ),
+  kept: ["/Invoice/cac:AllowanceCharge[1]", "/Invoice/cac:AllowanceCharge[2]"],
+};
+
+const CATEGORY_CASES: KeptCase[] = [
+  c(
+    "two standard-rated allowances, each within the row's allowance and over it together",
+    TWO_WITHIN_ONE,
+    both(["aligned-ibrp-s-08-aunz"]),
+  ),
+  c(
+    "another scheme's category on an allowance of 0.00",
+    withAllowance(MULTI, "0.00", [category("S", "10"), category("Z", "0", "VAT")], [2]),
+    both([]),
+  ),
+  c(
+    "an allowance's row holds, with another scheme's category in another row's category",
+    withAllowance(MULTI_LESS_TEN, "10.00", [category("Z", "0"), category("Z", "0", "VAT")], [2]),
+    both([]),
+  ),
+  c(
+    "another scheme's category counts the allowance in a row it isn't in",
+    withAllowance(MULTI_LESS_TEN, "10.00", [category("Z", "0"), category("E", "0", "VAT")], [2]),
+    both(["aligned-ibrp-e-08-aunz"]),
+  ),
+  c(
+    "another scheme's standard rate counts the allowance in that rate's row",
+    withAllowance(MULTI_LESS_TEN, "10.00", [category("Z", "0"), category("S", "10", "VAT")], [2]),
+    both(["aligned-ibrp-s-08-aunz"]),
+  ),
+  c(
+    "another scheme's standard rate that has no row",
+    withAllowance(MULTI_LESS_TEN, "10.00", [category("Z", "0"), category("S", "15", "VAT")], [2]),
+    both([]),
+  ),
+  c(
+    "another scheme's standard category with no standard row",
+    withAllowance(ZERO_RATED, "0.00", [category("Z", "0"), category("S", "10", "VAT")], [2]),
+    both(["aligned-ibrp-s-01-aunz"]),
+  ),
+  c(
+    "two exemption reasons on another scheme's category",
+    withAllowance(
+      ZERO_RATED,
+      "0.00",
+      [category("Z", "0"), category("Z", "0", "VAT", TWO_REASONS)],
+      [2],
+    ),
+    both(["ibr-sr-61"]),
+  ),
+  c(
+    "a second GST category, at a wrong rate",
+    withAllowance(ZERO_RATED, "0.00", [category("Z", "0"), category("Z", "5")], [2]),
+    both(["aligned-ibrp-z-06-aunz"]),
+  ),
+  c(
+    "a second GST category on a charge, with no rate",
+    withAllowance(ZERO_RATED, "0.00", [category("Z", "0"), category("Z", null)], [2], "true"),
+    both(["aligned-ibrp-z-07-aunz"]),
+  ),
+  c(
+    "a zero-rated GST category on an allowance beside an out-of-scope row",
+    withAllowance(OUT_OF_SCOPE, "0.00", [category("O", null), category("Z", "0")], [2]),
+    both(["aligned-ibrp-o-13-aunz", "aligned-ibrp-z-01-aunz"]),
+  ),
+  c(
+    "a zero-rated GST category on a charge beside an out-of-scope row",
+    withAllowance(OUT_OF_SCOPE, "0.00", [category("O", null), category("Z", "0")], [2], "true"),
+    both(["aligned-ibrp-o-14-aunz", "aligned-ibrp-z-01-aunz"]),
+  ),
+  c(
+    "an out-of-scope GST category with a rate",
+    withAllowance(OUT_OF_SCOPE, "0.00", [category("O", null), category("O", "0")], [2]),
+    both(["aligned-ibrp-o-06-aunz"]),
+  ),
+  c(
+    "a standard GST category with no rate",
+    withAllowance(MULTI, "0.00", [category("S", "10"), category("S", null)], [2]),
+    both(["aligned-ibrp-s-06-aunz"]),
+  ),
+  c(
+    "a whole allowance kept, standard-rated with no standard row",
+    withAllowance(ZERO_RATED, "0.00", [category("S", "10")], [0]),
+    both(["aligned-ibrp-s-01-aunz"]),
+  ),
+  c(
+    "a price discount with a GST category at a wrong rate",
+    withPriceDiscount(MULTI, NIL + category("Z", "5")),
+    both(["aligned-ibrp-z-06-aunz"]),
+  ),
+  c(
+    "a price discount with a GST category that has no row",
+    withPriceDiscount(MULTI, NIL + category("G", "0")),
+    both(["aligned-ibrp-g-01-aunz"]),
+  ),
+  c(
+    "a price discount with a standard rate that has no row",
+    withPriceDiscount(MULTI, NIL + category("S", "15")),
+    both([]),
+  ),
+  c(
+    "a price discount with two exemption reasons",
+    withPriceDiscount(MULTI, NIL + category("S", "10", "GST", TWO_REASONS)),
+    both(["ibr-sr-61"]),
+  ),
+  c(
+    "a price discount beside an out-of-scope row, in another GST category",
+    withPriceDiscount(OUT_OF_SCOPE, NIL + category("Z", "0")),
+    both(["aligned-ibrp-o-13-aunz", "aligned-ibrp-z-01-aunz"]),
+  ),
+  c(
+    "a price discount with two reasons, a percentage and no base amount, which no rule reads there",
+    withPriceDiscount(
+      MULTI,
+      "<cbc:AllowanceChargeReason>One</cbc:AllowanceChargeReason><cbc:AllowanceChargeReason>Two</cbc:AllowanceChargeReason><cbc:MultiplierFactorNumeric>10</cbc:MultiplierFactorNumeric>" +
+        NIL,
+    ),
+    both([]),
+  ),
+];
+
 export const CASES: KeptCase[] = [
+  ...CATEGORY_CASES,
   // An exemption reason on a standard or zero-rated GST row.
   c(
     "an exemption reason on a standard-rated row",

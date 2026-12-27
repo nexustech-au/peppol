@@ -2,8 +2,9 @@
  * keptChecks: the rules PINT A-NZ tests on kept fragments of the kinds the
  * library writes, read on the written document, at each target.
  */
-import { describe, expect, test } from "bun:test";
+import { describe, expect, spyOn, test } from "bun:test";
 import { readFileSync } from "node:fs";
+import * as keptChecksModule from "../src/kept-checks";
 import { KEPT_OWN, KEPT_READS, type KeptFinding, keptChecks } from "../src/kept-checks";
 import { KEPT_RULES, keptEvaluated, keptPlace } from "../src/kept-rules";
 import { TARGETS } from "../src/targets";
@@ -148,5 +149,63 @@ describe("what each kept rule reads", () => {
     const unsaid = rules.filter((r) => !KEPT_OWN.has(r) && !(r in KEPT_READS));
     expect(unsaid).toEqual([]);
     expect(Object.keys(KEPT_READS).filter((r) => KEPT_OWN.has(r))).toEqual([]);
+  });
+});
+
+const XML_TIME =
+  '<cbc:IssueTime xmlns:cbc="urn:oasis:names:specification:ubl:schema:xsd:CommonBasicComponents-2">10:30:00</cbc:IssueTime>';
+
+describe("a refused payment means beside the kept pass", () => {
+  const payment = () =>
+    JSON.parse(
+      readFileSync(new URL("../../../vectors/converter/payment.json", import.meta.url), "utf8"),
+    ).document as Record<string, unknown> & { payment: { means: Record<string, unknown>[] } };
+  test.each([[5], [null], [true], [[]], ["x"], [undefined]])(
+    "a BPAY means whose bpay is %p: refused there alone, with or without a kept fragment",
+    (value) => {
+      for (const withKept of [false, true]) {
+        const d = payment();
+        const means = d.payment.means.find((m) => m.code === "BPAY") as Record<string, unknown>;
+        if (value === undefined) delete means.bpay;
+        else means.bpay = value;
+        if (withKept)
+          d.ext = {
+            "org.peppol": {
+              unmapped: [{ path: "/Invoice/cbc:IssueTime[1]", xml: XML_TIME }],
+            },
+          };
+        const out = toUbl(d as never, { target: "pint-aunz@1.1.4" });
+        if (out.ok) throw new Error("expected a refusal");
+        const at =
+          value === undefined ? "/payment/means/2/bpay/biller_code" : "/payment/means/2/bpay";
+        expect(out.refusals.map((r) => [r.rule, r.pointers])).toEqual([
+          [value === undefined ? "aligned-ibrp-016" : "ibg-16", [at]],
+        ]);
+      }
+    },
+  );
+});
+
+describe("a kept pass that can't run", () => {
+  test("refuses the kept fragments, beside the caller's refusals, rather than losing them", () => {
+    const d = JSON.parse(
+      readFileSync(new URL("../../../vectors/converter/payment.json", import.meta.url), "utf8"),
+    ).document as Record<string, unknown>;
+    d.currency = 5;
+    d.ext = { "org.peppol": { unmapped: [{ path: "/Invoice/cbc:IssueTime[1]", xml: XML_TIME }] } };
+    const spy = spyOn(keptChecksModule, "keptChecks").mockImplementation(() => {
+      throw new Error("no");
+    });
+    try {
+      const out = toUbl(d as never, { target: "pint-aunz@1.1.4" });
+      if (out.ok) throw new Error("expected a refusal");
+      expect(out.refusals.at(-1)).toMatchObject({
+        rule: "unmapped",
+        pointers: ["/ext/org.peppol/unmapped/0"],
+      });
+      expect(out.refusals.length).toBeGreaterThan(1);
+    } finally {
+      spy.mockRestore();
+    }
   });
 });
