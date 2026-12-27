@@ -485,8 +485,10 @@ export function keptChecks(
   // The tax currency: its code and the tax totals at the root.
   // A kept tax total with a breakdown: its tax is its own rows' sum (ibr-co-14),
   // whatever their currency, as observed with the validator. One with none
-  // isn't tested.
-  for (const p of kept("tax-total")) {
+  // isn't tested, nor is a credit note's at 1.1.3, whose rule names its tax
+  // total "Taxtotal" and so never fires there (observed).
+  const co14 = target !== "pint-aunz@1.1.3" || root.local !== "CreditNote";
+  for (const p of co14 ? kept("tax-total") : []) {
     const rows = cac(p.el, "TaxSubtotal").flatMap((s) => cbc(s, "TaxAmount"));
     const total = cbc(p.el, "TaxAmount")[0];
     if (rows.length === 0 || total === undefined) continue;

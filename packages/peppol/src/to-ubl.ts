@@ -425,6 +425,14 @@ function unsafeStrings(value: unknown, pointer: string, out: string[]): void {
 
 let secondPass = false;
 /** Set while writing a document only for its kept fragments' findings. */
+/**
+ * SEPA (a SEPA creditor identifier) is on PINT A-NZ's list for a party
+ * identifier where ibr-cl-10 reads it, which for a Bookkee document is the
+ * seller's: written there as given. At the buyer it fails ibr-cl-10.
+ */
+const isSepa = (scheme: string | undefined, ptr: string) =>
+  ptr === "/supplier" && scheme === "SEPA";
+
 let keptOnly = false;
 
 /** True for a refusal that is only about kept fragments. */
@@ -3439,12 +3447,8 @@ export function toUbl(
       const id = party?.identifiers?.[index] as SchemedId;
       const scheme = icdFor(id.scheme);
       const at = `${ptr}/identifiers/${index}/value`;
+      // One with no ISO 6523 code is refused under ibr-cl-11, below.
       if (scheme !== null) return { scheme, value: id.value, pointer: at };
-      warn(
-        "W_NOT_WRITTEN",
-        `Legal identifier scheme ${id.scheme} has no ISO 6523 code`,
-        `${ptr}/identifiers/${index}`,
-      );
     }
     const abn = abnOf(party);
     const nzbn = abn === undefined ? nzbnOf(party) : undefined;
@@ -3532,19 +3536,37 @@ export function toUbl(
   ] as const)
     (party?.identifiers ?? []).forEach((id, i) => {
       if (typeof id?.scheme !== "string" || id.scheme === "AU:GST_BRANCH") return;
+      if (id.legal !== true && isSepa(id.scheme, ptr)) return;
       const icd = icdFor(id.scheme);
-      if (icd === null || icd === "" || lists.icd.has(xmlTrim(icd))) return;
+      if (icd === "" || (icd !== null && lists.icd.has(xmlTrim(icd)))) return;
       refuse(
         id.legal === true ? "ibr-cl-11" : "ibr-cl-10",
         "invalid_value",
         [`${ptr}/identifiers/${i}/scheme`],
-        `The identifier scheme ${JSON.stringify(id.scheme)} isn't on PINT A-NZ's ISO 6523 list`,
+        icd === null
+          ? `The identifier scheme ${JSON.stringify(id.scheme)} has no ISO 6523 code PINT A-NZ takes there`
+          : `The identifier scheme ${JSON.stringify(id.scheme)} isn't on PINT A-NZ's ISO 6523 list`,
       );
     });
+  // A party has one legal registration identifier (ibt-030, ibt-047): UBL's
+  // legal entity holds one, and 1.1.4 tests that one is given (ibr-100, ibr-103).
+  for (const [party, ptr, rule, ibt] of [
+    [doc.supplier, "/supplier", "ibr-100", "ibt-030"],
+    [doc.buyer, "/buyer", "ibr-103", "ibt-047"],
+  ] as const) {
+    const legal = (party?.identifiers ?? []).flatMap((id, i) => (id?.legal === true ? [i] : []));
+    if (legal.length > 1)
+      refuse(
+        target === "pint-aunz@1.1.3" ? ibt : rule,
+        "invalid_value",
+        legal.map((i) => `${ptr}/identifiers/${i}`),
+        `${ptr === "/supplier" ? "The seller" : "The buyer"} has ${legal.length} legal registration identifiers: PINT A-NZ takes one`,
+      );
+  }
   {
     const scheme = doc.delivery?.location?.id?.scheme;
-    const icd = typeof scheme === "string" ? icdFor(scheme) : null;
-    if (icd !== null && icd !== "" && !lists.icd.has(xmlTrim(icd)))
+    const icd = typeof scheme === "string" ? icdFor(scheme) : "";
+    if (icd !== "" && (icd === null || !lists.icd.has(xmlTrim(icd))))
       refuse(
         "ibr-cl-26",
         "invalid_value",
@@ -3943,15 +3965,11 @@ export function toUbl(
     const ids: Built[] = [];
     (p?.identifiers ?? []).forEach((id, i) => {
       if (id.legal === true || id.scheme === "AU:GST_BRANCH") return;
-      const scheme = icdFor(id.scheme);
-      if (scheme === null) {
-        warn(
-          "W_NOT_WRITTEN",
-          `Identifier scheme ${id.scheme} has no ISO 6523 code`,
-          `${ptr}/identifiers/${i}`,
-        );
-        return;
-      }
+      // SEPA, on PINT A-NZ's list for the seller's identifier (ibr-cl-10),
+      // is written as given; any other scheme with no ISO 6523 code is refused
+      // under the rule, below.
+      const scheme = isSepa(id.scheme, ptr) ? id.scheme : icdFor(id.scheme);
+      if (scheme === null) return;
       const at = `${ptr}/identifiers/${i}/value`;
       ids.push(
         b.group("cac:PartyIdentification", [
@@ -3972,13 +3990,6 @@ export function toUbl(
         ]),
       );
     }
-    const legalIds = (p?.identifiers ?? []).filter((id) => id.legal === true);
-    if (legalIds.length > 1)
-      warn(
-        "W_NOT_WRITTEN",
-        "Only the first legal identifier is written (ibr-100)",
-        `${ptr}/identifiers`,
-      );
     // The tax id is written as given, a GST branch in it included.
     const given = p?.tax_id?.value;
     // A seller that charges no GST at all (every line, allowance, charge and
@@ -4260,13 +4271,8 @@ export function toUbl(
 
   function locationId(id: SchemedId | undefined): Built {
     if (id === undefined) return undefined;
+    // One with no ISO 6523 code is refused under ibr-cl-26.
     const scheme = icdFor(id.scheme);
-    if (scheme === null)
-      warn(
-        "W_NOT_WRITTEN",
-        `Location scheme ${id.scheme} has no ISO 6523 code`,
-        "/delivery/location/id/scheme",
-      );
     return b.leaf("cbc:ID", id.value, "/delivery/location/id/value", {
       schemeID: scheme ?? undefined,
     });

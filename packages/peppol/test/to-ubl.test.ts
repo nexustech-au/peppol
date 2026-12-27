@@ -2987,28 +2987,99 @@ describe("what toUbl writes", () => {
         d.due_date = "2027-01-12";
         d.supplier = {
           ...d.supplier,
-          identifiers: [
-            { scheme: "AU:ACN", value: "004085616" },
-            { scheme: "AU:ACN", value: "004085616", legal: true },
-            { scheme: "AU:ABN", value: "51824753556", legal: true },
-          ],
           address: { lines: ["1", "2", "3", "4"], country: "AU" },
         };
-        d.delivery = { location: { id: { scheme: "AU:ACN", value: "x" } } };
       }),
     );
     expect(out.report.warnings.map((w) => w.detail)).toEqual([
-      "Legal identifier scheme AU:ACN has no ISO 6523 code",
       "A sales order reference needs a purchase order reference in UBL",
       "Other references have no PINT term",
       "Attachments are references by hash; their bytes are not in the document",
       "A credit note's due date is written in its payment means; there are none",
-      "Identifier scheme AU:ACN has no ISO 6523 code",
-      "Only the first legal identifier is written (ibr-100)",
       "More than three address lines: the rest are joined into the address line",
-      "Location scheme AU:ACN has no ISO 6523 code",
     ]);
     expect(out.xml).toContain("<cbc:Line>3, 4</cbc:Line>");
+  });
+
+  test("a scheme with no ISO 6523 code is refused under the rule where it is, never dropped", () => {
+    for (const target of ["pint-aunz@1.1.3", "pint-aunz@1.1.4"] as const) {
+      const refused = (edit: (d: BookkeeDocument) => void) => {
+        const out = toUbl(doc("payment", edit), { target });
+        if (out.ok) throw new Error("expected a refusal");
+        return out.refusals.map((r) => [r.rule, r.pointers]);
+      };
+      const ids =
+        (party: "supplier" | "buyer", ...more: object[]) =>
+        (d: BookkeeDocument) => {
+          d[party] = {
+            ...d[party],
+            identifiers: [...(d[party]?.identifiers ?? []), ...more],
+          } as never;
+        };
+      const n = (party: "supplier" | "buyer") =>
+        (doc("payment")[party] as { identifiers?: unknown[] }).identifiers?.length ?? 0;
+      expect(refused(ids("supplier", { scheme: "AU:ACN", value: "004085616" }))).toEqual([
+        ["ibr-cl-10", [`/supplier/identifiers/${n("supplier")}/scheme`]],
+      ]);
+      expect(refused(ids("buyer", { scheme: "SEPA", value: "DE98ZZZ09999999999" }))).toEqual([
+        ["ibr-cl-10", [`/buyer/identifiers/${n("buyer")}/scheme`]],
+      ]);
+      expect(
+        refused(ids("supplier", { scheme: "SEPA", value: "DE98ZZZ09999999999", legal: true })),
+      ).toEqual([["ibr-cl-11", [`/supplier/identifiers/${n("supplier")}/scheme`]]]);
+      expect(
+        refused((d) => {
+          d.delivery = { ...d.delivery, location: { id: { scheme: "AU:ACN", value: "x" } } };
+        }),
+      ).toEqual([["ibr-cl-26", ["/delivery/location/id/scheme"]]]);
+    }
+  });
+
+  test("a SEPA creditor identifier is the seller's identifier as given", () => {
+    const d = doc("payment", (d) => {
+      d.supplier = {
+        ...d.supplier,
+        identifiers: [
+          ...(d.supplier?.identifiers ?? []),
+          { scheme: "SEPA", value: "DE98ZZZ09999999999" },
+        ],
+      } as never;
+    });
+    for (const target of ["pint-aunz@1.1.3", "pint-aunz@1.1.4"] as const) {
+      const out = toUbl(d, { target });
+      if (!out.ok) throw new Error(JSON.stringify(out.refusals));
+      expect(out.xml).toContain('<cbc:ID schemeID="SEPA">DE98ZZZ09999999999</cbc:ID>');
+    }
+  });
+
+  test("two legal registration identifiers for a party are refused", () => {
+    for (const [party, rule, ibt] of [
+      ["supplier", "ibr-100", "ibt-030"],
+      ["buyer", "ibr-103", "ibt-047"],
+    ] as const) {
+      const d = doc("payment", (d) => {
+        d[party] = {
+          ...d[party],
+          identifiers: [
+            ...(d[party]?.identifiers ?? []),
+            { scheme: "AU:ABN", value: "51100000170", legal: true },
+            { scheme: "NZ:NZBN", value: "9429041234567", legal: true },
+          ],
+        } as never;
+      });
+      const n = (doc("payment")[party] as { identifiers?: unknown[] }).identifiers?.length ?? 0;
+      for (const [target, name] of [
+        ["pint-aunz@1.1.3", ibt],
+        ["pint-aunz@1.1.4", rule],
+      ] as const) {
+        const out = toUbl(d, { target });
+        if (out.ok) throw new Error("expected a refusal");
+        expect(out.refusals.find((r) => r.rule === name)?.pointers).toEqual([
+          `/${party}/identifiers/${n}`,
+          `/${party}/identifiers/${n + 1}`,
+        ]);
+      }
+    }
   });
 
   test("a customer account is written as a buyer identifier once", () => {
@@ -3056,7 +3127,6 @@ describe("what toUbl writes", () => {
       doc("validation-only-no-country", (d) => {
         d.supplier = {
           name: "Quokka Hollow Honey",
-          identifiers: [{ scheme: "AU:ACN", value: "004085616", legal: true }],
         };
       }),
       { ...TARGET, validationOnly: true },

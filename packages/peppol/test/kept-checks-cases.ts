@@ -385,6 +385,35 @@ const TOTAL_CASES: KeptCase[] = [
     both(["ibr-053", "ibr-084", "aligned-ibrp-022"]),
   ),
   c(
+    "a credit note's second tax total that isn't its breakdown's sum, not tested at 1.1.3",
+    {
+      xml: before(
+        CREDIT_NOTE,
+        "<cac:LegalMonetaryTotal>",
+        '<cac:TaxTotal><cbc:TaxAmount currencyID="AUD">2.00</cbc:TaxAmount><cac:TaxSubtotal><cbc:TaxableAmount currencyID="AUD">10.00</cbc:TaxableAmount><cbc:TaxAmount currencyID="AUD">1.00</cbc:TaxAmount><cac:TaxCategory><cbc:ID>S</cbc:ID><cbc:Percent>10</cbc:Percent><cac:TaxScheme><cbc:ID>VAT</cbc:ID></cac:TaxScheme></cac:TaxCategory></cac:TaxSubtotal></cac:TaxTotal>',
+      ),
+      kept: ["/CreditNote/cac:TaxTotal[2]"],
+    },
+    {
+      "pint-aunz@1.1.3": [
+        "aligned-ibrp-021",
+        "aligned-ibrp-047-aunz",
+        "aligned-ibrp-048-aunz",
+        "aligned-ibrp-051-aunz",
+      ],
+      "pint-aunz@1.1.4": [
+        "ibr-sr-65",
+        "ibr-co-14",
+        "aligned-ibrp-021",
+        "aligned-ibrp-047-aunz",
+        "aligned-ibrp-048-aunz",
+        "aligned-ibrp-051-aunz",
+      ],
+    },
+    // toUbl's own checks: 021 on a breakdown, and the S rows' rules on the GST rows it writes.
+    ["aligned-ibrp-021", "aligned-ibrp-047-aunz", "aligned-ibrp-048-aunz", "aligned-ibrp-051-aunz"],
+  ),
+  c(
     "a tax currency whose only amount in it is a line breakdown row's",
     withLineTotal(
       "AUD",
