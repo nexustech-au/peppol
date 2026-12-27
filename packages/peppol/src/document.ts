@@ -8,8 +8,9 @@
 import type { TaxCategoryCode, TaxRate } from "./codelists";
 
 /**
- * A decimal string such as "10.00" or "-0.02": any xs:decimal form ("+1", ".5",
- * "10.", "0100"), written as given.
+ * A decimal string such as "10.00" or "-0.02": an optional minus, digits with
+ * no leading zero, and an optional fraction. Any other form ("+1", ".5",
+ * "10.", "0100", padding) is refused. Written as given.
  */
 export type DecimalString = string;
 

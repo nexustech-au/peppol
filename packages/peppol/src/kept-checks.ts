@@ -4,7 +4,7 @@
 // fragment. Each check reads a value the way the rule does, so a value the
 // validator accepts is never refused.
 
-import { compare, DECIMAL_PATTERN, parseDecimal, subtract } from "./decimal";
+import { compare, parseDecimal, subtract, XS_DECIMAL_PATTERN } from "./decimal";
 import { identifierFormatRule } from "./identifier-formats";
 import { type KeptPlace, keptPlace } from "./kept-rules";
 import { currencyDecimals, pintCodeLists } from "./pint-code-lists";
@@ -67,7 +67,7 @@ function subtree(el: XmlElement): XmlElement[] {
 /** A value as XPath compares an untyped value with a number: NaN when it isn't one. */
 function numberOf(value: string): number {
   const v = xmlTrim(value);
-  return DECIMAL_PATTERN.test(v) ? Number(v) : Number.NaN;
+  return XS_DECIMAL_PATTERN.test(v) ? Number(v) : Number.NaN;
 }
 
 /** The digits after the first point, as the rule counts them: trailing spaces too. */
@@ -367,7 +367,7 @@ export function keptChecks(
       const text = textOf(el);
       const currency = attrOf(el, "currencyID");
       // One that isn't a decimal fails the schema, which kept-fragments.ts checks.
-      if (!DECIMAL_PATTERN.test(xmlTrim(text))) continue;
+      if (!XS_DECIMAL_PATTERN.test(xmlTrim(text))) continue;
       // An amount with no currency fails the schema first (kept-fragments.ts checks it).
       if (currency !== undefined && !onList(lists.currency, currency))
         fail(

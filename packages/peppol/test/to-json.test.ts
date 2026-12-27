@@ -653,7 +653,7 @@ describe("toJson maps the document", () => {
     ]);
   });
 
-  test("an amount in any xs:decimal form is copied as printed, and written back as given", () => {
+  test("an amount in any xs:decimal form is read in the JSON form, every decimal place kept", () => {
     const xml = edit(
       edit(
         INVOICE,
@@ -664,13 +664,18 @@ describe("toJson maps the document", () => {
       '<cbc:PrepaidAmount currencyID="AUD">0.</cbc:PrepaidAmount><cbc:PayableAmount currencyID="AUD">0197.89</cbc:PayableAmount>',
     );
     const { document, report } = toJson(xml);
-    expect(document.lines?.[0]?.unit_price).toBe("+89.95");
-    expect(document.totals?.paid).toBe("0.");
-    expect(document.totals?.due).toBe("0197.89");
+    expect(document.lines?.[0]?.unit_price).toBe("89.95");
+    expect(document.totals?.paid).toBe("0");
+    expect(document.totals?.due).toBe("197.89");
     expect(report.warnings).toEqual([]);
     const back = toUbl(document, { target: "pint-aunz@1.1.4" });
     if (!back.ok) throw new Error(JSON.stringify(back.refusals));
-    for (const printed of [">+89.95<", ">0.<", ">0197.89<"]) expect(back.xml).toContain(printed);
+    for (const printed of [">89.95<", ">0<", ">197.89<"]) expect(back.xml).toContain(printed);
+    // Quantities, base quantities and allowance percents too.
+    const quantity = edit(INVOICE, /(<cbc:InvoicedQuantity[^>]*>)([^<]+)</, "$1+$2<");
+    const q = toJson(quantity).document.lines?.[0]?.quantity as string;
+    expect(q.startsWith("+")).toBe(false);
+    expect(q).toBe(toJson(INVOICE).document.lines?.[0]?.quantity as string);
     // Outer XML whitespace aside only: a no-break space isn't one, and is kept for toUbl.
     const nbsp = edit(INVOICE, ">89.95</cbc:PriceAmount>", ">89.95\u00a0</cbc:PriceAmount>");
     expect(toJson(nbsp).document.lines?.[0]?.unit_price).toBe("89.95\u00a0");

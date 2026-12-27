@@ -12,6 +12,7 @@ import {
   multiply,
   negate,
   parseDecimal,
+  plainDecimal,
   round,
   scaleOf,
   subtract,
@@ -23,24 +24,30 @@ import {
 const d = (s: string): Decimal => parseDecimal(s) as Decimal;
 
 describe("decimal strings", () => {
-  test("isDecimalString accepts every xs:decimal form, as written", () => {
-    for (const ok of [
-      "0",
-      "10",
-      "-3",
-      "0.00",
-      "123.4567",
-      "-0.5",
-      "01",
-      "1.",
-      ".5",
-      "+1",
-      "+.5",
-      "-0.",
-    ])
+  test("isDecimalString accepts the JSON form only: a minus, digits, a fraction", () => {
+    for (const ok of ["0", "10", "-3", "0.00", "123.4567", "-0.5", "-0.00"])
       expect(isDecimalString(ok)).toBe(true);
+    // Other xs:decimal forms are refused in JSON: toJson writes them in this form.
+    for (const bad of ["01", "0100", "1.", ".5", "+1", "+.5", "-0.", "-.5", "00.5"])
+      expect(isDecimalString(bad)).toBe(false);
     for (const bad of ["", "1e3", "1,000", " 1", "1 ", "NaN", "-", "+", ".", "1.2.3", "1\u00a0"])
       expect(isDecimalString(bad)).toBe(false);
+  });
+
+  test("plainDecimal writes an xs:decimal in the JSON form, every decimal place kept", () => {
+    for (const [given, plain] of [
+      ["+1", "1"],
+      [".5", "0.5"],
+      ["10.", "10"],
+      ["0100", "100"],
+      ["+0110.50", "110.50"],
+      ["-.25", "-0.25"],
+      ["\n 7.00\t", "7.00"],
+      ["12.30", "12.30"],
+    ])
+      expect(plainDecimal(given as string)).toBe(plain as string);
+    // What isn't an xs:decimal is returned as given.
+    for (const bad of ["about 90", "1\u00a0", "1e3"]) expect(plainDecimal(bad)).toBe(bad);
   });
 
   test("parseDecimal reads the xs:decimal lexical form, and refuses others", () => {

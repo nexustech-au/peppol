@@ -9,7 +9,7 @@ PINT A-NZ (Peppol) e-invoices and credit notes for Australia and New Zealand. It
 - **Code lists**: document types, tax categories, currencies, electronic address schemes, payment means, allowance and charge reasons, and units. Each names its source and version.
 - **Participant ids**: build and check `0151:<ABN>` and `0088:<NZBN>` ids, with the check digits from [`@nexustech/au-business`](https://www.npmjs.com/package/@nexustech/au-business).
 - **Safe XML**: no DTDs, no external entities, and limits on size and depth.
-- **Exact amounts**: amounts are decimal strings, in any form `xs:decimal` allows (`10.00`, `+10`, `.5`, `010.`) and with no outer whitespace, and are written as given. Sums are exact. Nothing is rounded to make a document pass.
+- **Exact amounts**: amounts, quantities, prices and percents are decimal strings in one form: an optional minus, digits with no leading zero, and an optional fraction (`10.00`, `-0.50`, `3`). Any other form (`+10`, `.5`, `10.`, `0100`, padding) is refused as `not_a_decimal`. A given figure is written as given. `toJson` reads every `xs:decimal` form from UBL and writes the same value in this form, with every decimal place kept (`+1` is `1`, `.5` is `0.5`, `10.` is `10`). Sums are exact. Nothing is rounded to make a document pass.
 - **Pure**: no I/O, no clock, no network. The same input gives the same output.
 - **Runs anywhere**: Node 20+, Bun, browsers and Cloudflare Workers.
 

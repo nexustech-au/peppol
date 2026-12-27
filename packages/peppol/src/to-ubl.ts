@@ -1664,7 +1664,9 @@ export function toUbl(
   if (doc.type === "invoice") typeCode = "380";
   else if (doc.type === "credit_note") typeCode = "381";
   else if (doc.type === "debit_note") typeCode = "383";
-  else if (doc.type === "other") typeCode = doc.type_code?.trim();
+  // A given code is matched with its outer XML whitespace trimmed, as PINT
+  // reads it, and written as given.
+  else if (doc.type === "other" && doc.type_code !== undefined) typeCode = xmlTrim(doc.type_code);
   // A type outside the four is refused as such: no type code is missing too.
   const typeKnown = doc.type === undefined || TYPES.has(doc.type);
   if (doc.type === "other" && typeCode === undefined)
@@ -1849,7 +1851,12 @@ export function toUbl(
   const checkMoney = (value: string | undefined, pointer: string) => {
     if (value === undefined) return;
     if (typeof value !== "string" || !isDecimalString(value))
-      refuse("decimal", "not_a_decimal", [pointer], `${value} is not a decimal string`);
+      refuse(
+        "decimal",
+        "not_a_decimal",
+        [pointer],
+        `${String(value)} is not a decimal in the JSON form: an optional minus, digits with no leading zero, and an optional fraction`,
+      );
     else if (scaleOf(value) > minor) {
       refuse(
         "aligned-ibrp-005",
@@ -1861,7 +1868,12 @@ export function toUbl(
   };
   const checkDecimal = (value: string | undefined, pointer: string) => {
     if (value !== undefined && (typeof value !== "string" || !isDecimalString(value))) {
-      refuse("decimal", "not_a_decimal", [pointer], `${value} is not a decimal string`);
+      refuse(
+        "decimal",
+        "not_a_decimal",
+        [pointer],
+        `${String(value)} is not a decimal in the JSON form: an optional minus, digits with no leading zero, and an optional fraction`,
+      );
     }
   };
   for (const key of MONEY_TOTALS) checkMoney(doc.totals?.[key], `/totals/${key}`);
@@ -3965,7 +3977,13 @@ export function toUbl(
     b.leaf("cbc:ID", doc.number, "/number"),
     b.leaf("cbc:IssueDate", doc.issue_date, "/issue_date"),
     isCreditNote ? undefined : b.leaf("cbc:DueDate", doc.due_date, "/due_date"),
-    b.leaf(isCreditNote ? "cbc:CreditNoteTypeCode" : "cbc:InvoiceTypeCode", typeCode, "/type"),
+    doc.type === "other"
+      ? b.leaf(
+          isCreditNote ? "cbc:CreditNoteTypeCode" : "cbc:InvoiceTypeCode",
+          doc.type_code,
+          "/type_code",
+        )
+      : b.leaf(isCreditNote ? "cbc:CreditNoteTypeCode" : "cbc:InvoiceTypeCode", typeCode, "/type"),
     noteXml(),
     b.leaf("cbc:DocumentCurrencyCode", currency, "/currency"),
     b.leaf("cbc:BuyerReference", buyerReference, "/references/buyer_reference"),

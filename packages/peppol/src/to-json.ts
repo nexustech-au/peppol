@@ -18,6 +18,7 @@ import {
   format,
   multiply,
   parseDecimal,
+  plainDecimal,
   round,
   subtract,
   sum,
@@ -276,8 +277,8 @@ export function toJson(xml: string | Uint8Array, options: ToJsonOptions = {}): T
     .filter((n) => n !== undefined);
   const currency = r.code(root, cbc("DocumentCurrencyCode"));
   // Amounts: a currencyID equal to the document currency is mapped; another is kept.
-  // As printed, outer XML whitespace aside: any xs:decimal form ("+110.00", "110.") is
-  // one, and anything else is kept for toUbl to refuse, as the schema does.
+  // Any xs:decimal form ("+110.00", "110.") is written in the JSON form, with every
+  // decimal place kept; anything else is kept as printed for toUbl to refuse.
   const money = (parent: XmlElement | undefined, step: Step): string | undefined => {
     const el = r.one(parent, step);
     const printed = r.value(el, "xml");
@@ -297,7 +298,7 @@ export function toJson(xml: string | Uint8Array, options: ToJsonOptions = {}): T
           path: pathOf(r, el),
         });
     }
-    return printed;
+    return plainDecimal(printed);
   };
 
   // References
@@ -470,7 +471,8 @@ export function toJson(xml: string | Uint8Array, options: ToJsonOptions = {}): T
   const lines: Line[] = r.all(root, lineStep).map((el, index) => {
     const quantityEl = r.one(el, quantityStep);
     quantityUnits[index] = quantityEl === undefined ? null : r.peekAttr(quantityEl, "unitCode");
-    const quantity = r.value(quantityEl, "xml");
+    const quantityRead = r.value(quantityEl, "xml");
+    const quantity = quantityRead === undefined ? undefined : plainDecimal(quantityRead);
     const unitCode = quantity === undefined ? undefined : r.attr(quantityEl, "unitCode");
     const price = r.one(el, cac("Price"));
     let baseEl = r.one(price, cbc("BaseQuantity"));
@@ -484,7 +486,8 @@ export function toJson(xml: string | Uint8Array, options: ToJsonOptions = {}): T
       badBases.push({ el: baseEl, index, printed: basePrinted });
       baseEl = undefined;
     }
-    const baseQuantity = r.value(baseEl, "xml");
+    const baseRead = r.value(baseEl, "xml");
+    const baseQuantity = baseRead === undefined ? undefined : plainDecimal(baseRead);
     const item = r.one(el, cac("Item"));
     const standard = r.one(r.one(item, cac("StandardItemIdentification")), cbc("ID"));
     const standardValue = r.value(standard);
@@ -1229,6 +1232,11 @@ function readTax(
 
 const ZERO_RATED: ReadonlySet<string> = new Set(["Z", "E", "G"]);
 
+/** A decimal read from UBL, in the JSON form; absent stays absent. */
+function plainOf(value: string | undefined): string | undefined {
+  return value === undefined ? undefined : plainDecimal(value);
+}
+
 /** A percent with trailing zeros dropped: "10.00" is "10", "12.50" is "12.5". */
 function canonicalPercent(percent: string): string {
   const d = parseDecimal(percent);
@@ -1344,7 +1352,7 @@ function lineAllowanceChargeOf(
     reason_code: r.code(el, cbc("AllowanceChargeReasonCode")),
     amount: money(el, cbc("Amount")),
     base: money(el, cbc("BaseAmount")),
-    percent: r.code(el, cbc("MultiplierFactorNumeric")),
+    percent: plainOf(r.code(el, cbc("MultiplierFactorNumeric"))),
   }) as LineAllowanceCharge;
 }
 

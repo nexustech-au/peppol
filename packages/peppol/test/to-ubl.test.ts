@@ -792,8 +792,12 @@ describe("refusals: every reason at once, no partial output", () => {
     const flagged = withCode("389");
     flagged.ext = { "org.peppol": { selfBilling: true } };
     expect(rules(refused(flagged))).toEqual(["ibt-024:unsupported"]);
-    // Spaces around a code are trimmed, for the root as for the check.
-    expect(ok(withCode(" 381 ")).xml).toContain("<cbc:CreditNoteTypeCode>381<");
+    // Outer XML whitespace is trimmed to match the code, as PINT reads it, and
+    // the code is written as given; any other space is part of the code.
+    expect(ok(withCode(" 381 ")).xml).toContain("<cbc:CreditNoteTypeCode> 381 <");
+    expect(ok(withCode("\t380\n")).xml).toContain("<cbc:InvoiceTypeCode>\t380\n<");
+    for (const code of ["380\u00a0", "\u2009381"])
+      expect(rules(refused(withCode(code)))).toEqual(["ibr-cl-01:invalid_value"]);
     // Not a PINT A-NZ type code: an unknown code, a blank one, two codes.
     for (const code of ["999", " ", "80 82"]) {
       expect(rules(refused(withCode(code)))).toEqual(["ibr-cl-01:invalid_value"]);
@@ -1040,6 +1044,36 @@ describe("refusals: every reason at once, no partial output", () => {
       ["decimal", "not_a_decimal", ["/allowances_charges/0/percent"]],
       ["decimal", "not_a_decimal", ["/lines/0/quantity"]],
     ]);
+  });
+
+  test("a decimal in another xs:decimal form is refused: JSON has one form", () => {
+    // An optional minus, digits with no leading zero, and an optional fraction.
+    for (const form of ["+1", ".5", "10.", "0100", "-.5", "00.5", " 1", "1 "])
+      for (const [pointer, set] of [
+        ["/totals/due", (d: BookkeeDocument) => ((d.totals as { due?: string }).due = form)],
+        [
+          "/tax_codes/0/percent",
+          (d: BookkeeDocument) => ((d.tax_codes[0] as TaxCode).percent = form),
+        ],
+        ["/lines/0/quantity", (d: BookkeeDocument) => ((d.lines?.[0] as Line).quantity = form)],
+        ["/lines/0/net", (d: BookkeeDocument) => ((d.lines?.[0] as Line).net = form)],
+        ["/lines/0/unit_price", (d: BookkeeDocument) => ((d.lines?.[0] as Line).unit_price = form)],
+        [
+          "/taxes/0/base",
+          (d: BookkeeDocument) => (((d.taxes ?? [])[0] as { base: string }).base = form),
+        ],
+      ] as const)
+        expect({ form, pointer, refusals: refusalsOf(refused(doc("payment", set))) }).toEqual({
+          form,
+          pointer,
+          refusals: [["decimal", "not_a_decimal", [pointer]]],
+        });
+    expect(
+      refused(doc("payment", (d) => ((d.totals as { due?: string }).due = "+1"))).refusals[0]
+        ?.message,
+    ).toBe(
+      "+1 is not a decimal in the JSON form: an optional minus, digits with no leading zero, and an optional fraction",
+    );
   });
 
   test("each item figure is a decimal string with the currency's decimals, or it is refused", () => {
