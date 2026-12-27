@@ -1072,6 +1072,7 @@ describe("toJson maps the document", () => {
     );
     expect(cur.document.currency).toBe("AUD");
     expect(cur.report.warnings.map((w) => [w.code, w.rule, w.path])).toEqual([
+      ["W_CURRENCY", "ibr-co-15", "/Invoice/cbc:DocumentCurrencyCode[1]"],
       ["W_CURRENCY", "ibr-126", "/Invoice/cbc:DocumentCurrencyCode[1]"],
     ]);
     const rules = (xml: string, target?: "pint-aunz@1.1.3" | "pint-aunz@1.1.4") =>

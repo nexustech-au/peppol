@@ -76,24 +76,38 @@ const LINES = [["cac:InvoiceLine"], ["cac:CreditNoteLine"]];
 
 /**
  * The allowance and charge rules the validator tests a document level or
- * line allowance or charge by, but not a price discount: observed not to
- * fire on one at either target, where an earlier rule of the same pattern
- * takes it.
+ * line allowance or charge by, but not a price discount. Each note says what
+ * was changed in a passing document, what fired there at both targets, and
+ * that the same change to a price discount fires nothing.
  */
 const SHADOWED_AT_PRICE = [
+  // No Amount: the schema fails first, at a price as at the document level.
   "ibr-031",
+  // A document allowance with no reason: ibr-033. A price discount: none.
   "ibr-033",
+  // No Amount: the schema fails first, at a price as at the document level.
   "ibr-036",
+  // A document charge with no reason: ibr-038. A price discount: none.
   "ibr-038",
+  // No Amount: the schema fails first, at a price as at the line.
   "ibr-041",
+  // A line allowance with no reason: ibr-042. A price discount: none.
   "ibr-042",
+  // No Amount: the schema fails first, at a price as at the line.
   "ibr-043",
+  // A document charge with no reason, at 1.1.3: ibr-044 too. A price discount: none.
   "ibr-044",
+  // An allowance (document or line) with a second reason: ibr-sr-30. A price discount: none.
   "ibr-sr-30",
+  // A document charge with a second reason: ibr-sr-31. A price discount: none.
   "ibr-sr-31",
+  // An allowance whose amount isn't its base times its percentage: aligned-ibrp-054. A price discount: none.
   "aligned-ibrp-054",
+  // A charge whose amount isn't its base times its percentage: aligned-ibrp-055. A price discount: none.
   "aligned-ibrp-055",
+  // An allowance with a percentage and no base: aligned-ibrp-057. A price discount: none.
   "aligned-ibrp-057",
+  // A charge with a percentage and no base: aligned-ibrp-058. A price discount: none.
   "aligned-ibrp-058",
 ];
 
@@ -107,51 +121,58 @@ const OBSERVED: readonly CoveredRule[] = [
       `${pattern[pattern.length - 1]}{!under=cac:Price}`,
     ]),
   })),
-  // At 1.1.4, a payment's received date and an instalment's due date too.
+  // A payment's received date, or an instalment's due date, with a time zone (2026-11-28Z): ibr-073 at 1.1.4 only.
   asPublishedAt113("ibr-073"),
   at114With("ibr-073", [["cbc:ReceivedDate"], ["cbc:InstallmentDueDate"]]),
-  // At 1.1.4, a paid amount and a per-unit tax amount too.
+  // A payment's paid amount, or a line's per-unit tax amount, in USD: ibr-126 at 1.1.4 only.
   asPublishedAt113("ibr-126"),
   at114With("ibr-126", [["cbc:PaidAmount"], ["cbc:PerUnitAmount"]]),
+  // A paid amount, or a per-unit tax amount, in ZZZ: ibr-cl-03 at 1.1.4 only.
   asPublishedAt113("ibr-cl-03"),
   at114With("ibr-cl-03", [["cbc:PaidAmount"], ["cbc:PerUnitAmount"]]),
-  // At 1.1.4, a credit note's tax total too: at 1.1.3 neither fires on one.
+  // A credit note's tax amount of 5.000: ibr-124 at 1.1.4 only (aligned-ibrp-005 at both).
   asPublishedAt113("ibr-124"),
   at114With("ibr-124", [["/", "cn:CreditNote", "cac:TaxTotal"]]),
+  // A credit note's tax amount of 6.00 against its 5.00 of rows: ibr-co-14 at 1.1.4 only.
   asPublishedAt113("ibr-co-14"),
   at114With("ibr-co-14", [["/", "cn:CreditNote", "cac:TaxTotal"]]),
-  // At 1.1.4, not a tax representative's scheme (aligned-ibr-006-aunz reads that).
+  // A tax representative's GST scheme with no company id: ibr-sr-57 at 1.1.3, not at 1.1.4.
   asPublishedAt113("ibr-sr-57"),
   {
     ...published("ibr-sr-57"),
     targets: T114,
     context: [["//", "cac:PartyTaxScheme{!within=cac:TaxRepresentativeParty}"]],
   },
-  // A tax representative's company identifier: at 1.1.3 ibr-056, at 1.1.4
-  // aligned-ibr-006-aunz.
+  // The same tax representative: ibr-056 at 1.1.3 only.
   asPublishedAt113("ibr-056"),
+  // The same tax representative: aligned-ibr-006-aunz at 1.1.4 only.
   only114(
     "aligned-ibr-006-aunz",
     [["cac:TaxRepresentativeParty"]],
     [["cac:PartyTaxScheme", "cbc:CompanyID"]],
   ),
-  // Counts that fire at 1.1.4 only.
+  // A tax representative with two GST schemes: ibr-sr-64 at 1.1.4 only.
   only114("ibr-sr-64", [["cac:TaxRepresentativeParty"]], [["cac:PartyTaxScheme"]]),
+  // A second tax total in the document currency, or none in it ("aud"): ibr-sr-65 at 1.1.4 only.
   only114("ibr-sr-65", ROOTS, [
     ["cac:TaxTotal"],
     ["cac:TaxTotal", "cbc:TaxAmount", "@currencyID"],
     ["/", "*", "cbc:DocumentCurrencyCode"],
   ]),
+  // Two tax totals in the tax currency: ibr-sr-66 at 1.1.4 only (one: none).
   only114("ibr-sr-66", ROOTS, [
     ["cac:TaxTotal"],
     ["cac:TaxTotal", "cbc:TaxAmount", "@currencyID"],
     ["/", "*", "cbc:TaxCurrencyCode"],
   ]),
+  // A line with two despatch references: ibr-sr-67 at 1.1.4 only.
   only114("ibr-sr-67", LINES, [["cac:DespatchLineReference"]]),
+  // A line with two document references: ibr-sr-68 at 1.1.4 only (none when one has type code 130).
   only114("ibr-sr-68", LINES, [
     ["cac:DocumentReference"],
     ["cac:DocumentReference", "cbc:DocumentTypeCode"],
   ]),
+  // A seller with two identifiers in scheme SEPA: ibr-sr-69 at 1.1.4 only.
   only114(
     "ibr-sr-69",
     [["cac:AccountingSupplierParty", "cac:Party"]],
@@ -160,6 +181,7 @@ const OBSERVED: readonly CoveredRule[] = [
       ["cac:PartyIdentification", "cbc:ID", "@schemeID"],
     ],
   ),
+  // A seller with two more tax schemes, both VAT: ibr-sr-70 at 1.1.4 only.
   only114(
     "ibr-sr-70",
     [["cac:AccountingSupplierParty", "cac:Party"]],
@@ -175,6 +197,11 @@ const COVERAGE: readonly CoveredRule[] = [
   ...PUBLISHED_RULES.filter((r) => !OVERRIDDEN.has(r.id)).map((r) => ({ ...r, targets: BOTH })),
   ...OBSERVED,
 ];
+
+/** The ids of the rules whose reach is known at a target: published, or observed there. */
+export function coveredRuleIds(target: Target): ReadonlySet<string> {
+  return new Set(COVERAGE.filter((r) => r.targets.includes(target)).map((r) => r.id));
+}
 
 // ---------------------------------------------------------------------------
 // The part of the document a fragment's path makes known.

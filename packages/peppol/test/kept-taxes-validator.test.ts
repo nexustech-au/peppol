@@ -70,7 +70,10 @@ function written(name: string): string {
 }
 
 /** The validator's result: the rules of interest it fires, and whether the schema failed. */
-function validate(xml: string, target: string): { fired: string[]; schema: boolean; ok: boolean } {
+function validate(
+  xml: string,
+  target: string,
+): { fired: string[]; all: string[]; schema: boolean; ok: boolean } {
   const tmp = mkdtempSync(join(tmpdir(), "peppol-kept-taxes-"));
   try {
     const file = join(tmp, "case.xml");
@@ -93,6 +96,7 @@ function validate(xml: string, target: string): { fired: string[]; schema: boole
     const schema = steps.some((s) => (s.errors ?? []).length > 0);
     return {
       fired: [...new Set(failed.map((f) => f.rule).filter((r) => RULES.has(r)))].sort(),
+      all: [...new Set(failed.map((f) => f.rule))].sort(),
       schema,
       ok: failed.length === 0 && !schema,
     };
@@ -610,15 +614,56 @@ describe.skipIf(!READY)(
         }
     });
 
-    test("a padded document currency fails ibr-126 and ibr-co-15 in the source, and is warned under ibr-126", () => {
+    // Each rule the source fails is warned: a padded or lowercase document currency.
+    const warnedRules = (xml: string, target: (typeof TARGETS)[number]) =>
+      [
+        ...new Set(
+          toJson(xml, { target })
+            .report.warnings.filter((w) => w.code === "W_CURRENCY")
+            .map((w) => w.rule),
+        ),
+      ].sort();
+    test("a padded document currency is read trimmed, and warned under each rule the source fails", () => {
       const xml = edit(PAYMENT, /(<cbc:DocumentCurrencyCode>)([^<]+)</, "$1 $2 <");
       for (const target of TARGETS) {
-        expect(validate(xml, target).fired).toEqual(
-          expect.arrayContaining(["ibr-126", "ibr-co-15"]),
+        const { all } = validate(xml, target);
+        expect(all).toEqual(["ibr-126", "ibr-co-15"]);
+        expect({ target, warned: warnedRules(xml, target) }).toEqual({ target, warned: all });
+        expect(toJson(xml, { target }).document.currency).toBe("AUD");
+      }
+    });
+
+    test("a lowercase document currency is kept as given, and warned under each rule the source fails", () => {
+      const xml = edit(PAYMENT, /(<cbc:DocumentCurrencyCode>)([^<]+)</, "$1aud<");
+      for (const target of TARGETS) {
+        const { all } = validate(xml, target);
+        // At 1.1.4 there is no tax total in it, too (ibr-sr-65).
+        expect(all).toEqual(
+          [
+            "ibr-126",
+            "ibr-cl-04",
+            "ibr-co-15",
+            ...(target === "pint-aunz@1.1.4" ? ["ibr-sr-65"] : []),
+          ].sort(),
         );
-        expect(toJson(xml, { target }).report.warnings.map((w) => [w.code, w.rule])).toEqual([
-          ["W_CURRENCY", "ibr-126"],
-        ]);
+        expect({ target, warned: warnedRules(xml, target) }).toEqual({ target, warned: all });
+        expect(toJson(xml, { target }).document.currency).toBe("aud");
+      }
+    });
+
+    test("one tax breakdown, in another currency beside a total with none: no aligned-ibrp-021", () => {
+      const total = /<cac:TaxTotal>[\s\S]*?<\/cac:TaxTotal>/.exec(PAYMENT)?.[0] as string;
+      const amount = /<cbc:TaxAmount currencyID="AUD">[^<]*<\/cbc:TaxAmount>/.exec(total)?.[0];
+      const xml = PAYMENT.replace(
+        total,
+        `<cac:TaxTotal>${amount}</cac:TaxTotal>${total.replaceAll('currencyID="AUD"', 'currencyID="USD"')}`,
+      ).replace(
+        "</cbc:DocumentCurrencyCode>",
+        "</cbc:DocumentCurrencyCode><cbc:TaxCurrencyCode>USD</cbc:TaxCurrencyCode>",
+      );
+      for (const target of TARGETS) {
+        expect(validate(xml, target).all).toEqual([]);
+        expect(warnedRules(xml, target)).toEqual([]);
       }
     });
 
@@ -750,6 +795,7 @@ describe.skipIf(!READY)(
         expect({ target, ...validate(discount(false, inner), target) }).toEqual({
           target,
           fired: [],
+          all: [],
           schema: false,
           ok: true,
         });
