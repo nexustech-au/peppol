@@ -5423,3 +5423,43 @@ describe("fields the contract leaves optional", () => {
     ]);
   });
 });
+
+describe("caller values toUbl never calls into, and values it doesn't write", () => {
+  test('a figure {"toString": 1} is refused as not a decimal, never thrown on', () => {
+    const d = doc("payment", (x) => {
+      (x.totals as unknown as Record<string, unknown>).net = { toString: 1 };
+      (x.lines?.[0] as Line as unknown as Record<string, unknown>).quantity = { toString: 1 };
+    });
+    const out = toUbl(d, TARGET);
+    expect(
+      out.ok ? [] : out.refusals.map((r) => [r.rule, r.reason, r.pointers, r.message]),
+    ).toEqual([
+      [
+        "decimal",
+        "not_a_decimal",
+        ["/totals/net"],
+        "an object is not a decimal in the JSON form: an optional minus, digits with no leading zero, and an optional fraction",
+      ],
+      [
+        "decimal",
+        "not_a_decimal",
+        ["/lines/0/quantity"],
+        "an object is not a decimal in the JSON form: an optional minus, digits with no leading zero, and an optional fraction",
+      ],
+    ]);
+    expect(() => toUbl(doc("payment"), { target: { toString: 1 } as never })).toThrow(RangeError);
+  });
+
+  test("a line's ext and other references aren't scanned for XML characters, as they aren't written", () => {
+    let deep: object = {};
+    for (let i = 0; i < 20000; i++) deep = { a: deep };
+    const out = toUbl(
+      doc("payment", (x) => {
+        x.references = { ...x.references, others: [{ note: "\u0001" }, deep] };
+        (x.lines?.[0] as Line).ext = { "com.example": { note: "\u0001" } };
+      }),
+      TARGET,
+    );
+    expect(out.ok ? [] : refusalsOf(out)).toEqual([]);
+  });
+});

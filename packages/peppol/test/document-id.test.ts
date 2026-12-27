@@ -69,3 +69,22 @@ describe("the document id: a UUIDv7, given, never made up", () => {
     expect(() => toJson(xml, { id: "" })).toThrow(RangeError);
   });
 });
+
+describe("an option toJson can't read is a RangeError, never another throw", () => {
+  test("a target or id whose own methods can't be called", () => {
+    const xml = (() => {
+      const out = toUbl(vector(), TARGET);
+      if (!out.ok) throw new Error("the vector is refused");
+      return out.xml;
+    })();
+    const cyclic: Record<string, unknown> = {};
+    cyclic.self = cyclic;
+    for (const target of [{ toString: 1 }, Object.create(null), 1n])
+      expect(() => toJson(xml, { target: target as never })).toThrow(RangeError);
+    for (const id of [{ toString: 1 }, 1n, cyclic])
+      expect(() => toJson(xml, { id: id as never })).toThrow(RangeError);
+    expect(() => toJson(xml, { target: { toString: 1 } as never })).toThrow(
+      "Unknown target an object",
+    );
+  });
+});

@@ -975,3 +975,42 @@ describe("a tax category PINT A-NZ doesn't use is refused (aligned-ibrp-cl-01-au
     ]);
   });
 });
+
+describe("an amount-only line's price is per the base quantity written, given or kept", () => {
+  const amountOnly = (base: string) => {
+    const d = document("payment");
+    const line = d.lines?.[0] as Line;
+    delete line.quantity;
+    delete line.unit_price;
+    delete line.base_quantity;
+    const unit = line.unit_code ?? "EA";
+    d.ext = {
+      "org.peppol": {
+        unmapped: [
+          {
+            path: "/Invoice/cac:InvoiceLine[1]/cac:Price[1]/cbc:BaseQuantity[1]",
+            xml: `<cbc:BaseQuantity xmlns:cbc="urn:oasis:names:specification:ubl:schema:xsd:CommonBasicComponents-2" unitCode="${unit}">${base}</cbc:BaseQuantity>`,
+          },
+        ],
+      },
+    };
+    return { d, net: line.net as string };
+  };
+
+  test("a kept base quantity of 100: the price is the net × 100, and the line meets 053", () => {
+    const { d, net } = amountOnly("100");
+    const out = toUbl(d, TARGET);
+    expect(out.ok ? [] : out.refusals).toEqual([]);
+    const xml = (out as ToUblResult).xml;
+    const price = (Number(net) * 100).toFixed(2);
+    expect(xml).toMatch(new RegExp(`<cbc:PriceAmount currencyID="AUD">${price}</cbc:PriceAmount>`));
+    expect(xml).toContain(">100</cbc:BaseQuantity>");
+  });
+
+  test("a kept base quantity that makes the price inexact is refused at the price, as a given one is", () => {
+    const { d } = amountOnly("0.0000001");
+    expect(refused(d).refusals.map((r) => [r.rule, r.reason, r.pointers])).toEqual([
+      ["ibt-146", "missing_term", ["/lines/0/unit_price"]],
+    ]);
+  });
+});

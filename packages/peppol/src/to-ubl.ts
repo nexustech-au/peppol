@@ -87,6 +87,7 @@ import {
   newReport,
 } from "./report";
 import { icdFor, identifierRule } from "./schemes";
+import { shown } from "./shown";
 import { CUSTOMIZATION_ID, DEFAULT_TARGET, isTarget, PROFILE_ID, type Target } from "./targets";
 import { UBL_AGGREGATE_TYPES, UBL_MODELS } from "./ubl-schema";
 import { isUuidv7 } from "./uuid";
@@ -500,7 +501,7 @@ function keptFindings(
         reason: "invalid_value",
         kind: "structural",
         pointers: fragments.map((_, i) => `/ext/org.peppol/unmapped/${i}`),
-        message: `The kept fragments couldn't be checked beside the fields refused (${String(error)}), so they are refused, not written unchecked`,
+        message: `The kept fragments couldn't be checked beside the fields refused (${error instanceof Error ? error.message : shown(error)}), so they are refused, not written unchecked`,
       },
     ];
   } finally {
@@ -1377,7 +1378,7 @@ function convert(
   const options: ToUblOptions =
     typeof optionsGiven === "object" && optionsGiven !== null ? optionsGiven : {};
   if (options.target !== undefined && !isTarget(options.target)) {
-    throw new RangeError(`Unknown target ${String(options.target)}`);
+    throw new RangeError(`Unknown target ${shown(options.target)}`);
   }
   const target = options.target ?? DEFAULT_TARGET;
   // The code lists PINT A-NZ checks against at this target.
@@ -1715,7 +1716,7 @@ function convert(
           kind === "charge" ? "ibt-102" : "ibt-095",
           "invalid_value",
           [`/ext/org.peppol/unmapped/${second}`, at],
-          `Document ${kind} ${i + 1} has two tax categories, and reading the first, S ${String(firstPercent)}%, fails the tax checks: the JSON holds one category ${kind === "charge" ? "a charge" : "an allowance"}, so it is refused`,
+          `Document ${kind} ${i + 1} has two tax categories, and reading the first, S ${shown(firstPercent)}%, fails the tax checks: the JSON holds one category ${kind === "charge" ? "a charge" : "an allowance"}, so it is refused`,
         );
         asSource();
         const { tax: _t, ...rest } = ac;
@@ -1851,9 +1852,15 @@ function convert(
     allowances_charges: _a,
     ...written
   } = given;
-  unsafeStrings(written, "", unsafe);
+  // Other references aren't written either.
+  const { others: _o, ...references } = written.references ?? {};
+  unsafeStrings(
+    { ...written, ...(written.references === undefined ? {} : { references }) },
+    "",
+    unsafe,
+  );
   (given.lines ?? []).forEach((line, i) => {
-    const { bookkeeping: _k, ...rest } = line ?? {};
+    const { bookkeeping: _k, ext: _x, ...rest } = line ?? {};
     unsafeStrings(rest, `/lines/${i}`, unsafe);
   });
   (given.allowances_charges ?? []).forEach((ac, i) => {
@@ -2017,7 +2024,7 @@ function convert(
         "decimal",
         "not_a_decimal",
         [pointer],
-        `${String(value)} is not a decimal in the JSON form: an optional minus, digits with no leading zero, and an optional fraction`,
+        `${shown(value)} is not a decimal in the JSON form: an optional minus, digits with no leading zero, and an optional fraction`,
       );
     else if (scaleOf(value) > minor) {
       refuse(
@@ -2034,7 +2041,7 @@ function convert(
         "decimal",
         "not_a_decimal",
         [pointer],
-        `${String(value)} is not a decimal in the JSON form: an optional minus, digits with no leading zero, and an optional fraction`,
+        `${shown(value)} is not a decimal in the JSON form: an optional minus, digits with no leading zero, and an optional fraction`,
       );
     }
   };
@@ -2953,8 +2960,8 @@ function convert(
       const qtyD = dec(qty);
       if (qty === undefined && price === undefined) {
         qty = gross.units < 0n ? "-1" : "1";
-        // Per the base quantity, when one is given.
-        const exact = priceFor(abs(gross), ONE, dec(line.base_quantity?.value) ?? ONE);
+        // Per the base quantity written, given or kept.
+        const exact = priceFor(abs(gross), ONE, dec(baseValue) ?? ONE);
         price = exact === undefined ? undefined : format(exact);
         derive({
           ibt: "ibt-129",
@@ -3053,11 +3060,10 @@ function convert(
     lineQty.push(qty);
     linePrice.push(price);
     const [qtyD, priceD, baseD] = [dec(qty), dec(price), dec(baseValue)];
-    // An amount-only line's quantity and price are worked out to meet it.
+    // Checked on every line, an amount-only one's worked-out figures too.
     if (
       net !== undefined &&
       decimalsOk &&
-      (line.quantity !== undefined || line.unit_price !== undefined) &&
       qtyD !== undefined &&
       priceD !== undefined &&
       !baseUnread &&

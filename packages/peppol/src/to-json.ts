@@ -59,6 +59,7 @@ import { currencyDecimals, pintCodeLists } from "./pint-code-lists";
 import { PUBLISHED_RULES } from "./published-rules";
 import { type ConversionReport, type DerivedTerm, newReport } from "./report";
 import { bookkeeScheme, identifierRule } from "./schemes";
+import { shown } from "./shown";
 import { CUSTOMIZATION_ID, DEFAULT_TARGET, isTarget, type Target } from "./targets";
 import { isUuidv7 } from "./uuid";
 import { parseXml, type XmlLimits } from "./xml/parse";
@@ -233,10 +234,12 @@ function accountScheme(branch: string | undefined, id: string): string | undefin
  */
 export function toJson(xml: string | Uint8Array, options: ToJsonOptions = {}): ToJsonResult {
   if (options.target !== undefined && !isTarget(options.target)) {
-    throw new RangeError(`Unknown target ${String(options.target)}`);
+    throw new RangeError(`Unknown target ${shown(options.target)}`);
   }
   if (options.id !== undefined && (typeof options.id !== "string" || !isUuidv7(options.id))) {
-    throw new RangeError(`The id ${JSON.stringify(options.id)} isn't a UUIDv7`);
+    throw new RangeError(
+      `The id ${typeof options.id === "string" ? JSON.stringify(options.id) : shown(options.id)} isn't a UUIDv7`,
+    );
   }
   const root = parseXml(xml, options);
   const isInvoice = root.ns === NS.invoice && root.local === "Invoice";
