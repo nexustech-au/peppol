@@ -7,7 +7,13 @@
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import type { BookkeeDocument } from "../src/document";
-import { type CoveredRule, keptRules, keptUnchecked, reachingRules } from "../src/kept-fragments";
+import {
+  type CoveredRule,
+  elementMismatch,
+  keptRules,
+  keptUnchecked,
+  reachingRules,
+} from "../src/kept-fragments";
 import { toUbl } from "../src/to-ubl";
 import { parseXml } from "../src/xml/parse";
 import { bestMs, growth, toJson, VECTORS } from "./helpers";
@@ -170,11 +176,18 @@ describe("kept fragments: reads through any descendants", () => {
     expect(() => reachingRules([long], kept, TARGET)).toThrow(RangeError);
   });
 
-  test("every rule's context pattern fits within 30 steps: one no rule reaches is matched by them all", () => {
-    // A fragment no rule reaches has every context pattern of every rule at
-    // the target matched against it, so none of them can be a RangeError.
+  test("every rule's context pattern fits within 30 steps: a fragment only ibr-079 reaches is matched by them all", () => {
+    // A rule's patterns are matched until one reaches the fragment. Here only
+    // ibr-079 does, and its one pattern (any element) is matched, so every
+    // context pattern of every rule at the target is: none can be a RangeError.
+    const nowhere = {
+      path: "/Invoice/Q{urn:example:x}y[1]",
+      xml: '<y xmlns="urn:example:x">Kept</y>',
+    };
+    // The element its path names, so its rules are read, not passed over.
+    expect(elementMismatch(nowhere)).toBe(false);
     for (const target of ["pint-aunz@1.1.3", "pint-aunz@1.1.4"] as const)
-      expect(keptRules({ path: "/Invoice/x[1]", xml: "<x/>" }, target)).toEqual([]);
+      expect(keptRules(nowhere, target)).toEqual(["ibr-079"]);
   });
 });
 
