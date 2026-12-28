@@ -39,10 +39,14 @@ const refusedUnder = (refusals: readonly Entry[], pointer: string) =>
   refusals.some((r) => r.pointers.some((p) => pointer === p || pointer.startsWith(`${p}/`)));
 
 // --- Inputs ------------------------------------------------------------------------
+// mulberry32: a 32-bit generator in Math.imul, so every bit of each draw is
+// kept (a product past 2^53 loses its low bits, and with them the small residues).
 let seed = 1;
 const random = (n: number) => {
-  seed = (seed * 1103515245 + 12345) % 2147483648;
-  return seed % n;
+  seed = (seed + 0x6d2b79f5) | 0;
+  let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+  t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+  return Math.floor((((t ^ (t >>> 14)) >>> 0) / 4294967296) * n);
 };
 const pick = <T>(list: readonly T[]): T => list[random(list.length)] as T;
 
@@ -62,6 +66,15 @@ const edges = ["", "/", "//", "//a", "a", "a/b", "/lines", "/lines/1", "/lines/1
 const keys = ["lines", "taxes", "allowances_charges", "1", "10", "net", "tax", "a/b", ""];
 const randomPointer = () =>
   Array.from({ length: random(5) }, () => `/${pick(keys)}`).join("") || pick(edges);
+
+describe("the draws cover what they're drawn from", () => {
+  test("every value below n, for each n drawn from", () => {
+    for (const n of [2, 4, 5, 6, 8, 10, 12, 30]) {
+      const seen = new Set(Array.from({ length: 2000 }, () => random(n)));
+      expect({ n, seen: seen.size }).toEqual({ n, seen: n });
+    }
+  });
+});
 
 describe("pointerSet is the scans over the bad values", () => {
   test("on every pointer of every vector, at every set of them", () => {
@@ -116,6 +129,28 @@ describe("figureMatcher is the scan over the unknown figures", () => {
     const all = [head, pick(kinds), pick(groups), pick(parts)];
     return all.slice(0, tail(4)).join(":");
   };
+  test("the figures drawn hold every head, kind, group, part and row, wildcards included", () => {
+    const drawn = Array.from({ length: 5000 }, figure).map((t) => t.split(":"));
+    // A figure cut short has no part: what is at i, among those that reach it.
+    const at = (head: string, i: number) =>
+      new Set(drawn.filter((t) => t[0] === head && t.length > i).map((t) => t[i]));
+    expect(new Set(drawn.map((t) => t[0]))).toEqual(new Set(heads));
+    expect(at("total", 1)).toEqual(new Set(parts));
+    expect(at("row", 1)).toEqual(new Set(rows));
+    expect(at("row", 2)).toEqual(new Set(parts));
+    expect(at("cat", 1)).toEqual(new Set(kinds));
+    for (const head of ["fig", "other", ""]) {
+      expect({ head, kinds: at(head, 1) }).toEqual({ head, kinds: new Set(kinds) });
+      expect({ head, groups: at(head, 2) }).toEqual({ head, groups: new Set(groups) });
+      expect({ head, parts: at(head, 3) }).toEqual({ head, parts: new Set(parts) });
+      // And cut short, before its part.
+      expect({ head, short: drawn.some((t) => t[0] === head && t.length === 3) }).toEqual({
+        head,
+        short: true,
+      });
+    }
+  });
+
   test("on every kind of figure, at random sets of them", () => {
     for (let n = 0; n < 3000; n++) {
       const tokens = Array.from({ length: random(10) }, figure).filter(
