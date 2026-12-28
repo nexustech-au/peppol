@@ -7,7 +7,7 @@
 import { CO14_CREDIT_NOTE_113 } from "./arithmetic";
 import { add, compare, type Decimal, parseDecimal, subtract, XS_DECIMAL_PATTERN } from "./decimal";
 import { identifierFormatRule } from "./identifier-formats";
-import { CATEGORY_RULES, categoryFailures } from "./kept-categories";
+import { CATEGORY_RULES, categoryFailures, categoryFailuresLeavingIn } from "./kept-categories";
 import { type KeptPlace, keptPlace } from "./kept-rules";
 import { currencyDecimals, pintCodeLists } from "./pint-code-lists";
 import { identifierRule } from "./schemes";
@@ -291,6 +291,8 @@ export function keptChecks(
   const v114 = target !== "pint-aunz@1.1.3";
   const isCreditNote = root.local === "CreditNote";
   const found = new Map<string, KeptFinding>();
+  // Each finding's pointers as a set, so adding one doesn't search the list.
+  const pointersOf = new Map<KeptFinding, Set<string>>();
   const indexOf = new Map(placed.map((p) => [p.el, p.index]));
   const fail = (
     rule: string,
@@ -309,9 +311,14 @@ export function keptChecks(
     // Schema failures share the rule `unmapped`: each is told apart by its message.
     const key = rule === "unmapped" ? `unmapped ${message}` : rule;
     const entry = found.get(key) ?? { rule, reason, pointers: [], message };
+    const seen = pointersOf.get(entry) ?? new Set<string>();
+    pointersOf.set(entry, seen);
     for (const i of indexes) {
       const pointer = `/ext/org.peppol/unmapped/${i}`;
-      if (!entry.pointers.includes(pointer)) entry.pointers.push(pointer);
+      if (!seen.has(pointer)) {
+        seen.add(pointer);
+        entry.pointers.push(pointer);
+      }
     }
     found.set(key, entry);
   };
@@ -401,14 +408,25 @@ export function keptChecks(
     const added = [...categoryFailures(root)].filter((r) => !without.has(r));
     if (added.length > 0) {
       const explained = new Set<string>();
+      // Each fragment's rules, read without the rest of the document read
+      // again. Where two or more are new findings, they're found in the
+      // document's order, which reading it again gives; that is at most once
+      // for each two of the category rules.
+      const leavingIn = categoryFailuresLeavingIn(
+        root,
+        categoryKept.map((p) => p.el),
+      );
       for (const p of categoryKept) {
-        const others = new Set(all);
-        others.delete(p.el);
-        for (const r of categoryFailures(root, others))
-          if (added.includes(r)) {
-            explained.add(r);
-            fail(r, "invalid_value", p.index, categoryMessage(r));
-          }
+        let rules = [...leavingIn(p.el)].filter((r) => added.includes(r));
+        if (rules.filter((r) => !found.has(r)).length > 1) {
+          const others = new Set(all);
+          others.delete(p.el);
+          rules = [...categoryFailures(root, others)].filter((r) => added.includes(r));
+        }
+        for (const r of rules) {
+          explained.add(r);
+          fail(r, "invalid_value", p.index, categoryMessage(r));
+        }
       }
       // One that no fragment fails alone, such as two within S's allowance of 1.00
       // each and over it together: at each of them.
@@ -423,9 +441,10 @@ export function keptChecks(
   // too (ibr-126, observed at both targets; a total in another currency is
   // exempt). That tax amount may be left out here, refused, so it isn't read.
   // A whole tax total kept is read on its own (kept-values.ts).
+  const firstTotal = cac(root, "TaxTotal")[0];
   for (const p of kept("tax-row")) {
     if (p.el.ns !== NS.cac || p.el.local !== "TaxSubtotal") continue;
-    if (parents.get(p.el) !== cac(root, "TaxTotal")[0]) continue;
+    if (parents.get(p.el) !== firstTotal) continue;
     for (const el of [...cbc(p.el, "TaxableAmount"), ...cbc(p.el, "TaxAmount")]) {
       const currency = attrOf(el, "currencyID");
       if (currency !== undefined && currency !== docCurrencyText)
@@ -454,7 +473,9 @@ export function keptChecks(
           `A kept ${el.local}, "${textOf(el)}", isn't a time as the schema reads one (hh:mm:ss)`,
         );
 
-  // Amounts in a kept tax total or price discount.
+  // Amounts in a kept tax total or price discount. The root tax totals' own
+  // amounts are read once, not once for each amount.
+  const rootTaxAmounts = new Set(cac(root, "TaxTotal").flatMap((t) => cbc(t, "TaxAmount")));
   for (const p of placed) {
     if (placeAt.get(p.index) !== "tax-total" && placeAt.get(p.index) !== "price-discount") continue;
     for (const el of subtree(p.el)) {
@@ -489,10 +510,7 @@ export function keptChecks(
           p.index,
           `A kept ${el.local}, "${text}", has more than ${allowed} decimals`,
         );
-      if (
-        el.local === "TaxAmount" &&
-        cac(root, "TaxTotal").some((t) => cbc(t, "TaxAmount").includes(el))
-      ) {
+      if (el.local === "TaxAmount" && rootTaxAmounts.has(el)) {
         const ok = v114 ? !/\s/.test(text) && decimalsOf(text) <= allowed : decimalsOf(text) <= 2;
         if (!ok)
           fail(
@@ -536,6 +554,7 @@ export function keptChecks(
     const taxAmounts = subtree(root)
       .filter((el) => el.ns === NS.cac && el.local === "TaxTotal")
       .flatMap((t) => cbc(t, "TaxAmount"));
+    const taxCurrencies = new Set(taxAmounts.map((a) => attrOf(a, "currencyID")));
     const rootAmounts = totals.flatMap((t) => cbc(t, "TaxAmount"));
     const keptCodes = codes.filter((c) => indexOf.has(c));
     const keptTotals = totals.filter((t) => indexOf.has(t));
@@ -546,6 +565,7 @@ export function keptChecks(
         keptCodes,
         "A kept tax currency code is a second one: the UBL schema allows one",
       );
+    let no053 = true;
     for (const code of codes) {
       const text = textOf(code);
       if (!onList(lists.currency, text))
@@ -562,13 +582,17 @@ export function keptChecks(
           [code],
           `The kept tax currency, "${text}", is the document's currency`,
         );
-      if (!taxAmounts.some((a) => attrOf(a, "currencyID") === text))
+      // The kept totals are named with the first such code, once: a later
+      // one adds only itself, as they're named already.
+      if (!taxCurrencies.has(text)) {
         fail(
           "ibr-053",
           "invalid_value",
-          [code, ...keptTotals],
+          no053 ? [code, ...keptTotals] : [code],
           `No tax total is in the kept tax currency, "${text}"`,
         );
+        no053 = false;
+      }
     }
     const amountOnly = totals.filter((t) => cac(t, "TaxSubtotal").length === 0);
     if (amountOnly.length !== (codes.length > 0 ? 1 : 0))
@@ -833,6 +857,8 @@ export function keptChecks(
 
   // Identifiers in a kept party, as their schemes' rules test them.
   const identifiers = (p: PlacedKept) => {
+    // Read once for the fragment, not once for each of its identifiers.
+    const legal = new Set(down(p.el, "cac:PartyLegalEntity", "cbc:CompanyID"));
     for (const el of subtree(p.el)) {
       const scheme = attrOf(el, "schemeID");
       if (scheme === undefined || el.ns !== NS.cbc) continue;
@@ -846,11 +872,7 @@ export function keptChecks(
             `A kept party identifier's scheme, "${scheme}", isn't an ISO 6523 ICD code`,
           );
       }
-      if (
-        el.local === "CompanyID" &&
-        !onList(lists.icd, scheme) &&
-        down(p.el, "cac:PartyLegalEntity", "cbc:CompanyID").includes(el)
-      )
+      if (el.local === "CompanyID" && !onList(lists.icd, scheme) && legal.has(el))
         fail(
           "ibr-cl-11",
           "invalid_value",
@@ -911,44 +933,47 @@ export function keptChecks(
             `The kept ${whose}'s country, "${textOf(country)}", isn't an ISO 3166 code`,
           );
 
+  // The seller's names and identifiers, read once for every payee, as sets
+  // of what is compared: a payee's are each looked up, not searched for.
+  const registration = down(supplier, "cac:PartyLegalEntity", "cbc:RegistrationName").map(textOf);
+  const registrationSet = new Set(registration);
+  const registrationUpper = new Set(registration.map((r) => normalizeSpace(r).toUpperCase()));
+  const notSepa = (els: XmlElement[]) =>
+    els.filter((e) => normalizeSpace(attrOf(e, "schemeID") ?? "").toUpperCase() !== "SEPA");
+  // An identifier as sameAsSeller compares it: its text and its scheme, normalized.
+  const idKey = (x: XmlElement) =>
+    JSON.stringify([
+      normalizeSpace(textOf(x)),
+      normalizeSpace(attrOf(x, "schemeID") ?? "").toUpperCase(),
+    ]);
+  const sellerCompanies = down(supplier, "cac:PartyLegalEntity", "cbc:CompanyID");
+  const sellerCompanyKeys = new Set(sellerCompanies.map(idKey));
+  const sellerIds114 = notSepa(down(supplier, "cac:PartyIdentification", "cbc:ID"));
+  const sellerIdKeys = new Set(sellerIds114.map(idKey));
+  const sellerNames = new Set(down(supplier, "cac:PartyName", "cbc:Name").map(textOf));
+  const sellerIdTexts = new Set(down(supplier, "cac:PartyIdentification", "cbc:ID").map(textOf));
   for (const p of kept("payee")) {
     const names = down(p.el, "cac:PartyName", "cbc:Name");
     const ids = down(p.el, "cac:PartyIdentification", "cbc:ID");
     const companies = down(p.el, "cac:PartyLegalEntity", "cbc:CompanyID");
-    const registration = down(supplier, "cac:PartyLegalEntity", "cbc:RegistrationName").map(textOf);
-    const sameAsSeller = (a: XmlElement[], b: XmlElement[]) =>
-      a.some((x) =>
-        b.some(
-          (y) =>
-            normalizeSpace(textOf(x)) === normalizeSpace(textOf(y)) &&
-            normalizeSpace(attrOf(x, "schemeID") ?? "").toUpperCase() ===
-              normalizeSpace(attrOf(y, "schemeID") ?? "").toUpperCase(),
-        ),
-      );
-    const notSepa = (els: XmlElement[]) =>
-      els.filter((e) => normalizeSpace(attrOf(e, "schemeID") ?? "").toUpperCase() !== "SEPA");
+    const sameAsSeller = (a: XmlElement[], seller: ReadonlySet<string>) =>
+      a.some((x) => seller.has(idKey(x)));
     let distinct: boolean;
     if (v114) {
-      const sellerCompanies = down(supplier, "cac:PartyLegalEntity", "cbc:CompanyID");
-      const sellerIds = notSepa(down(supplier, "cac:PartyIdentification", "cbc:ID"));
       if (companies.length > 0 && sellerCompanies.length > 0)
-        distinct = !sameAsSeller(companies, sellerCompanies);
-      else if (notSepa(ids).length > 0 && sellerIds.length > 0)
-        distinct = !sameAsSeller(notSepa(ids), sellerIds);
+        distinct = !sameAsSeller(companies, sellerCompanyKeys);
+      else if (notSepa(ids).length > 0 && sellerIds114.length > 0)
+        distinct = !sameAsSeller(notSepa(ids), sellerIdKeys);
       else
         distinct = !names.some((n) =>
-          registration.some(
-            (r) => normalizeSpace(textOf(n)).toUpperCase() === normalizeSpace(r).toUpperCase(),
-          ),
+          registrationUpper.has(normalizeSpace(textOf(n)).toUpperCase()),
         );
       if (!names.some((n) => normalizeSpace(textOf(n)) !== "")) distinct = false;
     } else {
-      const sellerNames = down(supplier, "cac:PartyName", "cbc:Name").map(textOf);
-      const sellerIds = down(supplier, "cac:PartyIdentification", "cbc:ID").map(textOf);
       distinct =
         names.length > 0 &&
-        !names.some((n) => sellerNames.includes(textOf(n))) &&
-        !ids.some((i) => sellerIds.includes(textOf(i)));
+        !names.some((n) => sellerNames.has(textOf(n))) &&
+        !ids.some((i) => sellerIdTexts.has(textOf(i)));
     }
     if (!distinct)
       fail(
@@ -957,7 +982,7 @@ export function keptChecks(
         p.index,
         "The kept payee needs a name, and must be a party other than the seller",
       );
-    const namedAsSeller = !v114 && names.some((n) => registration.includes(textOf(n)));
+    const namedAsSeller = !v114 && names.some((n) => registrationSet.has(textOf(n)));
     // At 1.1.3 the scheme isn't normalized; one with none is counted at both.
     const counted = v114
       ? notSepa(ids)
@@ -1057,11 +1082,14 @@ export function keptChecks(
     identifiers(p);
   }
 
-  // A line's price discount.
+  // A line's price discount. Each price's amount is read once, however many
+  // discounts it holds.
+  const priceAmounts = new Map<XmlElement, XmlElement | undefined>();
   for (const p of kept("price-discount")) {
     const [base] = cbc(p.el, "BaseAmount");
     const [amount] = cbc(p.el, "Amount");
-    const [price] = cbc(p.parent, "PriceAmount");
+    if (!priceAmounts.has(p.parent)) priceAmounts.set(p.parent, cbc(p.parent, "PriceAmount")[0]);
+    const price = priceAmounts.get(p.parent);
     if (base !== undefined) {
       const b = parseDecimal(xmlTrim(textOf(base)));
       const a = amount === undefined ? null : parseDecimal(xmlTrim(textOf(amount)));

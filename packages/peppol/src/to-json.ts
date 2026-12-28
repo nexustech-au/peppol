@@ -105,6 +105,44 @@ type Step = { ns: string; local: string };
 const cbc = (local: string): Step => ({ ns: NS.cbc, local });
 const cac = (local: string): Step => ({ ns: NS.cac, local });
 
+/**
+ * A parent's children of one name: each one's position, and a count of the
+ * mapped ones up to each (a Fenwick tree), kept as they're mapped.
+ */
+class SiblingGroup {
+  private readonly at = new Map<XmlElement, number>();
+  private readonly tree: Int32Array;
+
+  constructor(members: readonly XmlElement[], consumed: ReadonlySet<XmlElement>) {
+    this.tree = new Int32Array(members.length + 1);
+    members.forEach((m, i) => {
+      this.at.set(m, i + 1);
+      if (consumed.has(m)) this.add(i + 1);
+    });
+  }
+
+  private add(i: number): void {
+    for (let k = i; k < this.tree.length; k += k & -k) (this.tree[k] as number)++;
+  }
+
+  /** Count one more mapped member. */
+  count(el: XmlElement): void {
+    this.add(this.at.get(el) as number);
+  }
+
+  /** The member's position among all of them, from 1. */
+  position(el: XmlElement): number {
+    return this.at.get(el) as number;
+  }
+
+  /** How many members up to this one, itself included, are mapped. */
+  countedTo(el: XmlElement): number {
+    let total = 0;
+    for (let k = this.at.get(el) as number; k > 0; k -= k & -k) total += this.tree[k] as number;
+    return total;
+  }
+}
+
 /** Walks the tree, remembering which elements and attributes were mapped. */
 class Reader {
   readonly parents = new Map<XmlElement, XmlElement>();
@@ -143,8 +181,39 @@ class Reader {
     let node: XmlElement | undefined = el;
     while (node !== undefined && !this.consumed.has(node)) {
       this.consumed.add(node);
+      this.siblings.get(node)?.count(node);
       node = this.parents.get(node);
     }
+  }
+
+  /** Each element's group of same-name siblings, once its parent is indexed. */
+  private readonly siblings = new Map<XmlElement, SiblingGroup>();
+
+  /**
+   * An element's position among its parent's children of its name, from 1:
+   * among all of them, or, for a mapped element, among the mapped ones. Each
+   * parent's children are indexed once, and the mapped ones counted as they
+   * are mapped, so a path costs its depth, not its siblings.
+   */
+  siblingIndex(el: XmlElement): number {
+    let group = this.siblings.get(el);
+    if (group === undefined) {
+      const parent = this.parents.get(el) as XmlElement;
+      const byName = new Map<string, XmlElement[]>();
+      for (const c of parent.children) {
+        if (c.kind !== "element") continue;
+        const key = `${c.ns} ${c.local}`;
+        const members = byName.get(key);
+        if (members === undefined) byName.set(key, [c]);
+        else members.push(c);
+      }
+      for (const members of byName.values()) {
+        const g = new SiblingGroup(members, this.consumed);
+        for (const m of members) this.siblings.set(m, g);
+      }
+      group = this.siblings.get(el) as SiblingGroup;
+    }
+    return this.consumed.has(el) ? group.countedTo(el) : group.position(el);
   }
 
   /** The trimmed text of a leaf, marking it mapped; `undefined` when absent or empty. */
@@ -626,8 +695,9 @@ export function toJson(xml: string | Uint8Array, options: ToJsonOptions = {}): T
   // its currency: none, or a second, fails it.
   const breakdowns = taxTotals.filter((tt) => subtotals(tt).length > 0).length;
   let warned021 = false;
+  const inCurrencySet = new Set(inCurrency);
   for (const tt of taxTotals) {
-    if (inCurrency.includes(tt) || subtotals(tt).length === 0) continue;
+    if (inCurrencySet.has(tt) || subtotals(tt).length === 0) continue;
     if (breakdowns < 2) continue;
     const cur = r.peekAttr(r.one(tt, cbc("TaxAmount")), "currencyID") as string;
     warned021 = true;
@@ -774,6 +844,7 @@ export function toJson(xml: string | Uint8Array, options: ToJsonOptions = {}): T
   );
   const linesTotal: Decimal | undefined =
     totals?.lines === undefined ? undefined : (parseDecimal(totals.lines) ?? undefined);
+  const badBaseLines = new Set(badBases.map((b) => b.index));
   lines.forEach((line, i) => {
     const net = nets[i];
     const [quantity, price] = [line.quantity, line.unit_price].map((v) =>
@@ -785,7 +856,7 @@ export function toJson(xml: string | Uint8Array, options: ToJsonOptions = {}): T
         : (parseDecimal(line.base_quantity.value) ?? undefined);
     if (net === undefined || quantity === undefined || price === undefined) return;
     // A kept (invalid) base quantity: the formula can't be applied.
-    if (badBases.some((b) => b.index === i)) return;
+    if (badBaseLines.has(i)) return;
     const terms = {
       net,
       quantity,
@@ -1077,6 +1148,19 @@ export function toJson(xml: string | Uint8Array, options: ToJsonOptions = {}): T
   if (at114) for (const n of IBR_126_AMOUNTS_114) tested.add(n);
   const inTaxTotal = new Set(["TaxAmount", "TaxableAmount"]);
   const mismatched: { el: XmlElement; cur: string | undefined }[] = [];
+  // Each tax total's own TaxAmount, found once for all its rows' amounts.
+  const ownAmounts = new Map<XmlElement, XmlElement | undefined>();
+  const ownTaxAmount = (total: XmlElement) => {
+    if (!ownAmounts.has(total))
+      ownAmounts.set(
+        total,
+        total.children.find(
+          (c): c is XmlElement =>
+            c.kind === "element" && c.ns === NS.cbc && c.local === "TaxAmount",
+        ),
+      );
+    return ownAmounts.get(total);
+  };
   const scanAmounts = (el: XmlElement, ancestors: XmlElement[]) => {
     if (el.ns === NS.cac && el.local === "ItemPriceExtension") return;
     let isTested = el.ns === NS.cbc && tested.has(el.local);
@@ -1090,9 +1174,7 @@ export function toJson(xml: string | Uint8Array, options: ToJsonOptions = {}): T
           : parent?.local === "TaxSubtotal" && ancestors.at(-2)?.local === "TaxTotal"
             ? ancestors.at(-2)
             : undefined;
-      const own = total?.children.find(
-        (c): c is XmlElement => c.kind === "element" && c.ns === NS.cbc && c.local === "TaxAmount",
-      );
+      const own = total === undefined ? undefined : ownTaxAmount(total);
       isTested = own !== undefined && r.peekAttr(own, "currencyID") === printed;
     }
     const cur = isTested ? r.peekAttr(el, "currencyID") : undefined;
@@ -1485,6 +1567,8 @@ function canonicalPercent(percent: string): string {
 class TaxCodes {
   readonly list: TaxCode[] = [];
   private readonly byKey = new Map<string, string>();
+  /** Each code by its id, so a row or a new id is looked up, not searched for. */
+  private readonly byId = new Map<string, TaxCode>();
   /** Each code's percents as printed, and whether a row gave its text. */
   readonly texts = new Map<string, { printed: Set<string>; fromRow: boolean }>();
 
@@ -1501,7 +1585,7 @@ class TaxCodes {
       if (raw.percent !== undefined) texts.printed.add(raw.percent);
       if (row && !texts.fromRow && category !== "O") {
         texts.fromRow = true;
-        const code = this.list.find((c) => c.id === known) as TaxCode;
+        const code = this.byId.get(known) as TaxCode;
         if (raw.percent !== undefined) code.percent = raw.percent;
       }
       return known;
@@ -1511,7 +1595,7 @@ class TaxCodes {
         ? category
         : `${category}${percentKey ?? ""}`;
     let id = base;
-    for (let n = 2; this.list.some((c) => c.id === id); n++) id = `${base}-${n}`;
+    for (let n = 2; this.byId.has(id); n++) id = `${base}-${n}`;
     const rate = Object.hasOwn(TAX_RATE_BY_CATEGORY, category)
       ? TAX_RATE_BY_CATEGORY[category as TaxCategoryCode]
       : undefined;
@@ -1526,6 +1610,7 @@ class TaxCodes {
           })
         : tidy<TaxCode>({ id, category: "GST", rate, percent: raw.percent });
     this.list.push(code as TaxCode);
+    this.byId.set(id, code as TaxCode);
     this.byKey.set(key, id);
     this.texts.set(id, {
       printed: new Set(raw.percent === undefined ? [] : [raw.percent]),
@@ -1670,10 +1755,24 @@ function allocateGst(
       pointer: `${item.at}/total`,
     });
   };
+  // Each code's items and breakdown rows, in order, gathered once rather than
+  // searched for at each code.
+  const itemsOf = new Map<string, typeof items>();
+  for (const item of items) {
+    const group = itemsOf.get(item.tax.code);
+    if (group === undefined) itemsOf.set(item.tax.code, [item]);
+    else group.push(item);
+  }
+  const rowsOf = new Map<string, number[]>();
+  taxes.forEach((row, i) => {
+    const group = rowsOf.get(row.code);
+    if (group === undefined) rowsOf.set(row.code, [i]);
+    else group.push(i);
+  });
   codes.forEach((code, codeIndex) => {
-    const members = items.filter((item) => item.tax.code === code.id);
+    const members = itemsOf.get(code.id) ?? [];
     if (members.length === 0 || code.category !== "GST") return;
-    const rows = taxes.flatMap((row, i) => (row.code === code.id ? [i] : []));
+    const rows = rowsOf.get(code.id) ?? [];
     const pointer = rows.length > 0 ? `/taxes/${rows[0]}` : `/tax_codes/${codeIndex}`;
     let gsts: Decimal[];
     let formula: string;
@@ -1729,16 +1828,7 @@ function allocateGst(
 
 /** Index of an element among its same-named siblings: mapped ones only when it was mapped. */
 function stepOf(r: Reader, el: XmlElement, rootNs: string): string {
-  const parent = r.parents.get(el) as XmlElement;
-  const consumed = r.consumed.has(el);
-  let index = 0;
-  for (const sibling of parent.children) {
-    if (sibling.kind !== "element" || sibling.ns !== el.ns || sibling.local !== el.local) continue;
-    if (consumed && !r.consumed.has(sibling)) continue;
-    index++;
-    if (sibling === el) break;
-  }
-  return `${stepName(el, rootNs)}[${index}]`;
+  return `${stepName(el, rootNs)}[${r.siblingIndex(el)}]`;
 }
 
 /** The path of an element, as {@link UnmappedFragment.path} and toUbl's `paths` use. */

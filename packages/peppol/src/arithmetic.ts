@@ -47,14 +47,26 @@ export interface ResolvedTax {
   percent?: string;
 }
 
-/** The tax a `tax_codes` id names, or `undefined` when there is none. */
-export function taxOfCode(
+/**
+ * A reference's tax: its code's, the first `tax_codes` entry with that id, or
+ * `undefined` when there is none. The codes are indexed by id once, so each
+ * reference is looked up rather than searched for.
+ */
+export function taxCodeLookup(
   codes: readonly TaxCode[] | undefined,
-  id: string | undefined,
-): ResolvedTax | undefined {
-  if (id === undefined || !Array.isArray(codes)) return undefined;
-  const found = codes.find((c) => typeof c === "object" && c !== null && c.id === id);
-  return found === undefined ? undefined : resolvedTax(found);
+): (ref: unknown) => ResolvedTax | undefined {
+  // Keyed by the id whatever it is, as `===` compares it: an id of NaN, which
+  // `===` never matches, and none (undefined), which isn't looked up, aren't.
+  const byId = new Map<unknown, TaxCode>();
+  if (Array.isArray(codes))
+    for (const c of codes)
+      if (typeof c === "object" && c !== null && !Number.isNaN(c.id) && !byId.has(c.id))
+        byId.set(c.id, c);
+  return (ref) => {
+    const id = (ref as { code?: string } | undefined)?.code;
+    const found = id === undefined ? undefined : byId.get(id);
+    return found === undefined ? undefined : resolvedTax(found);
+  };
 }
 
 /** The tax a `tax_codes` entry gives. */
@@ -106,11 +118,18 @@ function xpathRound(d: Decimal): Decimal {
   return { units: floor, scale: 0 };
 }
 
-function samePercent(a: string | undefined, b: string | undefined): boolean {
-  const x = dec(a);
-  const y = dec(b);
-  if (x === undefined || y === undefined) return x === y;
-  return compare(x, y) === 0;
+/**
+ * A decimal as a key, equal for two decimals just when they are equal
+ * numerically ("10", "10.00" and "+10" are one), or both absent.
+ */
+export function decimalKey(d: Decimal | undefined): string {
+  if (d === undefined) return "none";
+  let { units, scale } = d;
+  while (scale > 0 && units % 10n === 0n) {
+    units /= 10n;
+    scale--;
+  }
+  return `${units}e-${scale}`;
 }
 
 function sumOf(items: readonly LineAllowanceCharge[], kind: LineAllowanceCharge["kind"]): Decimal {
@@ -141,8 +160,7 @@ export function checkArithmetic(
   lineNets: readonly (Decimal | undefined)[],
   linesTotal: Decimal | undefined,
   slack: Decimal = CENTS_2,
-  taxOf: (ref: unknown) => ResolvedTax | undefined = (ref) =>
-    taxOfCode(doc.tax_codes, (ref as { code?: string } | undefined)?.code),
+  taxOf: (ref: unknown) => ResolvedTax | undefined = taxCodeLookup(doc.tax_codes),
 ): ArithmeticFailure[] {
   const failures: ArithmeticFailure[] = [];
   const t: Partial<Totals> = doc.totals ?? {};
@@ -213,6 +231,39 @@ export function checkArithmetic(
       fail("ibr-co-16", ["/totals/due", "/totals/total"], expected, t.due as string);
   }
 
+  // The items each row is tested against, gathered once rather than searched
+  // for at each row: by category (z-, e-, g- and o-08 sum it whatever the
+  // rate), and by category and percent, numerically (s-08).
+  type Items = { lines: Decimal[]; acs: (LineAllowanceCharge & { tax?: unknown })[] };
+  let byCategory: Map<string, Items> | undefined;
+  let byRate: Map<string, Items> | undefined;
+  const gather = () => {
+    const category = new Map<string, Items>();
+    const rate = new Map<string, Items>();
+    const groupsOf = (ref: unknown): Items[] => {
+      const tax = taxOf(ref);
+      const c = categoryCode(tax);
+      if (c === undefined) return [];
+      const key = `${c} ${decimalKey(dec(tax?.percent))}`;
+      const groups: Items[] = [];
+      for (const [map, k] of [
+        [category, c],
+        [rate, key],
+      ] as const) {
+        const g = map.get(k) ?? { lines: [], acs: [] };
+        map.set(k, g);
+        groups.push(g);
+      }
+      return groups;
+    };
+    (doc.lines ?? []).forEach((line, i) => {
+      const net = lineNets[i];
+      for (const g of groupsOf(line?.tax)) if (net !== undefined) g.lines.push(net);
+    });
+    for (const ac of acs) for (const g of groupsOf(ac?.tax)) g.acs.push(ac);
+    byCategory = category;
+    byRate = rate;
+  };
   taxes.forEach((row, index) => {
     const rowTax = taxOf(row);
     const code = categoryCode(rowTax);
@@ -227,15 +278,13 @@ export function checkArithmetic(
     // s-08 then tests no rate, so the S row isn't tested against its lines.
     const unrated = code !== "O" && dec(rowTax?.percent) === undefined;
     if (code !== undefined && rowBase !== undefined && allNets && !(code === "S" && unrated)) {
-      const inCategory = (ref: unknown) => {
-        // z-, e-, g- and o-08 sum the category's items whatever their rate.
-        const tax = taxOf(ref);
-        return categoryCode(tax) === code && (exact || samePercent(tax?.percent, rowTax?.percent));
-      };
-      const lines = (doc.lines ?? [])
-        .map((line, i) => (inCategory(line?.tax) ? lineNets[i] : undefined))
-        .filter((d): d is Decimal => d !== undefined);
-      const docAcs = acs.filter((ac) => inCategory(ac?.tax));
+      if (byCategory === undefined) gather();
+      // z-, e-, g- and o-08 sum the category's items whatever their rate.
+      const items = exact
+        ? byCategory?.get(code)
+        : byRate?.get(`${code} ${decimalKey(dec(rowTax?.percent))}`);
+      const lines = items?.lines ?? [];
+      const docAcs = items?.acs ?? [];
       const expected = add(
         subtract(sum(lines), sumOf(docAcs, "allowance")),
         sumOf(docAcs, "charge"),
