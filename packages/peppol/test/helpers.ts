@@ -97,7 +97,7 @@ export interface ValidatorResult {
   steps?: {
     step?: string;
     status?: string;
-    failed?: { rule: string }[];
+    failed?: { rule: string; flag?: string }[];
     errors?: { code?: string }[];
   }[];
 }
@@ -107,9 +107,13 @@ export interface ValidatorResult {
  * from running: a parse or XSD step that didn't pass, or a PINT or PINT A-NZ
  * step that was skipped or missing (the validator skips both when the XSD
  * step fails, and gives no steps when it isn't ready). So an empty list means
- * the document went through every rule and failed none.
+ * the document went through every rule and failed none. With `fatal`, only
+ * the rules failed as fatal are listed: a warning doesn't fail a document.
  */
-export function validatorFailures(result: ValidatorResult | undefined): string[] {
+export function validatorFailures(
+  result: ValidatorResult | undefined,
+  { fatal = false }: { fatal?: boolean } = {},
+): string[] {
   const steps = result?.steps ?? [];
   const out: string[] = [];
   for (const name of ["parse", "xsd"]) {
@@ -124,5 +128,6 @@ export function validatorFailures(result: ValidatorResult | undefined): string[]
     if (step?.status !== "pass" && step?.status !== "fail")
       out.push(`${name}: ${step?.status ?? "missing"}`);
   }
-  return [...out, ...steps.flatMap((s) => (s.failed ?? []).map((f) => f.rule))];
+  const failed = steps.flatMap((s) => s.failed ?? []).filter((f) => !fatal || f.flag === "fatal");
+  return [...out, ...failed.map((f) => f.rule)];
 }

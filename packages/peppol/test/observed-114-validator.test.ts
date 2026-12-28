@@ -10,7 +10,13 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "no
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { toUbl } from "../src/to-ubl";
-import { HAVE_ARTEFACTS, toJson, VECTORS } from "./helpers";
+import {
+  HAVE_ARTEFACTS,
+  toJson,
+  type ValidatorResult,
+  VECTORS,
+  validatorFailures,
+} from "./helpers";
 
 setDefaultTimeout(60_000);
 
@@ -19,7 +25,18 @@ const VALIDATOR = join(REPO, "target/release/peppol-validate");
 const READY = existsSync(VALIDATOR) && HAVE_ARTEFACTS;
 const TARGETS = ["pint-aunz@1.1.3", "pint-aunz@1.1.4"] as const;
 
-/** The fatal rules the validator fires, and whether the document passes. */
+/** A validator result read: the fatal rules it fires, and whether it passes, every step run. */
+function judge(result: ValidatorResult | undefined): { fired: string[]; ok: boolean } {
+  const failed = (result?.steps ?? []).flatMap((s) =>
+    (s.failed ?? []).filter((f) => f.flag === "fatal"),
+  );
+  return {
+    fired: [...new Set(failed.map((f) => f.rule))].sort(),
+    ok: validatorFailures(result, { fatal: true }).length === 0,
+  };
+}
+
+/** The fatal rules the validator fires on the XML at a target, and whether it passes. */
 function validate(xml: string, target: string): { fired: string[]; ok: boolean } {
   const tmp = mkdtempSync(join(tmpdir(), "peppol-observed-"));
   try {
@@ -33,16 +50,8 @@ function validate(xml: string, target: string): { fired: string[]; ok: boolean }
       target,
       file,
     ]);
-    const [report] = JSON.parse(run.stdout.toString()) as {
-      result: { steps?: { failed?: { rule: string; flag?: string }[]; errors?: unknown[] }[] };
-    }[];
-    const steps = report?.result.steps ?? [];
-    const failed = steps.flatMap((s) => (s.failed ?? []).filter((f) => f.flag === "fatal"));
-    const schema = steps.some((s) => (s.errors ?? []).length > 0);
-    return {
-      fired: [...new Set(failed.map((f) => f.rule))].sort(),
-      ok: failed.length === 0 && !schema,
-    };
+    const [report] = JSON.parse(run.stdout.toString()) as { result: ValidatorResult }[];
+    return judge(report?.result);
   } finally {
     rmSync(tmp, { recursive: true, force: true });
   }
@@ -163,6 +172,24 @@ const CASES: { name: string; xml: () => string; also?: Partial<Record<string, st
     xml: () => once(PAYMENT(), "<cac:TaxTotal>", `${prepaid("2026-11-28")}<cac:TaxTotal>`),
   },
 ];
+
+/** A result whose schema steps pass and whose rule steps didn't finish. */
+const INCOMPLETE: ValidatorResult = {
+  status: "incomplete",
+  steps: [
+    { step: "parse", status: "pass" },
+    { step: "xsd", status: "pass" },
+    { step: "pint", status: "incomplete" },
+    { step: "pint-aunz", status: "incomplete" },
+  ],
+};
+
+describe("the validator result read", () => {
+  test("rule steps that didn't finish aren't a pass", () => {
+    expect(judge(INCOMPLETE)).toEqual({ fired: [], ok: false });
+    expect(judge(undefined).ok).toBe(false);
+  });
+});
 
 describe.skipIf(!READY)("the rules observed at 1.1.4, one at a time", () => {
   test.each(CASES.map((c) => [c.name, c] as const))("%s", (_name, { xml, also }) => {

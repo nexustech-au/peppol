@@ -12,7 +12,14 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "no
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type ToUblResult, toUbl } from "../src/to-ubl";
-import { HAVE_ARTEFACTS, officialExamples, toJson, VECTORS } from "./helpers";
+import {
+  HAVE_ARTEFACTS,
+  officialExamples,
+  toJson,
+  type ValidatorResult,
+  VECTORS,
+  validatorFailures,
+} from "./helpers";
 
 setDefaultTimeout(120_000);
 
@@ -68,11 +75,28 @@ function written(name: string): string {
   return (toUbl(v.document, v.options) as ToUblResult).xml;
 }
 
-/** The validator's result: the rules of interest it fires, and whether the schema failed. */
-function validate(
-  xml: string,
-  target: string,
-): { fired: string[]; all: string[]; schema: boolean; ok: boolean } {
+/**
+ * A validator result read: the rules of interest it fires, whether the schema
+ * failed, and whether it passes, which needs every step run (validatorFailures).
+ */
+function judge(result: ValidatorResult | undefined): {
+  fired: string[];
+  all: string[];
+  schema: boolean;
+  ok: boolean;
+} {
+  const steps = result?.steps ?? [];
+  const failed = steps.flatMap((s) => (s.failed ?? []).filter((f) => f.flag === "fatal"));
+  return {
+    fired: [...new Set(failed.map((f) => f.rule).filter((r) => RULES.has(r)))].sort(),
+    all: [...new Set(failed.map((f) => f.rule))].sort(),
+    schema: steps.some((s) => (s.errors ?? []).length > 0),
+    ok: validatorFailures(result, { fatal: true }).length === 0,
+  };
+}
+
+/** The validator's result on the XML at a target. */
+function validate(xml: string, target: string): ReturnType<typeof judge> {
   const tmp = mkdtempSync(join(tmpdir(), "peppol-kept-taxes-"));
   try {
     const file = join(tmp, "case.xml");
@@ -85,20 +109,8 @@ function validate(
       target,
       file,
     ]);
-    const [report] = JSON.parse(run.stdout.toString()) as {
-      result: {
-        steps?: { name?: string; failed?: { rule: string; flag?: string }[]; errors?: unknown[] }[];
-      };
-    }[];
-    const steps = report?.result.steps ?? [];
-    const failed = steps.flatMap((s) => (s.failed ?? []).filter((f) => f.flag === "fatal"));
-    const schema = steps.some((s) => (s.errors ?? []).length > 0);
-    return {
-      fired: [...new Set(failed.map((f) => f.rule).filter((r) => RULES.has(r)))].sort(),
-      all: [...new Set(failed.map((f) => f.rule))].sort(),
-      schema,
-      ok: failed.length === 0 && !schema,
-    };
+    const [report] = JSON.parse(run.stdout.toString()) as { result: ValidatorResult }[];
+    return judge(report?.result);
   } finally {
     rmSync(tmp, { recursive: true, force: true });
   }
@@ -241,6 +253,24 @@ const cases: [string, string][] = [
   ["a base quantity of 0", withBase("0")],
   ["a base quantity of -1", withBase("-1")],
 ];
+
+/** A result whose schema steps pass and whose rule steps didn't finish. */
+const INCOMPLETE: ValidatorResult = {
+  status: "incomplete",
+  steps: [
+    { step: "parse", status: "pass" },
+    { step: "xsd", status: "pass" },
+    { step: "pint", status: "incomplete" },
+    { step: "pint-aunz", status: "incomplete" },
+  ],
+};
+
+describe("the validator result read", () => {
+  test("rule steps that didn't finish aren't a pass", () => {
+    expect(judge(INCOMPLETE)).toEqual({ fired: [], all: [], schema: false, ok: false });
+    expect(judge(undefined).ok).toBe(false);
+  });
+});
 
 describe.skipIf(!READY)(
   "kept taxes: toUbl refuses what the validator fires on the received UBL",
