@@ -8,7 +8,7 @@ import { BOOKKEE_VERSION, type TaxBreakdown } from "../src/document";
 import { PeppolXmlError } from "../src/errors";
 import { TARGETS } from "../src/targets";
 import { type ToUblResult, toUbl } from "../src/to-ubl";
-import { HAVE_ARTEFACTS, officialExamples, toJson, VECTORS } from "./helpers";
+import { growth, HAVE_ARTEFACTS, officialExamples, toJson, VECTORS } from "./helpers";
 
 /** The pointers of toUbl's `unmapped` refusals for a document, each refusal's list. */
 function unmappedRefusals(document: Parameters<typeof toUbl>[0]): string[][] {
@@ -428,6 +428,18 @@ describe("toJson maps the document", () => {
       expect(report.warnings.map((w) => w.code)).toContain("W_CURRENCY");
     });
   });
+
+  test("a percent with a long run of zeros inside is read in time linear in its length", () => {
+    const at = (zeros: number) =>
+      ubl("allowances-charges").replace(
+        "<cbc:Percent>10</cbc:Percent>",
+        `<cbc:Percent>10.${"0".repeat(zeros)}1</cbc:Percent>`,
+      );
+    expect(toJson(at(3)).document.tax_codes.map((c) => c.percent)).toContain("10.0001");
+    // 16 times the zeros: about 20 times the time (reading a long decimal isn't
+    // quite linear), where the regex it replaced took about 256.
+    expect(growth((n) => toJson(at(n)), 6250, 16)).toBeLessThan(64);
+  }, 60_000);
 
   test("a tax category's percent in another xs:decimal form is one code, in the JSON form", () => {
     const plain = toJson(INVOICE).document;

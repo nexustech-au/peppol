@@ -1462,7 +1462,13 @@ function canonicalPercent(percent: string): string {
   const d = parseDecimal(percent);
   if (d === null) return percent;
   const text = format(d);
-  return text.includes(".") ? text.replace(/0+$/, "").replace(/\.$/, "") : text;
+  if (!text.includes(".")) return text;
+  // An index scan from the end: an unanchored `0+$` is tried at every zero of
+  // a run that doesn't end the text, which is quadratic.
+  let end = text.length;
+  while (text.charCodeAt(end - 1) === 0x30) end--;
+  if (text.charCodeAt(end - 1) === 0x2e) end--;
+  return text.slice(0, end);
 }
 
 /**

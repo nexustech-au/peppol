@@ -9,7 +9,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import type { BookkeeDocument } from "../src/document";
 import { figureMatcher, pointerSet, refusalLookup } from "../src/refusal-index";
 import { toUbl } from "../src/to-ubl";
-import { VECTORS } from "./helpers";
+import { growth, VECTORS } from "./helpers";
 
 // --- The scans as they were --------------------------------------------------------
 const atOrUnder = (pointer: string, at: readonly string[]) =>
@@ -183,18 +183,14 @@ describe("refusalLookup is the scans over the refusals", () => {
 });
 
 describe("a refused document is refused in time linear in its refusals", () => {
-  test("8,000 lines, each with a net in three decimals, in under a second", () => {
+  test("8,000 lines, each with a net in three decimals, in time linear in the lines", () => {
     const payment = vectors.find((v) => v.name === "payment");
     const document = structuredClone(payment.document) as BookkeeDocument;
     const line = document.lines?.[0] as NonNullable<BookkeeDocument["lines"]>[number];
     const lines = (n: number) =>
       Array.from({ length: n }, () => ({ ...structuredClone(line), net: "10.000" }));
-    // Compiled first, on a smaller one.
-    toUbl({ ...document, lines: lines(1000) });
-    document.lines = lines(8000);
-    const start = performance.now();
-    const result = toUbl(document);
-    const took = performance.now() - start;
+    const sized = new Map([1000, 8000].map((n) => [n, { ...document, lines: lines(n) }]));
+    const result = toUbl(sized.get(8000) as BookkeeDocument);
     expect(result.ok).toBe(false);
     if (result.ok) return;
     expect(result.refusals.length).toBe(8000);
@@ -205,10 +201,11 @@ describe("a refused document is refused in time linear in its refusals", () => {
         [`/lines/${i}/net`],
       ]),
     );
-    expect(took).toBeLessThan(1000);
-  });
+    // 8 times the lines: about 8 times the time, where a scan of every refusal at each would take 64.
+    expect(growth((n) => toUbl(sized.get(n) as BookkeeDocument), 1000)).toBeLessThan(24);
+  }, 60_000);
 
-  test("8,000 bad tax codes, each used by a line, in under a second", () => {
+  test("8,000 bad tax codes, each used by a line, in time linear in the codes", () => {
     const payment = vectors.find((v) => v.name === "payment");
     const base = payment.document as BookkeeDocument;
     const line = base.lines?.[0] as NonNullable<BookkeeDocument["lines"]>[number];
@@ -253,18 +250,18 @@ describe("a refused document is refused in time linear in its refusals", () => {
       ],
     ];
     for (const [what, make, refusal] of shapes) {
-      toUbl(make(1000) as BookkeeDocument);
-      const document = make(8000) as BookkeeDocument;
-      const start = performance.now();
-      const result = toUbl(document);
-      const took = performance.now() - start;
+      const sized = new Map([1000, 8000].map((n) => [n, make(n) as BookkeeDocument]));
+      const result = toUbl(sized.get(8000) as BookkeeDocument);
       expect(result.ok).toBe(false);
       if (result.ok) continue;
       const refusals = result.refusals.map((r) => [r.rule, r.reason, r.pointers]);
       expect(refusals.slice(0, 8000), what).toEqual(
         Array.from({ length: 8000 }, (_, i) => refusal(i)),
       );
-      expect(took, what).toBeLessThan(1000);
+      expect(
+        growth((n) => toUbl(sized.get(n) as BookkeeDocument), 1000),
+        what,
+      ).toBeLessThan(24);
     }
-  });
+  }, 60_000);
 });

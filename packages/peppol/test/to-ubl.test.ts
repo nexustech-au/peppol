@@ -20,7 +20,7 @@ import {
   type ToUblResult,
   toUbl,
 } from "../src/to-ubl";
-import { toJson, VECTORS } from "./helpers";
+import { growth, toJson, VECTORS } from "./helpers";
 
 interface Vector {
   document: BookkeeDocument;
@@ -5556,7 +5556,7 @@ describe("no depth a caller gives overflows the stack", () => {
         };
         expect([where, list, at(200_000)]).toEqual([where, list, at(1)]);
       }
-  });
+  }, 60_000);
 
   test("characters XML can't hold are refused in document order, however deep", () => {
     const out = toUbl(
@@ -5575,9 +5575,7 @@ describe("no depth a caller gives overflows the stack", () => {
 
 describe("a value that contains itself is refused; one object at two places is read at each", () => {
   const timed = (d: BookkeeDocument) => {
-    const start = performance.now();
     const out = toUbl(d, TARGET);
-    expect(performance.now() - start).toBeLessThan(1000);
     return out.ok ? [] : out.refusals.map((r) => [r.rule, r.reason, r.pointers, r.message]);
   };
   const cycle = (pointer: string) => [
@@ -5621,13 +5619,17 @@ describe("a value that contains itself is refused; one object at two places is r
     ]);
   });
 
-  test("a list 200,000 deep with no cycle is read within 1 s, as before", () => {
-    let deep: unknown = [];
-    for (let i = 0; i < 200_000; i++) deep = [deep];
-    const d = doc("allowances-charges");
-    (d as unknown as Record<string, unknown>).supplier = deep;
-    const shallow = doc("allowances-charges");
-    (shallow as unknown as Record<string, unknown>).supplier = [[]];
-    expect(timed(d)).toEqual(timed(shallow));
-  });
+  test("a list 200,000 deep with no cycle is read as a shallow one, in time linear in its depth", () => {
+    const deep = (depth: number) => {
+      let v: unknown = [];
+      for (let i = 0; i < depth; i++) v = [v];
+      const d = doc("allowances-charges");
+      (d as unknown as Record<string, unknown>).supplier = v;
+      return d;
+    };
+    expect(timed(deep(200_000))).toEqual(timed(deep(1)));
+    // 8 times as deep: about 8 times the time; a scan of the path so far at each level would take 64.
+    const lists = new Map([25_000, 200_000].map((n) => [n, deep(n)]));
+    expect(growth((n) => toUbl(lists.get(n) as BookkeeDocument, TARGET), 25_000)).toBeLessThan(24);
+  }, 60_000);
 });

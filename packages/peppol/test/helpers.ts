@@ -131,3 +131,25 @@ export function validatorFailures(
   const failed = steps.flatMap((s) => s.failed ?? []).filter((f) => !fatal || f.flag === "fatal");
   return [...out, ...failed.map((f) => f.rule)];
 }
+
+/**
+ * How much longer `run` takes at `factor` times the size: the best of three
+ * runs at each, after one to warm up. Linear work grows about `factor` times
+ * and quadratic `factor`² times, whatever the machine's speed, so a test
+ * holds the ratio under a few times `factor` rather than a wall time. The
+ * smaller time is floored at a millisecond, so timer noise can't inflate it.
+ */
+export function growth(run: (n: number) => unknown, n: number, factor = 8): number {
+  const best = (size: number) => {
+    let least = Number.POSITIVE_INFINITY;
+    for (let i = 0; i < 3; i++) {
+      const start = performance.now();
+      run(size);
+      least = Math.min(least, performance.now() - start);
+    }
+    return least;
+  };
+  run(n);
+  const small = best(n);
+  return best(n * factor) / Math.max(small, 1);
+}
