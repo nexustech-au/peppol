@@ -17,7 +17,7 @@ import {
   lineNetHolds,
   lineNetOf,
   type ResolvedTax,
-  taxOfCode,
+  resolvedTax,
 } from "./arithmetic";
 import { CREDIT_NOTE_TYPE_CODES, ISO3166, unitCodeFor } from "./codelists";
 import {
@@ -80,6 +80,7 @@ import {
 import { keptValueFindings } from "./kept-values";
 import { isNzbnEndpoint, SCHEME_ABN, SCHEME_GLN } from "./participant";
 import { currencyDecimals, pintCodeLists } from "./pint-code-lists";
+import { figureMatcher, type PointerSet, pointerSet, refusalLookup } from "./refusal-index";
 import {
   type ConversionReport,
   type ConversionWarning,
@@ -760,26 +761,6 @@ function unknownAt(document: unknown, pointer: string): string[] {
   return [];
 }
 
-/** Whether one rate group is, or may be, another. */
-const sameGroup = (a: string, b: string): boolean => {
-  if (a === "*" || b === "*" || a === b) return true;
-  const [ac, ap] = a.split("/");
-  const [bc, bp] = b.split("/");
-  return ac === bc && (ap === "*" || bp === "*");
-};
-/** Whether a figure a check reads, `want`, is the unknown one, `token`. */
-function sameFigure(want: string, token: string): boolean {
-  const w = want.split(":");
-  const t = token.split(":");
-  if (w[0] !== t[0]) return false;
-  if (w[0] === "total") return w[1] === t[1];
-  if (w[0] === "row") return (w[1] === "*" || t[1] === "*" || w[1] === t[1]) && w[2] === t[2];
-  const kind = w[1] === t[1] || w[1] === "item";
-  if (w[0] === "cat") return kind;
-  // A figure read without its part, net or GST, reads both.
-  return kind && sameGroup(w[2] as string, t[2] as string) && (w[3] === undefined || w[3] === t[3]);
-}
-
 /**
  * Whether `refusal` follows from the bad values at `bad` alone: it points at
  * one, or at an item with one in its figures, or its check reads a figure one
@@ -828,15 +809,13 @@ function knockOn(document: unknown, bad: readonly string[]): (refusal: RefusalEn
   // An item's checks read its figures and tax, not its price or description:
   // only a bad value among those is about the item as a whole.
   const item = /^(\/lines\/\d+(\/allowances_charges\/\d+)?|\/allowances_charges\/\d+)$/;
-  const about = (pointer: string, at: readonly string[]) =>
-    at.some(
-      (b) =>
-        pointer === b ||
-        pointer.startsWith(`${b}/`) ||
-        (b.startsWith(`${pointer}/`) &&
-          !collection.test(pointer) &&
-          (!item.test(pointer) || items.includes(pointer))),
-    );
+  const itemSet = new Set(items);
+  // A pointer is about a bad value at it, above it, or under it.
+  const about = (pointer: string, at: PointerSet) =>
+    at.atOrUnder(pointer) ||
+    (at.over(pointer) &&
+      !collection.test(pointer) &&
+      (!item.test(pointer) || itemSet.has(pointer)));
   const totals = valueAt(document, "totals");
   const rows = valueAt(document, "taxes");
   const rowList = Array.isArray(rows) ? (rows as unknown[]) : [];
@@ -893,19 +872,21 @@ function knockOn(document: unknown, bad: readonly string[]): (refusal: RefusalEn
       ...parts.map((part) => `fig:item:${group}:${part}`),
     ];
   };
-  const all = [...bad, ...items, ...covers];
+  const badSet = pointerSet(bad);
+  const all = pointerSet([...bad, ...items, ...covers]);
+  const unknown = figureMatcher(tokens);
   // A check whose figures are listed in `reads` is out only if it points at a
   // bad value itself; any other, if it points at an item with one.
   const listed = (rule: string) =>
     rule in RULE_TOTALS || /^ibr-co-1[0-4]$/.test(rule) || ROW_RULE.test(rule);
   return (refusal) =>
     (!CATEGORY_RULE.test(refusal.rule) &&
-      refusal.pointers.some((p) => about(p, listed(refusal.rule) ? bad : all))) ||
+      refusal.pointers.some((p) => about(p, listed(refusal.rule) ? badSet : all))) ||
     (refusal.rule === "aligned-ibrp-053" &&
       refusal.pointers.some((p) => netFrom.has(/^\/lines\/\d+/.exec(p)?.[0] ?? ""))) ||
     (refusal.rule === "ibt-146" &&
       refusal.pointers.some((p) => priceFrom.has(/^\/lines\/\d+/.exec(p)?.[0] ?? ""))) ||
-    reads(refusal).some((want) => tokens.some((token) => sameFigure(want, token)));
+    reads(refusal).some(unknown);
 }
 
 /** The refusals of the document with the figures at `bad` left out, or an item's as 0.00. */
@@ -1638,10 +1619,10 @@ function convert(
       );
     shapeRefusals.add(refusals[refusals.length - 1] as RefusalEntry);
   }) as BookkeeDocument;
-  const refusedAt = (pointer: string) => refusals.some((r) => r.pointers[0] === pointer);
+  const refused = refusalLookup(refusals);
+  const refusedAt = refused.at;
   // Refused at the pointer or at what holds it.
-  const refusedUnder = (pointer: string) =>
-    refusals.some((r) => r.pointers.some((p) => pointer === p || pointer.startsWith(`${p}/`)));
+  const refusedUnder = refused.under;
 
   // --- Tax codes --------------------------------------------------------------------
   // Each item's and row's tax is its code's. A code that is refused, or a
@@ -1736,8 +1717,8 @@ function convert(
       );
       ok = false;
     }
-    const tax = taxOfCode(taxCodes, c.id);
-    if (ok && tax !== undefined) usable.set(c.id, { ...tax, id: c.id });
+    // The first entry with its id, as taxOfCode finds it.
+    if (ok) usable.set(c.id, { ...resolvedTax(c), id: c.id });
   });
   // Where each item's and row's tax is: its code's index, for the pointers.
   const codeOf = new Map<string, number>();
@@ -4311,10 +4292,9 @@ function convert(
     const sources = refusals.filter(isSource);
     if (sources.length > 0) {
       const follows = knockOn(doc, sources.flatMap((r) => r.pointers).flatMap(usersOf));
-      for (let i = refusals.length - 1; i >= 0; i--) {
-        const r = refusals[i] as RefusalEntry;
-        if (!isSource(r) && follows(r)) refusals.splice(i, 1);
-      }
+      let kept = 0;
+      for (const r of refusals) if (isSource(r) || !follows(r)) refusals[kept++] = r;
+      refusals.length = kept;
     }
   }
   if (refusals.length > 0 && !keptOnly) {

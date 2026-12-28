@@ -1,0 +1,175 @@
+/**
+ * A refused document is refused in time linear in its refusals. The lookups
+ * that stand for scans over every refusal and every bad value give exactly
+ * the scans' answers: each is checked here against the scan it replaced,
+ * kept as it was.
+ */
+import { describe, expect, test } from "bun:test";
+import { readdirSync, readFileSync } from "node:fs";
+import type { BookkeeDocument } from "../src/document";
+import { figureMatcher, pointerSet, refusalLookup } from "../src/refusal-index";
+import { toUbl } from "../src/to-ubl";
+import { VECTORS } from "./helpers";
+
+// --- The scans as they were --------------------------------------------------------
+const atOrUnder = (pointer: string, at: readonly string[]) =>
+  at.some((b) => pointer === b || pointer.startsWith(`${b}/`));
+const over = (pointer: string, at: readonly string[]) =>
+  at.some((b) => b.startsWith(`${pointer}/`));
+const sameGroup = (a: string, b: string): boolean => {
+  if (a === "*" || b === "*" || a === b) return true;
+  const [ac, ap] = a.split("/");
+  const [bc, bp] = b.split("/");
+  return ac === bc && (ap === "*" || bp === "*");
+};
+function sameFigure(want: string, token: string): boolean {
+  const w = want.split(":");
+  const t = token.split(":");
+  if (w[0] !== t[0]) return false;
+  if (w[0] === "total") return w[1] === t[1];
+  if (w[0] === "row") return (w[1] === "*" || t[1] === "*" || w[1] === t[1]) && w[2] === t[2];
+  const kind = w[1] === t[1] || w[1] === "item";
+  if (w[0] === "cat") return kind;
+  return kind && sameGroup(w[2] as string, t[2] as string) && (w[3] === undefined || w[3] === t[3]);
+}
+type Entry = { pointers: string[] };
+const refusedAt = (refusals: readonly Entry[], pointer: string) =>
+  refusals.some((r) => r.pointers[0] === pointer);
+const refusedUnder = (refusals: readonly Entry[], pointer: string) =>
+  refusals.some((r) => r.pointers.some((p) => pointer === p || pointer.startsWith(`${p}/`)));
+
+// --- Inputs ------------------------------------------------------------------------
+let seed = 1;
+const random = (n: number) => {
+  seed = (seed * 1103515245 + 12345) % 2147483648;
+  return seed % n;
+};
+const pick = <T>(list: readonly T[]): T => list[random(list.length)] as T;
+
+const pointersOf = (value: unknown, at: string, out: string[]) => {
+  out.push(at);
+  if (Array.isArray(value)) for (const [i, v] of value.entries()) pointersOf(v, `${at}/${i}`, out);
+  else if (typeof value === "object" && value !== null)
+    for (const [k, v] of Object.entries(value)) pointersOf(v, `${at}/${k}`, out);
+  return out;
+};
+const vectors = readdirSync(new URL("converter/", VECTORS))
+  .filter((f) => f.endsWith(".json"))
+  .map((f) => JSON.parse(readFileSync(new URL(`converter/${f}`, VECTORS), "utf8")));
+const vectorPointers = [...new Set(vectors.flatMap((v) => pointersOf(v.document, "", [])))];
+// Prefixes that are, and aren't, at a slash.
+const edges = ["", "/", "//", "//a", "a", "a/b", "/lines", "/lines/1", "/lines/10", "/lines/1/"];
+const keys = ["lines", "taxes", "allowances_charges", "1", "10", "net", "tax", "a/b", ""];
+const randomPointer = () =>
+  Array.from({ length: random(5) }, () => `/${pick(keys)}`).join("") || pick(edges);
+
+describe("pointerSet is the scans over the bad values", () => {
+  test("on every pointer of every vector, at every set of them", () => {
+    const all = [...vectorPointers, ...edges];
+    for (let n = 0; n < 300; n++) {
+      const at = Array.from({ length: random(12) }, () => pick(all));
+      const set = pointerSet(at);
+      for (const p of all) {
+        expect(set.atOrUnder(p)).toBe(atOrUnder(p, at));
+        expect(set.over(p)).toBe(over(p, at));
+      }
+    }
+  });
+  test("on random pointers", () => {
+    for (let n = 0; n < 2000; n++) {
+      const at = Array.from({ length: random(8) }, randomPointer);
+      const set = pointerSet(at);
+      for (let m = 0; m < 20; m++) {
+        const p = randomPointer();
+        expect(set.atOrUnder(p)).toBe(atOrUnder(p, at));
+        expect(set.over(p)).toBe(over(p, at));
+      }
+    }
+  });
+});
+
+describe("figureMatcher is the scan over the unknown figures", () => {
+  const groups = [
+    "*",
+    "S/*",
+    "S/10",
+    "S/12.5",
+    "S",
+    "Z/",
+    "E/",
+    "O/",
+    "Z/*",
+    "S/10/x",
+    "",
+    "S/*/x",
+  ];
+  const kinds = ["line", "allowance", "charge", "item", "*", "x"];
+  const parts = ["net", "gst", "amount", "base", "cat", "code", "entry", ""];
+  const rows = ["0", "1", "12", "*"];
+  const heads = ["total", "row", "cat", "fig", "other", ""];
+  const figure = (): string => {
+    const head = pick(heads);
+    const tail = (n: number) => (random(4) === 0 ? n - 1 : n);
+    if (head === "total") return `total:${pick(parts)}`;
+    if (head === "row") return `row:${pick(rows)}:${pick(parts)}`;
+    if (head === "cat") return `cat:${pick(kinds)}`;
+    const all = [head, pick(kinds), pick(groups), pick(parts)];
+    return all.slice(0, tail(4)).join(":");
+  };
+  test("on every kind of figure, at random sets of them", () => {
+    for (let n = 0; n < 3000; n++) {
+      const tokens = Array.from({ length: random(10) }, figure).filter(
+        (t) => t.split(":").length > 2 || !/^(fig|other|):/.test(t),
+      );
+      const unknown = figureMatcher(tokens);
+      for (let m = 0; m < 30; m++) {
+        const want = figure();
+        if (want.split(":").length < 3 && /^(fig|other|):/.test(want)) continue;
+        expect(unknown(want)).toBe(tokens.some((token) => sameFigure(want, token)));
+      }
+    }
+  });
+});
+
+describe("refusalLookup is the scans over the refusals", () => {
+  test("as the list grows, at every pointer", () => {
+    for (let n = 0; n < 200; n++) {
+      const refusals: Entry[] = [];
+      const lookup = refusalLookup(refusals);
+      for (let m = 0; m < 25; m++) {
+        if (random(2) === 0)
+          refusals.push({ pointers: Array.from({ length: random(3) }, randomPointer) });
+        const p = random(2) === 0 ? randomPointer() : pick(vectorPointers);
+        expect(lookup.at(p)).toBe(refusedAt(refusals, p));
+        expect(lookup.under(p)).toBe(refusedUnder(refusals, p));
+      }
+    }
+  });
+});
+
+describe("a refused document is refused in time linear in its refusals", () => {
+  test("8,000 lines, each with a net in three decimals, in under a second", () => {
+    const payment = vectors.find((v) => v.name === "payment");
+    const document = structuredClone(payment.document) as BookkeeDocument;
+    const line = document.lines?.[0] as NonNullable<BookkeeDocument["lines"]>[number];
+    const lines = (n: number) =>
+      Array.from({ length: n }, () => ({ ...structuredClone(line), net: "10.000" }));
+    // Compiled first, on a smaller one.
+    toUbl({ ...document, lines: lines(1000) });
+    document.lines = lines(8000);
+    const start = performance.now();
+    const result = toUbl(document);
+    const took = performance.now() - start;
+    expect(result.ok).toBe(false);
+    if (result.ok) return;
+    expect(result.refusals.length).toBe(8000);
+    expect(result.refusals.map((r) => [r.rule, r.reason, r.pointers])).toEqual(
+      Array.from({ length: 8000 }, (_, i) => [
+        "aligned-ibrp-005",
+        "too_many_decimals",
+        [`/lines/${i}/net`],
+      ]),
+    );
+    expect(took).toBeLessThan(1000);
+  });
+});

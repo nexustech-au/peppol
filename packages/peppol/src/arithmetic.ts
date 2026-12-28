@@ -54,7 +54,11 @@ export function taxOfCode(
 ): ResolvedTax | undefined {
   if (id === undefined || !Array.isArray(codes)) return undefined;
   const found = codes.find((c) => typeof c === "object" && c !== null && c.id === id);
-  if (found === undefined) return undefined;
+  return found === undefined ? undefined : resolvedTax(found);
+}
+
+/** The tax a `tax_codes` entry gives. */
+export function resolvedTax(found: TaxCode): ResolvedTax {
   const tax: ResolvedTax = {
     category: "GST",
     rate: found.category === "other" ? "other" : found.rate,
