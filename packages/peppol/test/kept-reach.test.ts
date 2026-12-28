@@ -7,7 +7,7 @@
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import type { BookkeeDocument } from "../src/document";
-import { type CoveredRule, keptUnchecked, reachingRules } from "../src/kept-fragments";
+import { type CoveredRule, keptRules, keptUnchecked, reachingRules } from "../src/kept-fragments";
 import { toUbl } from "../src/to-ubl";
 import { parseXml } from "../src/xml/parse";
 import { bestMs, growth, toJson, VECTORS } from "./helpers";
@@ -169,6 +169,13 @@ describe("kept fragments: reads through any descendants", () => {
     const long: CoveredRule = { ...rule("long", ["cbc:ID"]), context: [Array(31).fill("*")] };
     expect(() => reachingRules([long], kept, TARGET)).toThrow(RangeError);
   });
+
+  test("every rule's context pattern fits within 30 steps: one no rule reaches is matched by them all", () => {
+    // A fragment no rule reaches has every context pattern of every rule at
+    // the target matched against it, so none of them can be a RangeError.
+    for (const target of ["pint-aunz@1.1.3", "pint-aunz@1.1.4"] as const)
+      expect(keptRules({ path: "/Invoice/x[1]", xml: "<x/>" }, target)).toEqual([]);
+  });
 });
 
 describe("kept fragments: the rules' reach in time that grows with the input", () => {
@@ -184,10 +191,18 @@ describe("kept fragments: the rules' reach in time that grows with the input", (
     expect(result.ok && result.report.warnings.map((w) => w.code)).toEqual([
       "W_UNMAPPED_NOT_PLACED",
     ]);
-    // Matching each pattern up every node's ancestors took 64 times: 0.27 s, then 17 s.
-    expect(
-      growth((n) => toUbl(deep.get(n) as BookkeeDocument, { target: TARGET }), 100),
-    ).toBeLessThan(32);
+    const write = (n: number) => toUbl(deep.get(n) as BookkeeDocument, { target: TARGET });
+    // A limit at the large size, about 15 times the 1.3 ms it takes, fails a
+    // slowdown that grows linearly but costs many times more; first, so the
+    // matching before (17 s here) fails it without the slower ratio's runs.
+    expect(bestMs(() => write(800))).toBeLessThan(20);
+    // Four writes a run, so the small size takes a few ms, well above the
+    // timer's noise. Matching each pattern up every node's ancestors took
+    // 64 times: 0.27 s, then 17 s.
+    const fourTimes = (n: number) => {
+      for (let k = 0; k < 4; k++) write(n);
+    };
+    expect(growth(fourTimes, 100)).toBeLessThan(32);
   }, 120_000);
 
   test("a received element of 16,000 children is read in time near its parse, and eight times 2,000 in under 32 times", () => {
