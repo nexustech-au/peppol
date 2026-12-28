@@ -140,16 +140,22 @@ export function validatorFailures(
  * smaller time is floored at a millisecond, so timer noise can't inflate it.
  */
 export function growth(run: (n: number) => unknown, n: number, factor = 8): number {
-  const best = (size: number) => {
-    let least = Number.POSITIVE_INFINITY;
-    for (let i = 0; i < 3; i++) {
-      const start = performance.now();
-      run(size);
-      least = Math.min(least, performance.now() - start);
-    }
-    return least;
-  };
   run(n);
-  const small = best(n);
-  return best(n * factor) / Math.max(small, 1);
+  const small = bestMs(() => run(n));
+  return bestMs(() => run(n * factor)) / Math.max(small, 1);
+}
+
+/**
+ * The best of three runs, in milliseconds. Beside a growth check, a limit on
+ * this at the large size, well above what it takes, fails a slowdown that
+ * grows linearly but costs many times more, which a ratio can't see.
+ */
+export function bestMs(run: () => unknown): number {
+  let least = Number.POSITIVE_INFINITY;
+  for (let i = 0; i < 3; i++) {
+    const start = performance.now();
+    run();
+    least = Math.min(least, performance.now() - start);
+  }
+  return least;
 }

@@ -9,7 +9,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import type { BookkeeDocument } from "../src/document";
 import { figureMatcher, pointerSet, refusalLookup } from "../src/refusal-index";
 import { toUbl } from "../src/to-ubl";
-import { growth, VECTORS } from "./helpers";
+import { bestMs, growth, VECTORS } from "./helpers";
 
 // --- The scans as they were --------------------------------------------------------
 const atOrUnder = (pointer: string, at: readonly string[]) =>
@@ -202,7 +202,10 @@ describe("a refused document is refused in time linear in its refusals", () => {
       ]),
     );
     // 8 times the lines: about 8 times the time, where a scan of every refusal at each would take 64.
-    expect(growth((n) => toUbl(sized.get(n) as BookkeeDocument), 1000)).toBeLessThan(24);
+    const run = (n: number) => toUbl(sized.get(n) as BookkeeDocument);
+    expect(growth(run, 1000)).toBeLessThan(24);
+    // And 8,000 in about 0.16 s: held under 2.5 s.
+    expect(bestMs(() => run(8000))).toBeLessThan(2500);
   }, 60_000);
 
   test("8,000 bad tax codes, each used by a line, in time linear in the codes", () => {
@@ -258,10 +261,13 @@ describe("a refused document is refused in time linear in its refusals", () => {
       expect(refusals.slice(0, 8000), what).toEqual(
         Array.from({ length: 8000 }, (_, i) => refusal(i)),
       );
+      const run = (n: number) => toUbl(sized.get(n) as BookkeeDocument);
+      expect(growth(run, 1000), what).toBeLessThan(24);
+      // And 8,000 in under 0.1 s: held under 1.5 s.
       expect(
-        growth((n) => toUbl(sized.get(n) as BookkeeDocument), 1000),
+        bestMs(() => run(8000)),
         what,
-      ).toBeLessThan(24);
+      ).toBeLessThan(1500);
     }
   }, 60_000);
 });

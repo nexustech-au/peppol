@@ -8,7 +8,7 @@ import { BOOKKEE_VERSION, type TaxBreakdown } from "../src/document";
 import { PeppolXmlError } from "../src/errors";
 import { TARGETS } from "../src/targets";
 import { type ToUblResult, toUbl } from "../src/to-ubl";
-import { growth, HAVE_ARTEFACTS, officialExamples, toJson, VECTORS } from "./helpers";
+import { bestMs, growth, HAVE_ARTEFACTS, officialExamples, toJson, VECTORS } from "./helpers";
 
 /** The pointers of toUbl's `unmapped` refusals for a document, each refusal's list. */
 function unmappedRefusals(document: Parameters<typeof toUbl>[0]): string[][] {
@@ -436,9 +436,15 @@ describe("toJson maps the document", () => {
         `<cbc:Percent>10.${"0".repeat(zeros)}1</cbc:Percent>`,
       );
     expect(toJson(at(3)).document.tax_codes.map((c) => c.percent)).toContain("10.0001");
-    // 16 times the zeros: about 20 times the time (reading a long decimal isn't
+    // 25,000 zeros in about 3.5 ms, held under 0.1 s, first: the regex it
+    // replaced took 0.6 s, and it fails here before the long runs below.
+    expect(bestMs(() => toJson(at(25_000)))).toBeLessThan(100);
+    // 16 times the zeros: about 34 times the time (reading a long decimal isn't
     // quite linear), where the regex it replaced took about 256.
-    expect(growth((n) => toJson(at(n)), 6250, 16)).toBeLessThan(64);
+    expect(growth((n) => toJson(at(n)), 25_000, 16)).toBeLessThan(96);
+    // And 400,000 zeros in about 0.1 s: held under 1.5 s.
+    const long = at(400_000);
+    expect(bestMs(() => toJson(long))).toBeLessThan(1500);
   }, 60_000);
 
   test("a tax category's percent in another xs:decimal form is one code, in the JSON form", () => {
