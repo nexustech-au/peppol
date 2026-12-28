@@ -258,53 +258,78 @@ export function checkArithmetic(
       }
     }
     const amount = dec(row.amount);
-    // Z, E, G and O: the GST must be zero exactly (aligned-ibrp-{z,e,g,o}-09-aunz).
-    if (amount !== undefined && exact && code !== undefined) {
-      if (compare(amount, ZERO) !== 0)
+    if (amount !== undefined)
+      for (const { rule, expected, readsBase } of rowGstFailures(
+        code,
+        rowBase,
+        amount,
+        dec(rowTax?.percent),
+      ))
         fail(
-          `aligned-ibrp-${code.toLowerCase()}-09-aunz`,
-          [`${pointer}/amount`],
-          { units: 0n, scale: 2 },
+          rule,
+          readsBase ? [`${pointer}/amount`, `${pointer}/base`] : [`${pointer}/amount`],
+          expected,
           row.amount as string,
         );
-    }
-    // aligned-ibrp-051-aunz, as the validator runs it, on every row: with no
-    // rate written (O's is never written) or one that rounds to 0, the GST
-    // rounds to 0; otherwise it is within 1.00 of round(base × rate) / 100.
-    // XPath's round takes halves up, toward +∞.
-    if (amount !== undefined && rowBase !== undefined) {
-      const percent = code === "O" ? undefined : dec(rowTax?.percent);
-      const roundedRate = percent === undefined ? undefined : xpathRound(percent);
-      const expected =
-        roundedRate === undefined || roundedRate.units === 0n
-          ? undefined
-          : divide(xpathRound(multiply(abs(rowBase), percent as Decimal)), HUNDRED, 2);
-      const holds =
-        expected === undefined
-          ? xpathRound(amount).units === 0n
-          : within(abs(amount), expected, ONE);
-      if (!holds) {
-        fail(
-          "aligned-ibrp-051-aunz",
-          [`${pointer}/amount`, `${pointer}/base`],
-          expected ?? { units: 0n, scale: 2 },
-          row.amount as string,
-        );
-      }
-      // aligned-ibrp-s-09-aunz: a standard-rated row's GST within 1.00 of
-      // round(base × rate) / 100, with no exception for a rate under 0.5%.
-      if (code === "S" && percent !== undefined) {
-        const s09 = divide(xpathRound(multiply(abs(rowBase), percent)), HUNDRED, 2);
-        if (!within(abs(amount), s09, ONE))
-          fail(
-            "aligned-ibrp-s-09-aunz",
-            [`${pointer}/amount`, `${pointer}/base`],
-            s09,
-            row.amount as string,
-          );
-      }
-    }
   });
+  return failures;
+}
+
+/** A GST rule a tax breakdown row fails, with the GST it expects. */
+export interface RowGstFailure {
+  rule: string;
+  expected: Decimal;
+  /** Whether the rule reads the row's base too. */
+  readsBase: boolean;
+}
+
+/**
+ * The GST rules a tax breakdown row fails, as the validator runs them, in the
+ * order they are reported. Z, E, G and O: the GST is zero exactly
+ * (aligned-ibrp-{z,e,g,o}-09-aunz). On every row, aligned-ibrp-051-aunz: with
+ * no rate written (O's is never written) or one that rounds to 0, the GST
+ * rounds to 0; otherwise it is within 1.00 of round(|base| × rate) / 100.
+ * S with a rate, aligned-ibrp-s-09-aunz: the same, with no exception for a
+ * rate under 0.5%. Both compare the GST's absolute value, and XPath's round
+ * takes halves up, toward +∞. A code outside the five fails only the code
+ * list (aligned-ibrp-cl-01-aunz), and a base that can't be read leaves 051
+ * and s-09 untested.
+ */
+export function rowGstFailures(
+  code: string | undefined,
+  base: Decimal | undefined,
+  amount: Decimal,
+  rate: Decimal | undefined,
+): RowGstFailure[] {
+  const exact = code !== undefined && EXACT_CATEGORIES.has(code);
+  if (code !== undefined && code !== "S" && !exact) return [];
+  const failures: RowGstFailure[] = [];
+  if (exact && compare(amount, ZERO) !== 0)
+    failures.push({
+      rule: `aligned-ibrp-${code.toLowerCase()}-09-aunz`,
+      expected: { units: 0n, scale: 2 },
+      readsBase: false,
+    });
+  if (base === undefined) return failures;
+  const percent = code === "O" ? undefined : rate;
+  const roundedRate = percent === undefined ? undefined : xpathRound(percent);
+  const expected =
+    roundedRate === undefined || roundedRate.units === 0n
+      ? undefined
+      : divide(xpathRound(multiply(abs(base), percent as Decimal)), HUNDRED, 2);
+  const holds =
+    expected === undefined ? xpathRound(amount).units === 0n : within(abs(amount), expected, ONE);
+  if (!holds)
+    failures.push({
+      rule: "aligned-ibrp-051-aunz",
+      expected: expected ?? { units: 0n, scale: 2 },
+      readsBase: true,
+    });
+  if (code === "S" && percent !== undefined) {
+    const s09 = divide(xpathRound(multiply(abs(base), percent)), HUNDRED, 2);
+    if (!within(abs(amount), s09, ONE))
+      failures.push({ rule: "aligned-ibrp-s-09-aunz", expected: s09, readsBase: true });
+  }
   return failures;
 }
 

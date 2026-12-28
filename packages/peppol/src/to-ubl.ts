@@ -18,6 +18,7 @@ import {
   lineNetOf,
   type ResolvedTax,
   resolvedTax,
+  rowGstFailures,
 } from "./arithmetic";
 import { CREDIT_NOTE_TYPE_CODES, ISO3166, unitCodeFor } from "./codelists";
 import {
@@ -3430,7 +3431,7 @@ function convert(
   }
   // Whether a row's PINT rule may fire: it fired, or a figure it reads is
   // unknown. Its base: -08, against its items exactly (S within 1.00). Its
-  // GST: 051 and -09, within 1.00 of base × rate (0 for Z, E, G and O).
+  // GST: 051 and -09, tested as the arithmetic check tests them.
   const mayFire = (k: number, part: "base" | "gst", g: RateGroup) => {
     const at = mergedInto.get(k) ?? k;
     if (rowRuleFired[part].has(at)) return true;
@@ -3448,8 +3449,7 @@ function convert(
       const other = g.code === "S" && acs.length > 0 && within(base, acsOnly, ONE);
       return !(within(base, g.base, slack) || other);
     }
-    const expected = divide(multiply(base, g.rate ?? ZERO), HUNDRED, base.scale + 4);
-    return !within(amount as Decimal, g.code === "S" ? expected : ZERO, slack);
+    return rowGstFailures(g.code, base, amount as Decimal, g.rate).length > 0;
   };
   for (const { rows, part, refusal, group } of rowSums)
     if (!rows.some((k) => mayFire(k, part, group))) refusals.push(refusal);

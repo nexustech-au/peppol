@@ -478,6 +478,31 @@ describe("refusals: every reason at once, no partial output", () => {
     expect(ok(withTotals({})).xml).toContain(">197.89</cbc:PayableAmount>");
   });
 
+  test("a printed row's GST that 051 and s-09 pass is still its items' sum (ibt-117)", () => {
+    // minimal-r-line-nets-sum: two S10 lines, 180.00/18.00 and 120.00/12.00.
+    // 051 and s-09 compare the GST's absolute value with round(base × rate)
+    // / 100, within 1.00, so neither fires on a negated GST, nor on one
+    // exactly 1.00 off: the row is refused as off its items, at both targets.
+    const withRow = (net: string, base: string, amount: string, totals: Totals) =>
+      doc("minimal-r-line-nets-sum", (d) => {
+        (d.lines?.[0] as Line).net = net;
+        d.taxes = [{ code: "S10", base, amount }];
+        d.totals = totals;
+      });
+    const negated = withRow("180.00", "300.00", "-30.00", T("300.00", "-30.00", "270.00"));
+    const oneOff = withRow("180.04", "300.04", "29.00", T("300.04", "29.00", "329.04"));
+    const valid = withRow("180.04", "300.04", "30.00", T("300.04", "30.00", "330.04"));
+    for (const target of ["pint-aunz@1.1.3", "pint-aunz@1.1.4"] as const) {
+      for (const shape of [negated, oneOff])
+        expect(refusalsOf(refused(shape, { target }))).toEqual([
+          ["ibt-117", "arithmetic", ["/taxes/0/amount", "/lines/0", "/lines/1"]],
+        ]);
+      const written = ok(valid, { target });
+      expect(written.report.warnings).toEqual([]);
+      expect(amountOf(written, "TaxAmount")).toBe("30.00");
+    }
+  });
+
   test("a printed row is its items' sums exactly: its base (ibt-116) and its GST (ibt-117)", () => {
     // multi-rate rows: 0 S10 100.00/10.00 (line 0), 1 Z 25.00/0.00 (line 1), 2 E 40.00/0.00 (line 2).
     const withRow = (k: number, row: object, totals: object = {}) =>
