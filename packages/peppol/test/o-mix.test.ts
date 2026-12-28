@@ -385,7 +385,9 @@ describe("kept fragments are read where they are placed", () => {
   ] as Finding[];
 
   test("an O tax total on a path with no index on its last step: o-11 and o-12", () => {
-    // A subtotal kept in the output's tax total isn't a kind checked.
+    // A subtotal kept in the output's tax total isn't a kind checked; with
+    // no index it is read as at [1]: its row counts in ibr-co-14's sum, and
+    // the line's S category still has no row (s-01).
     for (const target of TARGETS)
       expect(
         refusalsAt(
@@ -395,7 +397,11 @@ describe("kept fragments are read where they are placed", () => {
           }),
           target,
         ),
-      ).toEqual(UNMAPPED);
+      ).toEqual([
+        ...UNMAPPED,
+        ["aligned-ibrp-s-01-aunz", "missing_term", ["/lines/0/tax"]],
+        ["ibr-co-14", "arithmetic", ["/totals/tax", "/taxes", "/ext/org.peppol/unmapped/0"]],
+      ]);
     expectUnchecked((twin) =>
       keep(atTen(), { path: "/Invoice/cac:TaxTotal", xml: taxTotal(twin, "0.00") }),
     );

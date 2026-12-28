@@ -241,6 +241,15 @@ describe("base quantity as {value, unit, unit_code}", () => {
     expect(
       rules(kept(at.replace("[1]$", "[2]").replace(/\[1\]$/, "[2]"), ' unitCode="EA"', "100").doc),
     ).toEqual([]);
+    // Or at none: placement reads no index in the last step, so each check
+    // runs on it as at [1].
+    const bare = at.replace(/\[1\]$/, "");
+    expect(rules(kept(bare, ' unitCode="EA"', "100").doc)).toEqual([]);
+    const wrongBare = kept(bare, ' unitCode="EA"', "100");
+    wrongBare.line.unit_price = "89.95";
+    expect(rules(wrongBare.doc)).toEqual(["aligned-ibrp-053"]);
+    expect(rules(kept(bare, ' unitCode="KGM"', "100").doc)).toEqual(["ibr-088"]);
+    expect(rules(kept(bare, ' unitCode="EA"', "0").doc)).toEqual(["ibr-087"]);
     // Two kept: the second is refused.
     const two = kept(at, ' unitCode="EA"', "100");
     two.doc.ext?.["org.peppol"]?.unmapped?.push({
@@ -856,6 +865,19 @@ describe("taxes other than GST are refused (tax_not_gst)", () => {
       expect([path, refusals(withFragment(path, xml("WET")))] as unknown[]).toEqual([path, wet]);
     }
     expect(unchecked).toBeGreaterThan(cases.length - 4);
+    // Placement reads no index in the last step: one without is read as [1].
+    // In GST it is refused just as that one is; in another scheme it is
+    // refused wherever that one is.
+    for (const { path, xml } of cases) {
+      const first = path.replace(/\[\d+\]$/, "[1]");
+      const bare = path.replace(/\[\d+\]$/, "");
+      expect([bare, refusals(withFragment(bare, xml("GST")))] as unknown[]).toEqual([
+        bare,
+        refusals(withFragment(first, xml("GST"))),
+      ]);
+      if (refusals(withFragment(first, xml("WET"))).length > 0)
+        expect([bare, refusals(withFragment(bare, xml("WET"))).length > 0]).toEqual([bare, true]);
+    }
     // A ChargeIndicator that isn't an xs:boolean fails the schema: refused under `unmapped`,
     // in GST or not, on the document, on a line, or inside a kept line.
     const unmapped = [["unmapped", "invalid_value", [F]]];

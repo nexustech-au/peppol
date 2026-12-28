@@ -1246,9 +1246,21 @@ describe.skipIf(!READY)(
             warned: fired,
           });
           // toUbl names exactly what the written document would fail.
-          const out = toUbl(toJson(xml, { target }).document, { target });
+          const document = toJson(xml, { target }).document;
+          const out = toUbl(document, { target });
           const named = out.ok ? [] : [...new Set(out.refusals.map((r) => r.rule))].sort();
           expect({ layout, target, named }).toEqual({ layout, target, named: fired });
+          // Placement reads no index in a kept path's last step: with its [1]
+          // left out, each is refused just the same.
+          const bare = structuredClone(document);
+          for (const f of bare.ext?.["org.peppol"]?.unmapped ?? [])
+            f.path = f.path.replace(/\[1\]$/, "");
+          const again = toUbl(bare, { target });
+          expect({ layout, target, refusals: again.ok ? [] : again.refusals }).toEqual({
+            layout,
+            target,
+            refusals: out.ok ? [] : out.refusals,
+          });
         }
     });
   },

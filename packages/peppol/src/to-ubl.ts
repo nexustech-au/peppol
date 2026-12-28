@@ -2078,7 +2078,7 @@ function convert(
   (peppol?.unmapped ?? []).forEach((fragment, i) => {
     if (keptRefused.has(i)) {
       // A base quantity the schema fails leaves its line's price and net unchecked too.
-      const refusedLine = keptSchemaFailed.has(i) ? basePath.exec(fragment.path) : null;
+      const refusedLine = keptSchemaFailed.has(i) ? basePath.exec(keptPath(fragment.path)) : null;
       if (refusedLine !== null) keptBaseLines.add(Number(refusedLine[1]) - 1);
       return;
     }
@@ -2091,7 +2091,7 @@ function convert(
     }
     for (const category of docAcCategories(doc, fragment.path, el, keptRoot, ownCategory))
       keptDocCategories.add(categoryIdOf(category));
-    const line = typeof fragment.path === "string" ? basePath.exec(fragment.path) : null;
+    const line = typeof fragment.path === "string" ? basePath.exec(keptPath(fragment.path)) : null;
     if (line === null || el.ns !== NS.cbc || el.local !== "BaseQuantity") return;
     const n = Number(line[1]);
     if (!inRange(n, (doc.lines ?? []).length)) return;
@@ -2616,7 +2616,7 @@ function convert(
       typeof fragment?.path !== "string" ||
       typeof fragment.xml !== "string" ||
       !new RegExp(`^/${keptRoot}/cac:TaxTotal\\[1\\]/cac:TaxSubtotal\\[\\d+\\]$`).test(
-        fragment.path,
+        keptPath(fragment.path),
       )
     )
       return [];
@@ -3312,7 +3312,7 @@ function convert(
       typeof fragment?.path !== "string" ||
       typeof fragment.xml !== "string" ||
       !new RegExp(`^/${keptRoot}/cac:TaxTotal\\[1\\]/cac:TaxSubtotal\\[\\d+\\]$`).test(
-        fragment.path,
+        keptPath(fragment.path),
       )
     )
       return [];
@@ -5061,6 +5061,18 @@ function keptAlwaysWritten(doc: IDoc, path: string, root: string): boolean {
   return ac !== null && inRange(Number(ac[1]), (doc.allowances_charges ?? []).length);
 }
 
+/**
+ * A kept element's path as placement reads it. Placement looks up the parent
+ * by its path as the output's paths are written, and appends the element there,
+ * whatever the last step says; a fragment whose last step names another
+ * element is refused (elementMismatch). So the last step names the element,
+ * with or without an index: one without is read as [1], as the kept checks
+ * read it. A kept attribute's path is as given.
+ */
+function keptPath(path: string): string {
+  return path.includes("/@") || /\[\d+\]$/.test(path) ? path : `${path}[1]`;
+}
+
 /** A category's ID as the validator reads it, outer XML whitespace aside. */
 function categoryIdOf(category: XmlElement): string {
   const [id] = childrenNamed(category, NS.cbc, "ID");
@@ -5081,9 +5093,10 @@ function docAcCategories(
   own: (index: number) => { code?: string; percent?: string } | undefined,
 ): XmlElement[] {
   if (typeof path !== "string" || el.ns !== NS.cac) return [];
+  const at = keptPath(path);
   const one = new RegExp(
     `^/${root}/cac:AllowanceCharge\\[(\\d+)\\]/cac:TaxCategory\\[\\d+\\]$`,
-  ).exec(path);
+  ).exec(at);
   if (one !== null && el.local === "TaxCategory") {
     const n = Number(one[1]);
     if (!inRange(n, (doc.allowances_charges ?? []).length)) return [];
@@ -5098,7 +5111,7 @@ function docAcCategories(
     return mine?.code === id && (id !== "S" || samePercent) ? [] : [el];
   }
   if (
-    new RegExp(`^/${root}/cac:AllowanceCharge\\[\\d+\\]$`).test(path) &&
+    new RegExp(`^/${root}/cac:AllowanceCharge\\[\\d+\\]$`).test(at) &&
     el.local === "AllowanceCharge"
   )
     return childrenNamed(el, NS.cac, "TaxCategory");
@@ -5201,11 +5214,12 @@ function keptNotGst(
         message: `The kept fragment at ${path} has tax category "${id}", which isn't one PINT A-NZ uses (S, Z, E, G or O)`,
       });
     const lineStep = `/${root}/cac:${root}Line\\[(\\d+)\\]`;
-    const lineAt = (re: string) => new RegExp(`^${lineStep}${re}$`).exec(path);
+    const placedAt = keptPath(path);
+    const lineAt = (re: string) => new RegExp(`^${lineStep}${re}$`).exec(placedAt);
     const acAt = (re: string) =>
-      new RegExp(`^/${root}/cac:AllowanceCharge\\[(\\d+)\\]${re}$`).exec(path);
+      new RegExp(`^/${root}/cac:AllowanceCharge\\[(\\d+)\\]${re}$`).exec(placedAt);
 
-    if (/\/cac:(?:Withholding)?TaxTotal\[\d+\]/.test(path)) {
+    if (/\/cac:(?:Withholding)?TaxTotal\[\d+\]/.test(placedAt)) {
       // Every scheme in it, of a subtotal's category or its own.
       const schemes: (string | null)[] = [];
       const visit = (node: XmlElement) => {
@@ -5217,7 +5231,7 @@ function keptNotGst(
       };
       visit(el);
       const row = new RegExp(`^/${root}/cac:TaxTotal\\[1\\]/cac:TaxSubtotal\\[(\\d+)\\]/`).exec(
-        path,
+        placedAt,
       );
       for (const id of new Set(schemes)) {
         if (id === "GST") continue;
