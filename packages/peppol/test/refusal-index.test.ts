@@ -172,4 +172,64 @@ describe("a refused document is refused in time linear in its refusals", () => {
     );
     expect(took).toBeLessThan(1000);
   });
+
+  test("8,000 bad tax codes, each used by a line, in under a second", () => {
+    const payment = vectors.find((v) => v.name === "payment");
+    const base = payment.document as BookkeeDocument;
+    const line = base.lines?.[0] as NonNullable<BookkeeDocument["lines"]>[number];
+    const code = (base.tax_codes ?? [])[0] as NonNullable<BookkeeDocument["tax_codes"]>[number];
+    // Each line uses its own code, C<i>, among `codes`.
+    const withCodes = (n: number, codes: object[]) => ({
+      ...structuredClone(base),
+      lines: Array.from({ length: n }, (_, i) => ({
+        ...structuredClone(line),
+        tax: { ...line.tax, code: `C${i}` },
+      })),
+      tax_codes: codes,
+    });
+    const each = (n: number, entry: (i: number) => object) =>
+      Array.from({ length: n }, (_, i) => entry(i));
+    const shapes: [string, (n: number) => object, (i: number) => [string, string, string[]]][] = [
+      [
+        "a PINT category beside GST",
+        (n) =>
+          withCodes(
+            n,
+            each(n, (i) => ({ ...code, id: `C${i}`, pint_category: "ZZ" })),
+          ),
+        (i) => ["tax_codes", "invalid_value", [`/tax_codes/${i}/pint_category`]],
+      ],
+      [
+        "each id twice",
+        (n) =>
+          withCodes(
+            n,
+            [0, 1].flatMap(() => each(n, (i) => ({ ...code, id: `C${i}` }))),
+          ),
+        (i) => ["tax_codes", "invalid_value", [`/tax_codes/${8000 + i}/id`, `/tax_codes/${i}/id`]],
+      ],
+      [
+        "no id, beside every line",
+        (n) => ({
+          ...withCodes(n, [code, ...each(n, () => ({ ...code, id: undefined }))]),
+          lines: base.lines,
+        }),
+        (i) => ["tax_codes", "missing_term", [`/tax_codes/${i + 1}/id`]],
+      ],
+    ];
+    for (const [what, make, refusal] of shapes) {
+      toUbl(make(1000) as BookkeeDocument);
+      const document = make(8000) as BookkeeDocument;
+      const start = performance.now();
+      const result = toUbl(document);
+      const took = performance.now() - start;
+      expect(result.ok).toBe(false);
+      if (result.ok) continue;
+      const refusals = result.refusals.map((r) => [r.rule, r.reason, r.pointers]);
+      expect(refusals.slice(0, 8000), what).toEqual(
+        Array.from({ length: 8000 }, (_, i) => refusal(i)),
+      );
+      expect(took, what).toBeLessThan(1000);
+    }
+  });
 });

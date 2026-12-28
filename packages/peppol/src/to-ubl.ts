@@ -1751,25 +1751,40 @@ function convert(
     const tax = usable.get(ref.code);
     return tax === undefined ? undefined : { ...tax };
   };
-  // The items and rows a code's value is read by: a bad value at
-  // /tax_codes/0/percent is at each of their percents, for the checks that
-  // read it; the whole list, or a code's id or category, is their tax.
-  const usersOf = (pointer: string): string[] => {
-    const m = /^\/tax_codes(?:\/(\d+)(?:\/([a-z_]+))?)?$/.exec(pointer);
-    if (m === null) return [pointer];
-    const field = m[2] === "percent" ? "percent" : "category";
+  // The bad values the given ones stand for: each, and the items and rows
+  // a code's value is read by. A bad value at /tax_codes/0/percent is at each
+  // of their percents, for the checks that read it; the whole list, or a
+  // code's id or category, is their tax. Called once codeOf is complete.
+  // Knock-on reads them as a set, so each code's users are added once.
+  const badValues = (pointers: readonly string[]): string[] => {
+    const byCode = new Map<number, string[]>();
+    for (const [at, k] of codeOf) {
+      const users = byCode.get(k);
+      if (users === undefined) byCode.set(k, [at]);
+      else users.push(at);
+    }
     // A code with no id that can be read may be any item's or row's.
-    const id = m[1] === undefined ? undefined : taxCodes[Number(m[1])]?.id;
-    const unread = m[1] !== undefined && (typeof id !== "string" || id.trim() === "");
-    const users =
-      m[1] === undefined || unread
-        ? [
-            ...(given.lines ?? []).map((_, i) => `/lines/${i}/tax`),
-            ...(given.allowances_charges ?? []).map((_, i) => `/allowances_charges/${i}/tax`),
-            ...(given.taxes ?? []).map((_, k) => `/taxes/${k}`),
-          ]
-        : [...codeOf].filter(([, k]) => k === Number(m[1])).map(([at]) => at);
-    return [pointer, ...users.map((at) => `${at}/${field}`)];
+    const everyUser = [
+      ...(given.lines ?? []).map((_, i) => `/lines/${i}/tax`),
+      ...(given.allowances_charges ?? []).map((_, i) => `/allowances_charges/${i}/tax`),
+      ...(given.taxes ?? []).map((_, k) => `/taxes/${k}`),
+    ];
+    const added = new Set<string>();
+    const out: string[] = [];
+    for (const pointer of pointers) {
+      out.push(pointer);
+      const m = /^\/tax_codes(?:\/(\d+)(?:\/([a-z_]+))?)?$/.exec(pointer);
+      if (m === null) continue;
+      const field = m[2] === "percent" ? "percent" : "category";
+      const id = m[1] === undefined ? undefined : taxCodes[Number(m[1])]?.id;
+      const every = m[1] === undefined || typeof id !== "string" || id.trim() === "";
+      const key = `${every ? "*" : m[1]} ${field}`;
+      if (added.has(key)) continue;
+      added.add(key);
+      for (const at of every ? everyUser : (byCode.get(Number(m[1])) ?? []))
+        out.push(`${at}/${field}`);
+    }
+    return out;
   };
   // An item's or row's category, rate or percent, as given: its code's.
   const external = (pointer: string): string => {
@@ -4291,7 +4306,7 @@ function convert(
   if (!secondPass) {
     const sources = refusals.filter(isSource);
     if (sources.length > 0) {
-      const follows = knockOn(doc, sources.flatMap((r) => r.pointers).flatMap(usersOf));
+      const follows = knockOn(doc, badValues(sources.flatMap((r) => r.pointers)));
       let kept = 0;
       for (const r of refusals) if (isSource(r) || !follows(r)) refusals[kept++] = r;
       refusals.length = kept;
