@@ -504,7 +504,7 @@ try {
 }
 ```
 
-Pass `maxBytes`, `maxDepth` or `maxElements` to `toJson` to change the limits. Every value `toUbl` writes is escaped. A value with a character XML can't hold is refused.
+Pass `maxBytes`, `maxDepth` or `maxElements` to `toJson` (or `parseXml`) to change the limits. Each is a positive whole number (a safe integer); one left out keeps its default. Any other value, such as `0`, `-1`, `1.5`, `NaN`, `"100"`, `null`, `1n` or an object, is a `RangeError`: a limit is never switched off. Every value `toUbl` writes is escaped. A value with a character XML can't hold is refused.
 
 ## Line net test vectors
 

@@ -13,9 +13,14 @@
  * browsers and Workers.
  */
 import { PeppolXmlError } from "../errors";
+import { shown } from "../shown";
 import { NS, type XmlAttribute, type XmlElement } from "./tree";
 
-/** Limits for {@link parseXml}. */
+/**
+ * Limits for {@link parseXml}. Each is a positive safe integer; one left out
+ * keeps its default. Any other value, of any type, is a `RangeError`, never
+ * read as no limit.
+ */
 export interface XmlLimits {
   /** Largest input accepted, in bytes (UTF-8). Default 10 MiB. Over it: `XML_TOO_LARGE`. */
   maxBytes?: number;
@@ -170,15 +175,25 @@ function refuseNonUtf8Declaration(text: string): void {
   }
 }
 
+/** A limit given, as a positive safe integer, else its default; anything else throws. */
+function limitOf(limits: XmlLimits, key: keyof XmlLimits): number {
+  const value: unknown = limits[key];
+  if (value === undefined) return DEFAULT_XML_LIMITS[key];
+  if (typeof value !== "number" || !Number.isSafeInteger(value) || value < 1)
+    throw new RangeError(`${key} must be a positive whole number, not ${shown(value)}`);
+  return value;
+}
+
 /**
  * Parse an XML document into a namespace-resolved tree and return the root
  * element. Throws {@link PeppolXmlError} when it is not well-formed, has a
- * DOCTYPE, or breaks a limit.
+ * DOCTYPE, or breaks a limit, and a `RangeError` for a
+ * limit that isn't a positive safe integer.
  */
 export function parseXml(input: string | Uint8Array, limits: XmlLimits = {}): XmlElement {
-  const maxBytes = limits.maxBytes ?? DEFAULT_XML_LIMITS.maxBytes;
-  const maxDepth = limits.maxDepth ?? DEFAULT_XML_LIMITS.maxDepth;
-  const maxElements = limits.maxElements ?? DEFAULT_XML_LIMITS.maxElements;
+  const maxBytes = limitOf(limits, "maxBytes");
+  const maxDepth = limitOf(limits, "maxDepth");
+  const maxElements = limitOf(limits, "maxElements");
   const xml = decodeInput(input, maxBytes).replace(/\r\n?/g, "\n");
   if (hasForbiddenChar(xml)) fail("XML contains a character XML does not allow");
 

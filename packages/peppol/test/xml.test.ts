@@ -261,3 +261,37 @@ describe("xmlTrim", () => {
     expect(performance.now() - start).toBeLessThan(1000);
   });
 });
+
+describe("a limit that isn't a positive safe integer is a RangeError, never no limit", () => {
+  const XML = "<a><b/></a>";
+  test("each bad value, for each limit, in parseXml and toJson", () => {
+    const bad: unknown[] = [
+      0,
+      -1,
+      1.5,
+      Number.NaN,
+      Number.POSITIVE_INFINITY,
+      Number.MAX_SAFE_INTEGER + 1,
+      "100",
+      "",
+      null,
+      true,
+      1n,
+      {},
+      [],
+      { toString: 1, valueOf: 1 },
+      { valueOf: () => 100 },
+    ];
+    for (const key of ["maxBytes", "maxDepth", "maxElements"] as const)
+      for (const value of bad) {
+        expect(() => parseXml(XML, { [key]: value } as never)).toThrow(RangeError);
+        expect(() => toJson(XML, { [key]: value } as never)).toThrow(RangeError);
+      }
+  });
+
+  test("a limit left out keeps its default, and a positive safe integer is used", () => {
+    expect(parseXml(XML, { maxBytes: undefined }).local).toBe("a");
+    expect(parseXml(XML, { maxDepth: 2, maxElements: 2, maxBytes: XML.length }).local).toBe("a");
+    expect(() => parseXml(XML, { maxDepth: 1 })).toThrow("XML is nested deeper than 1");
+  });
+});

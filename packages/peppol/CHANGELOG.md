@@ -6,6 +6,7 @@ Changes since 0.2.1.
 
 ### Breaking changes
 
+- **An XML limit is a positive whole number.** `maxBytes`, `maxDepth` and `maxElements`, for `toJson` and `parseXml`, are each a positive safe integer, or left out for the default. Any other value is a `RangeError`. Before, a value that wasn't a number (an object, a string, `NaN`, `null`) switched that limit off, `1n` was read as 1, and an object with no usable `valueOf` or `toString` threw a `TypeError`.
 - **Endpoint and barcode schemes are codes.** A party's `endpoint.scheme` is an EAS code and a line's `barcode.scheme` an ISO 6523 ICD code, as given: a scheme name such as `AU:ABN`, `NZ:NZBN` or `GTIN` is no longer mapped to one there. A name at an endpoint is refused under `ibr-cl-25`, and at a barcode under `ibr-cl-21`. Party identifiers and tax ids keep their scheme names.
 - **Optional where the contract has them so.** A tracking entry's `category` and `option`, and an attachment's `role` and `media_type`, may be left out; `role` is any string. `references.others` holds objects of any shape, as it is not written.
 - **A document id is required.** `toUbl` refuses a document with no `id`, a blank one, or one that isn't a UUIDv7, under `bookkee` at `/id`. `toJson` still invents none: it writes the `options.id` given, and throws a `RangeError` for one that isn't a UUIDv7. `isUuidv7` is exported.
