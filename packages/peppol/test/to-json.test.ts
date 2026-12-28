@@ -1459,6 +1459,67 @@ describe("toJson: base quantity and line nets", () => {
   });
 });
 
+describe("toJson: a line or tax row with nothing read is kept, empty", () => {
+  /** The payment invoice with a line put first, before its own. */
+  const withLine = (line: string) => edit(INVOICE, "<cac:InvoiceLine>", `${line}<cac:InvoiceLine>`);
+  const kept = (xml: string) => {
+    const { document, report } = toJson(xml);
+    return {
+      lines: document.lines as unknown[] | undefined,
+      warned: report.warnings.map((w) => [w.code, w.pointer]),
+      paths: document.ext?.["org.peppol"]?.unmapped?.map((u) => u.path),
+      refused: toUbl(document).ok === false,
+    };
+  };
+  const second = toJson(INVOICE).document.lines?.[0];
+
+  for (const [what, line] of [
+    ["an empty line", "<cac:InvoiceLine/>"],
+    ["a line holding only a note", "<cac:InvoiceLine><cbc:Note>n</cbc:Note></cac:InvoiceLine>"],
+    ["a line holding only an empty id", "<cac:InvoiceLine><cbc:ID></cbc:ID></cac:InvoiceLine>"],
+    [
+      "a line holding only a foreign element",
+      '<cac:InvoiceLine><x:Y xmlns:x="urn:x">1</x:Y></cac:InvoiceLine>',
+    ],
+  ] as const) {
+    test(`${what} is an empty line, kept whole as received, and every line after it keeps its place`, () => {
+      expect(kept(withLine(line))).toEqual({
+        lines: [{}, second],
+        warned: [["W_UNMAPPED_REFUSED", "/ext/org.peppol/unmapped/0"]],
+        paths: ["/Invoice/cac:InvoiceLine[1]"],
+        refused: true,
+      });
+    });
+  }
+
+  test("a line whose every element is in another namespace than UBL's is read as an empty line", () => {
+    const xml = edit(
+      INVOICE,
+      'xmlns:cbc="urn:oasis:names:specification:ubl:schema:xsd:CommonBasicComponents-2"',
+      'xmlns:cbc="urn:x:cbc"',
+    );
+    const result = kept(xml);
+    expect(result.lines).toEqual([{}]);
+    expect(result.warned).toContainEqual(["W_TAX_CATEGORY", "/lines/0/tax"]);
+    expect(result.refused).toBe(true);
+  });
+
+  test("a GST tax row with nothing read is kept as an empty row, and the rows after it keep theirs", () => {
+    const xml = edit(
+      INVOICE,
+      "<cac:TaxSubtotal>",
+      "<cac:TaxSubtotal><cac:TaxCategory><cac:TaxScheme><cbc:ID>GST</cbc:ID></cac:TaxScheme></cac:TaxCategory></cac:TaxSubtotal><cac:TaxSubtotal>",
+    );
+    const { document, report } = toJson(xml);
+    expect(document.taxes as unknown[]).toEqual([{}, ...(toJson(INVOICE).document.taxes ?? [])]);
+    expect(report.warnings.map((w) => [w.code, w.pointer])).toContainEqual([
+      "W_TAX_CATEGORY",
+      "/taxes/0",
+    ]);
+    expect(toUbl(document).ok).toBe(false);
+  });
+});
+
 describe("toJson: lines carry the item", () => {
   test("name, description, sku, buyer item id, barcode and origin country are on the line", () => {
     const { document, report } = toJson(ubl("lines-and-items"));

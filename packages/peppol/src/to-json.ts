@@ -518,7 +518,9 @@ export function toJson(xml: string | Uint8Array, options: ToJsonOptions = {}): T
         `/lines/${index}/tax`,
         "aligned-ibrp-059",
       );
-    return tidy<Line>({
+    // A line with nothing read is kept as an empty line, never dropped: toUbl refuses
+    // what it lacks, and every pointer after it stays its own.
+    return (tidy<Line>({
       id: r.get(el, cbc("ID")),
       name: r.get(item, cbc("Name")) as string,
       description: r.get(item, cbc("Description")),
@@ -561,7 +563,7 @@ export function toJson(xml: string | Uint8Array, options: ToJsonOptions = {}): T
       ) as ItemTax,
       net: money(el, cbc("LineExtensionAmount")),
       period: periodOf(r, r.one(el, cac("InvoicePeriod"))),
-    }) as Line;
+    }) ?? {}) as Line;
   });
 
   // The document allowances' and charges' kept categories that count them in another row.
@@ -670,7 +672,9 @@ export function toJson(xml: string | Uint8Array, options: ToJsonOptions = {}): T
       if (raw !== undefined) itemCategories.add(raw.category);
       const base = money(st, cbc("TaxableAmount"));
       const amount = money(st, cbc("TaxAmount"));
-      return tidy({ code: itemTaxOf(codes, raw, true)?.code, base, amount }) as TaxBreakdown;
+      // As a line: a row with nothing read is kept, empty.
+      return (tidy({ code: itemTaxOf(codes, raw, true)?.code, base, amount }) ??
+        {}) as TaxBreakdown;
     });
 
   const lmt = r.one(root, cac("LegalMonetaryTotal"));

@@ -160,6 +160,7 @@ Each of these was refused by 0.2.1:
 ### `toJson`
 
 - **An unknown `target` throws a `RangeError`**, as `toUbl` does, instead of being echoed in the report.
+- **A line or GST tax row with nothing it reads is kept, empty** (`{}`), where it threw a `TypeError`: a `<cac:InvoiceLine/>`, a line holding only a note, an empty id or a foreign element, or a GST row with no category, amount or base. Each line and row after it keeps its index, so its pointers do too. The empty line is also kept whole as received and warned of (`W_UNMAPPED_REFUSED`), and `toUbl` refuses the document for what the line or row lacks.
 - `W_ARITH_TOTAL` warnings come from the same arithmetic checks as `toUbl`, so they name the rules the validator fires:
   - Z, E, G and O rows are checked by category (`-08`);
   - `aligned-ibrp-s-08-aunz` fires for a row whose rate no item uses, and passes a row within 1.00 of its rate's document charges less allowances, as PINT's credit-note branch of the rule does;
