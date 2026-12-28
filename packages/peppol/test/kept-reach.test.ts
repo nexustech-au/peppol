@@ -1,11 +1,13 @@
 /**
- * Kept fragments: the rules' reach is read in time that grows with the
- * fragment and its path, not faster.
+ * Kept fragments: a tax scheme other than GST spares a fragment the
+ * unchecked-rule refusal only where toUbl refuses it for that scheme, and
+ * the rules' reach is read in time that grows with the fragment and its
+ * path, not faster.
  */
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import type { BookkeeDocument } from "../src/document";
-import { type CoveredRule, reachingRules } from "../src/kept-fragments";
+import { type CoveredRule, keptUnchecked, reachingRules } from "../src/kept-fragments";
 import { toUbl } from "../src/to-ubl";
 import { parseXml } from "../src/xml/parse";
 import { bestMs, growth, toJson, VECTORS } from "./helpers";
@@ -24,6 +26,8 @@ const withKept = (unmapped: { path: string; xml: string }[]): BookkeeDocument =>
 });
 
 const scheme = (id: string) => `<cac:TaxScheme><cbc:ID>${id}</cbc:ID></cac:TaxScheme>`;
+const party = (id: string) =>
+  `<cac:PartyName><cbc:Name>Party</cbc:Name></cac:PartyName><cac:PartyTaxScheme><cbc:CompanyID>X1</cbc:CompanyID>${scheme(id)}</cac:PartyTaxScheme>`;
 const category = (id: string) => `<cbc:ID>S</cbc:ID><cbc:Percent>10</cbc:Percent>${scheme(id)}`;
 /** A whole third line of 5000.00, in the item category's scheme, with anything more after its net. */
 const line = (id: string, more = "") =>
@@ -31,6 +35,111 @@ const line = (id: string, more = "") =>
     "cac:InvoiceLine",
     `<cbc:ID>3</cbc:ID><cbc:InvoicedQuantity unitCode="EA">1</cbc:InvoicedQuantity><cbc:LineExtensionAmount currencyID="AUD">5000.00</cbc:LineExtensionAmount>${more}<cac:Item><cbc:Name>Kept</cbc:Name><cac:ClassifiedTaxCategory>${category(id)}</cac:ClassifiedTaxCategory></cac:Item><cac:Price><cbc:PriceAmount currencyID="AUD">5000.00</cbc:PriceAmount></cac:Price>`,
   );
+
+describe("kept fragments: a tax scheme other than GST", () => {
+  test("a party's VAT scheme inside a whole line kept leaves its rules checked: refused, not written unchecked", () => {
+    const hidden = line("GST", `<cac:OriginatorParty>${party("VAT")}</cac:OriginatorParty>`);
+    const result = toUbl(withKept([{ path: "/Invoice/cac:InvoiceLine[3]", xml: hidden }]), {
+      target: TARGET,
+    });
+    expect(result.ok).toBe(false);
+    if (result.ok) return;
+    expect(result.refusals.map((r) => [r.rule, r.pointers])).toEqual([
+      ["unmapped", ["/ext/org.peppol/unmapped/0"]],
+    ]);
+    expect(result.refusals[0]?.message).toContain("ibr-co-10");
+  });
+
+  test("a party's VAT scheme anywhere toUbl doesn't refuse it leaves the same rules unchecked as GST would", () => {
+    for (const [path, xml] of [
+      [
+        "/Invoice/cac:InvoiceLine[3]",
+        line("GST", `<cac:OriginatorParty>${party("VAT")}</cac:OriginatorParty>`),
+      ],
+      [
+        "/Invoice/cac:Delivery[1]",
+        el(
+          "cac:Delivery",
+          `<cbc:ActualDeliveryDate>2026-01-01</cbc:ActualDeliveryDate><cac:DeliveryParty>${party("VAT")}</cac:DeliveryParty>`,
+        ),
+      ],
+      [
+        "/Invoice/cac:BillingReference[1]",
+        el(
+          "cac:BillingReference",
+          `<cac:InvoiceDocumentReference><cbc:ID>INV-1</cbc:ID><cac:IssuerParty>${party("VAT")}</cac:IssuerParty></cac:InvoiceDocumentReference>`,
+        ),
+      ],
+      [
+        "/Invoice/cac:PaymentMeans[1]",
+        el(
+          "cac:PaymentMeans",
+          `<cbc:PaymentMeansCode>1</cbc:PaymentMeansCode><cac:PaymentMandate><cac:PayerParty>${party("VAT")}</cac:PayerParty></cac:PaymentMandate>`,
+        ),
+      ],
+    ] as const) {
+      const asGst = { path, xml: xml.replaceAll(scheme("VAT"), scheme("GST")) };
+      const unchecked = keptUnchecked({ path, xml }, TARGET);
+      expect(unchecked.length).toBeGreaterThan(0);
+      expect(unchecked).toEqual(keptUnchecked(asGst, TARGET));
+      const result = toUbl(withKept([{ path, xml }]), { target: TARGET });
+      expect(result.ok ? [] : result.refusals.map((r) => r.rule)).toEqual(["unmapped"]);
+    }
+  });
+
+  test("where toUbl refuses the scheme, the fragment is refused for it alone", () => {
+    for (const [path, xml, rule] of [
+      ["/Invoice/cac:InvoiceLine[3]", line("VAT"), "aligned-ibrp-050-aunz"],
+      [
+        "/Invoice/cac:InvoiceLine[1]/cac:Item[1]/cac:ClassifiedTaxCategory[1]/cac:TaxScheme[2]",
+        el("cac:TaxScheme", "<cbc:ID>VAT</cbc:ID>"),
+        "aligned-ibrp-050-aunz",
+      ],
+      [
+        "/Invoice/cac:InvoiceLine[1]/cac:Item[1]/cac:ClassifiedTaxCategory[2]",
+        el("cac:ClassifiedTaxCategory", category("VAT")),
+        "aligned-ibrp-059",
+      ],
+      [
+        "/Invoice/cac:TaxTotal[1]/cac:TaxSubtotal[3]",
+        el(
+          "cac:TaxSubtotal",
+          `<cbc:TaxableAmount currencyID="AUD">0.00</cbc:TaxableAmount><cbc:TaxAmount currencyID="AUD">0.00</cbc:TaxAmount><cac:TaxCategory>${category("VAT")}</cac:TaxCategory>`,
+        ),
+        "aligned-ibrp-047-aunz",
+      ],
+      [
+        "/Invoice/cac:AllowanceCharge[1]",
+        el(
+          "cac:AllowanceCharge",
+          `<cbc:ChargeIndicator>false</cbc:ChargeIndicator><cbc:AllowanceChargeReason>Reason</cbc:AllowanceChargeReason><cbc:Amount currencyID="AUD">1.00</cbc:Amount><cac:TaxCategory>${category("VAT")}</cac:TaxCategory>`,
+        ),
+        "aligned-ibrp-032-aunz",
+      ],
+    ] as const) {
+      expect(keptUnchecked({ path, xml }, TARGET)).toEqual([]);
+      const result = toUbl(withKept([{ path, xml }]), { target: TARGET });
+      const rules = result.ok ? [] : result.refusals.map((r) => r.rule);
+      expect(rules).toContain(rule);
+      expect(rules).not.toContain("unmapped");
+    }
+  });
+
+  test("toJson warns of a received line whose party has a VAT scheme: toUbl refuses it", () => {
+    const written = toUbl(vector.document, { target: TARGET });
+    if (!written.ok) throw new Error(JSON.stringify(written.refusals));
+    const at = written.xml.indexOf("<cac:Item>");
+    const xml = `${written.xml.slice(0, at)}<cac:OriginatorParty>${party("VAT")}</cac:OriginatorParty>${written.xml.slice(at)}`;
+    const read = toJson(xml, { target: TARGET });
+    expect(read.document.ext?.["org.peppol"]?.unmapped?.map((f) => f.path)).toEqual([
+      "/Invoice/cac:InvoiceLine[1]/cac:OriginatorParty[1]",
+    ]);
+    expect(
+      read.report.warnings.filter((w) => w.code === "W_UNMAPPED_REFUSED").map((w) => w.pointer),
+    ).toEqual(["/ext/org.peppol/unmapped/0"]);
+    expect(toUbl(read.document, { target: TARGET }).ok).toBe(false);
+  });
+});
 
 describe("kept fragments: reads through any descendants", () => {
   const rule = (id: string, read: readonly string[]): CoveredRule => ({

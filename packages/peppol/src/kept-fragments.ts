@@ -773,21 +773,72 @@ export function elementMismatch(fragment: KeptFragment): boolean {
   return stepName(el, rootNs) !== lastStep(fragment.path);
 }
 
-/** True when the subtree holds a TaxScheme whose ID isn't GST: the kept non-GST path (#15). */
+/** True for a TaxScheme whose ID, outer XML whitespace aside, is GST in any case. */
+function isGst(scheme: XmlElement): boolean {
+  const [id] = childrenNamed(scheme, NS.cbc, "ID");
+  return id !== undefined && xmlTrim(textOf(id)).toUpperCase() === "GST";
+}
+
+/** True when the subtree holds a TaxScheme whose ID isn't GST. */
 function holdsOtherScheme(el: XmlElement): boolean {
-  if (el.ns === NS.cac && el.local === "TaxScheme") {
-    const [id] = childrenNamed(el, NS.cbc, "ID");
-    if (id === undefined || xmlTrim(textOf(id)).toUpperCase() !== "GST") return true;
-  }
+  if (el.ns === NS.cac && el.local === "TaxScheme" && !isGst(el)) return true;
   return el.children.some((c) => c.kind === "element" && holdsOtherScheme(c));
+}
+
+/** The TaxSchemes in a subtree, not looking inside one. */
+function schemesIn(el: XmlElement): XmlElement[] {
+  if (el.ns === NS.cac && el.local === "TaxScheme") return [el];
+  return el.children.flatMap((c) => (c.kind === "element" ? schemesIn(c) : []));
+}
+
+/**
+ * True where toUbl refuses a kept fragment for a tax scheme that isn't GST,
+ * or a second line category, once it is written (keptNotGst in to-ubl.ts):
+ * - anything under a tax total or withholding tax total holding such a scheme;
+ * - such a scheme kept as an item's own category's, on a line, or a document
+ *   allowance's or charge's;
+ * - a second category kept on a line;
+ * - a whole line with more than one category, or one with none in GST; a
+ *   whole document allowance or charge with none in GST.
+ * Anywhere else, such as a party's tax scheme, a scheme isn't refused.
+ */
+function refusedForScheme(path: string, el: XmlElement): boolean {
+  const root = rootOf(path);
+  const isA = (local: string) => el.ns === NS.cac && el.local === local;
+  const at = (re: string) => new RegExp(`^/${root}/${re}$`).test(path);
+  const line = `cac:${root}Line\\[\\d+\\]`;
+  const ac = "cac:AllowanceCharge\\[\\d+\\]";
+  if (/\/cac:(?:Withholding)?TaxTotal\[\d+\]/.test(path)) return !schemesIn(el).every(isGst);
+  if (isA("TaxScheme"))
+    return (
+      !isGst(el) &&
+      (at(`${line}/cac:Item\\[1\\]/cac:ClassifiedTaxCategory\\[1\\]/cac:TaxScheme\\[\\d+\\]`) ||
+        at(`${ac}/cac:TaxCategory\\[1\\]/cac:TaxScheme\\[\\d+\\]`))
+    );
+  if (isA("ClassifiedTaxCategory"))
+    return at(`${line}/cac:Item\\[1\\]/cac:ClassifiedTaxCategory\\[\\d+\\]`);
+  const inGst = (category: XmlElement) => childrenNamed(category, NS.cac, "TaxScheme").some(isGst);
+  if ((isA("InvoiceLine") || isA("CreditNoteLine")) && at(line)) {
+    const categories = childrenNamed(
+      childrenNamed(el, NS.cac, "Item")[0],
+      NS.cac,
+      "ClassifiedTaxCategory",
+    );
+    return categories.length > 1 || (categories.length > 0 && !categories.some(inGst));
+  }
+  if (isA("AllowanceCharge") && at(ac)) {
+    const categories = childrenNamed(el, NS.cac, "TaxCategory");
+    return categories.length > 0 && !categories.some(inGst);
+  }
+  return false;
 }
 
 /**
  * The rules that can fail on a kept fragment at its place, at the target
  * (default {@link DEFAULT_TARGET}), that the library doesn't evaluate there: toUbl
  * refuses a fragment with any under `unmapped`, and toJson warns of it.
- * None for one holding a tax scheme other than GST, which toUbl refuses as
- * such (keptNotGst), and none for one keptRules reads no rule on (an
+ * None for one holding a tax scheme other than GST where toUbl refuses it as
+ * such (see refusedForScheme), and none for one keptRules reads no rule on (an
  * element that isn't what its path names, or one that isn't well-formed:
  * placing it says so).
  */
@@ -798,7 +849,7 @@ export function keptUnchecked(
 ): string[] {
   if (typeof fragment?.path !== "string" || typeof fragment.xml !== "string") return [];
   const el = elementOf(fragment);
-  if (el !== undefined && holdsOtherScheme(el)) return [];
+  if (el !== undefined && holdsOtherScheme(el) && refusedForScheme(fragment.path, el)) return [];
   return uncheckedRules(fragment, target, keptEvaluated(fragment.path), memo);
 }
 
