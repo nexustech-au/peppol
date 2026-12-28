@@ -9,7 +9,10 @@
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import type { BookkeeDocument } from "../src/document";
+import { categoryFailuresLeavingIn } from "../src/kept-categories";
 import { toUbl } from "../src/to-ubl";
+import { parseXml } from "../src/xml/parse";
+import { NS, type XmlElement } from "../src/xml/tree";
 import { bestMs, growth, toJson, VECTORS } from "./helpers";
 
 const out = (name: string) => readFileSync(new URL(`converter/out/${name}.xml`, VECTORS), "utf8");
@@ -21,6 +24,19 @@ const row = (percent: string) =>
   `<cac:TaxSubtotal><cbc:TaxableAmount currencyID="AUD">0.00</cbc:TaxableAmount><cbc:TaxAmount currencyID="AUD">0.00</cbc:TaxAmount><cac:TaxCategory><cbc:ID>S</cbc:ID><cbc:Percent>${percent}</cbc:Percent><cac:TaxScheme><cbc:ID>GST</cbc:ID></cac:TaxScheme></cac:TaxCategory></cac:TaxSubtotal>`;
 const beforeTotals = (xml: string, more: string) =>
   xml.replace("<cac:LegalMonetaryTotal>", `${more}<cac:LegalMonetaryTotal>`);
+
+const elementsOf = (el: XmlElement): XmlElement[] =>
+  el.children.flatMap((c) => (c.kind === "element" ? [c, ...elementsOf(c)] : []));
+/** The allowances and charges in prices. */
+const priceDiscounts = (root: XmlElement) =>
+  elementsOf(root)
+    .filter((p) => p.ns === NS.cac && p.local === "Price")
+    .flatMap((p) =>
+      p.children.filter(
+        (c): c is XmlElement =>
+          c.kind === "element" && c.ns === NS.cac && c.local === "AllowanceCharge",
+      ),
+    );
 
 /** The document toJson reads from each size, read once, for toUbl to be timed alone. */
 const readAt = (sizes: readonly number[], make: (n: number) => string) =>
@@ -110,23 +126,44 @@ describe("a received document is read and written in time linear in its size", (
     expect(bestMs(() => run(2000))).toBeLessThan(3000);
   }, 120_000);
 
-  test("kept price discounts that fail a category rule: each read alone without the document read again", () => {
-    const discount =
-      '<cac:AllowanceCharge><cbc:ChargeIndicator>false</cbc:ChargeIndicator><cbc:Amount currencyID="AUD">0.00</cbc:Amount><cac:TaxCategory><cbc:ID>S</cbc:ID><cbc:Percent>0</cbc:Percent><cac:TaxScheme><cbc:ID>GST</cbc:ID></cac:TaxScheme></cac:TaxCategory></cac:AllowanceCharge>';
-    const docs = readAt([1000, 16_000], (n) =>
-      MULTI.replace(/<\/cbc:PriceAmount>/, (m) => `${m}${times(n, discount)}`),
-    );
-    const run = (n: number) => toUbl(docs.get(n) as BookkeeDocument);
-    const refused = run(1000);
+  const discount =
+    '<cac:AllowanceCharge><cbc:ChargeIndicator>false</cbc:ChargeIndicator><cbc:Amount currencyID="AUD">0.00</cbc:Amount><cac:TaxCategory><cbc:ID>S</cbc:ID><cbc:Percent>0</cbc:Percent><cac:TaxScheme><cbc:ID>GST</cbc:ID></cac:TaxScheme></cac:TaxCategory></cac:AllowanceCharge>';
+  const discounts = (n: number) =>
+    MULTI.replace(/<\/cbc:PriceAmount>/, (m) => `${m}${times(n, discount)}`);
+
+  test("kept price discounts that fail a category rule: read and written back in linear time", () => {
+    const xml = new Map([3500, 28_000].map((n) => [n, discounts(n)]));
+    expect((xml.get(28_000) as string).length).toBeLessThan(10 * 1024 * 1024);
+    const run = (n: number) => toUbl(toJson(xml.get(n) as string).document as BookkeeDocument);
+    const refused = run(3500);
     expect(refused.ok ? [] : refused.refusals.map((r) => r.rule)).toContain(
       "aligned-ibrp-s-06-aunz",
     );
-    // 16 times the discounts: about 18 times the time; reading the document
-    // again for each, about 60.
-    expect(growth(run, 1000, 16)).toBeLessThan(36);
-    // 16,000 in about 2 s: held under 20 s.
-    expect(bestMs(() => run(16_000))).toBeLessThan(20_000);
-  }, 180_000);
+    // 8 times the discounts: about 8 times the time; with a copy of the
+    // others made for each, about 11.
+    expect(growth(run, 3500)).toBeLessThan(24);
+    // 28,000 in about 4 s: held under 15 s.
+    expect(bestMs(() => run(28_000))).toBeLessThan(15_000);
+  }, 300_000);
+
+  test("kept price discounts: each read alone with the others left out, not a copy of them made for each", () => {
+    // The reading itself, apart from the rest of the conversion it is within.
+    const read = (n: number) => {
+      const root = parseXml(discounts(n));
+      return { root, kept: priceDiscounts(root) };
+    };
+    const at = new Map([3500, 28_000].map((n) => [n, read(n)]));
+    expect(at.get(28_000)?.kept).toHaveLength(28_000);
+    const run = (n: number) => {
+      const { root, kept } = at.get(n) as ReturnType<typeof read>;
+      const leavingIn = categoryFailuresLeavingIn(root, kept);
+      for (const el of kept) leavingIn(el);
+    };
+    // 8 times the discounts: about 8 times the time; a copy for each, about 50.
+    expect(growth(run, 3500)).toBeLessThan(16);
+    // 28,000 in about 0.15 s: held under 1.5 s, where a copy for each took 1.9 s.
+    expect(bestMs(() => run(28_000))).toBeLessThan(1500);
+  }, 120_000);
 
   test("a kept payee's legal registrations: the fragment's read once, not once for each", () => {
     const docs = readAt([1000, 16_000], (n) =>

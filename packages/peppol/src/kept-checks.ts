@@ -419,8 +419,7 @@ export function keptChecks(
       for (const p of categoryKept) {
         let rules = [...leavingIn(p.el)].filter((r) => added.includes(r));
         if (rules.filter((r) => !found.has(r)).length > 1) {
-          const others = new Set(all);
-          others.delete(p.el);
+          const others = { has: (x: XmlElement) => x !== p.el && all.has(x) };
           rules = [...categoryFailures(root, others)].filter((r) => added.includes(r));
         }
         for (const r of rules) {

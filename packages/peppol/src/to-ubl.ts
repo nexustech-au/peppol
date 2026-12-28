@@ -1718,7 +1718,7 @@ function convert(
       );
       ok = false;
     }
-    // The first entry with its id, as taxOfCode finds it.
+    // The first entry with its id, as taxCodeLookup (arithmetic.ts) finds it.
     if (ok) usable.set(c.id, { ...resolvedTax(c), id: c.id });
   });
   // Where each item's and row's tax is: its code's index, for the pointers.

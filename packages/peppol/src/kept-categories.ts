@@ -29,7 +29,8 @@ import { decimalKey } from "./arithmetic";
 import { add, compare, type Decimal, parseDecimal, subtract, sum, ZERO } from "./decimal";
 import { NS, textOf, type XmlElement, xmlTrim } from "./xml/tree";
 
-type Skip = ReadonlySet<XmlElement>;
+/** The elements left out: a set, or anything else that answers for one. */
+type Skip = { has(el: XmlElement): boolean };
 
 const CODES = ["E", "G", "O", "S", "Z"] as const;
 const ONE: Decimal = { units: 1n, scale: 0 };
@@ -356,8 +357,8 @@ export function categoryFailuresLeavingIn(
     if (!all.has(el) || hidden(el)) return new Set(without);
     let ac: XmlElement | undefined = el;
     while (ac !== undefined && !isAc(ac)) ac = parents.get(ac);
-    const others = new Set(all);
-    others.delete(el);
+    // All of them but this one, without a copy of them made for each.
+    const others: Skip = { has: (x) => x !== el && all.has(x) };
     // Not in an allowance or charge: read the document again.
     if (ac === undefined) return categoryFailures(root, others);
     const read = reader(others);
