@@ -251,12 +251,32 @@ function rootOf(path: string): "Invoice" | "CreditNote" {
 
 const ROOT_NAME = { Invoice: "ubl:Invoice", CreditNote: "cn:CreditNote" } as const;
 
+/**
+ * A path split at each "/" that isn't inside a Q{…} name: one whose next
+ * brace is "}". Read once from the end, so a long path is split in one pass.
+ */
+function splitSteps(path: string): string[] {
+  const steps: string[] = [];
+  let end = path.length;
+  let closes = false;
+  for (let k = path.length - 1; k >= 0; k--) {
+    const c = path[k];
+    if (c === "}") closes = true;
+    else if (c === "{") closes = false;
+    else if (c === "/" && !closes) {
+      steps.push(path.slice(k + 1, end));
+      end = k;
+    }
+  }
+  steps.push(path.slice(0, end));
+  return steps.reverse();
+}
+
 /** A path's steps: the element names (the root as ubl:Invoice or cn:CreditNote) and indexes, and a kept attribute's name. */
 function stepsOf(path: string): { steps: { name: string; index: number }[]; attr?: string } {
   const at = path.lastIndexOf("/@");
   const elements = at === -1 ? path : path.slice(0, at);
-  const steps = elements
-    .split(/\/(?![^{]*\})/)
+  const steps = splitSteps(elements)
     .slice(1)
     .map((step, k) => {
       const m = /^(.*?)(?:\[(\d+)\])?$/.exec(step) as RegExpExecArray;
@@ -275,16 +295,12 @@ function qname(el: XmlElement, rootNs: string): string {
 }
 
 /** The known part of the document: the chain of the fragment's ancestors, and the fragment's own tree. */
-function knownTree(
-  fragment: KeptFragment,
-  el: XmlElement | undefined,
-): { root: Node; kept: Node[] } | undefined {
+function knownTree(fragment: KeptFragment, el: XmlElement | undefined): { root: Node } | undefined {
   const { steps, attr } = stepsOf(fragment.path);
   if (steps.length === 0) return undefined;
   const rootNs = rootOf(fragment.path) === "CreditNote" ? NS.creditNote : NS.invoice;
   let parent: Node | undefined;
   let root: Node | undefined;
-  const kept: Node[] = [];
   const chainLength = el === undefined ? steps.length : steps.length - 1;
   for (const [k, step] of steps.slice(0, chainLength).entries()) {
     const node: Node = {
@@ -309,7 +325,6 @@ function knownTree(
         attrs: e.attrs.filter((a) => a.ns === "").map((a) => a.local),
       };
       under?.children.push(node);
-      kept.push(node);
       const seen = new Map<string, number>();
       for (const c of e.children) {
         if (c.kind !== "element") continue;
@@ -324,138 +339,52 @@ function knownTree(
     const top = add(el, last.index, parent);
     root ??= top;
   }
-  return root === undefined ? undefined : { root, kept };
+  return root === undefined ? undefined : { root };
 }
 
-function ancestors(node: Node): Node[] {
-  const out: Node[] = [];
-  for (let n = node.parent; n !== undefined; n = n.parent) out.push(n);
-  return out;
+/** A name test, read once: its name, its position if it picks one, and its tests of the name or of where it is. */
+interface NameTest {
+  name: string;
+  index: number | undefined;
+  filters: readonly { not: boolean; kind: string; value: string }[];
 }
 
-function descendantsOrSelf(node: Node, out: Node[] = []): Node[] {
-  out.push(node);
-  for (const c of node.children) descendantsOrSelf(c, out);
-  return out;
-}
+const NAME_TESTS = new Map<string, NameTest>();
 
 /**
- * True when a name test holds for a node: "cac:Party", "*", "cac:TaxTotal[1]",
- * or one with tests of the name itself, "*{ends=Amount,!ends=PriceAmount,ns=cbc}",
+ * A name test as nameHolds reads it: "cac:Party", "*", "cac:TaxTotal[1]", or
+ * one with tests of the name itself, "*{ends=Amount,!ends=PriceAmount,ns=cbc}",
  * its parent ("{!under=cac:Price}") or any ancestor ("{!within=cac:X}").
  */
-function nameHolds(test: string, node: Node): boolean {
+function nameTest(test: string): NameTest {
+  const known = NAME_TESTS.get(test);
+  if (known !== undefined) return known;
   const m = /^(.*?)(?:\{([^}]*)\})?(?:\[(\d+)\])?$/.exec(test) as RegExpExecArray;
-  const name = m[1] as string;
-  if (m[3] !== undefined && Number(m[3]) !== node.index) return false;
-  if (name !== "*" && name !== node.name) return false;
-  const local = node.name.slice(node.name.indexOf(":") + 1);
-  for (const filter of m[2]?.split(",") ?? []) {
-    const not = filter.startsWith("!");
-    const [kind, value] = (not ? filter.slice(1) : filter).split("=") as [string, string];
-    const holds =
-      kind === "ends"
-        ? local.endsWith(value)
-        : kind === "starts"
-          ? local.startsWith(value)
-          : kind === "inside"
-            ? isInside(node, value.split("/") as [string, string])
-            : kind === "under"
-              ? node.parent?.name === value
-              : kind === "within"
-                ? ancestors(node).some((a) => a.name === value)
-                : node.name.startsWith(`${value}:`);
-    if (holds === not) return false;
-  }
-  return true;
-}
-
-/** True when one of the node's ancestors is `outer`, with `inner` below it on the way to the node. */
-function isInside(node: Node, [outer, inner]: [string, string]): boolean {
-  const up = ancestors(node);
-  return up.some((a, k) => k > 0 && a.name === outer && up[k - 1]?.name === inner);
-}
-
-/**
- * True when a context pattern can match the node: a step is a name test or
- * "//" (any ancestors between); "/" first anchors it at the document, and
- * without it the pattern is matched anywhere. Predicates other than a
- * position aren't known here, so are taken to hold.
- */
-function patternMatches(pattern: readonly string[], node: Node): boolean {
-  const steps =
-    pattern[0] === "/" ? pattern.slice(1) : pattern[0] === "//" ? pattern : ["//", ...pattern];
-  const chain = [...ancestors(node).reverse(), node];
-  const match = (p: number, c: number): boolean => {
-    if (p === steps.length) return c === chain.length;
-    const step = steps[p] as string;
-    if (step === "//") {
-      for (let k = c; k <= chain.length; k++) if (match(p + 1, k)) return true;
-      return false;
-    }
-    if (c === chain.length) return false;
-    if (step.startsWith("@")) return false;
-    return nameHolds(step, chain[c] as Node) && match(p + 1, c + 1);
+  const parsed: NameTest = {
+    name: m[1] as string,
+    index: m[3] === undefined ? undefined : Number(m[3]),
+    filters: (m[2]?.split(",") ?? []).map((filter) => {
+      const not = filter.startsWith("!");
+      const [kind, value] = (not ? filter.slice(1) : filter).split("=") as [string, string];
+      return { not, kind, value };
+    }),
   };
-  return match(0, 0);
+  NAME_TESTS.set(test, parsed);
+  return parsed;
 }
 
-const DOCUMENT = (root: Node): Node => ({
-  name: "#document",
-  index: 1,
-  parent: undefined,
-  children: [root],
-  kept: false,
-  attrs: [],
-});
+/** A context pattern's steps: "//" first for one matched anywhere, none for one anchored at the document. */
+function patternSteps(pattern: readonly string[]): readonly string[] {
+  return pattern[0] === "/" ? pattern.slice(1) : pattern[0] === "//" ? pattern : ["//", ...pattern];
+}
 
-/**
- * What a path selects from `from` in the known tree: the nodes it ends at,
- * and for one ending in an attribute, whether that attribute is on a node of
- * the fragment (`keptAttribute`) or anywhere known (`attribute`). A node
- * outside the fragment may have children not known here: a guard step ("?"
- * and the rest of a path) is taken to hold there.
- */
-function select(
-  path: readonly string[],
-  from: Node,
-  root: Node,
-): { nodes: Set<Node>; attribute: boolean; keptAttribute: boolean } {
-  let states = new Set<Node>([from]);
-  for (const [k, step] of path.entries()) {
-    const next = new Set<Node>();
-    if (step === "/") {
-      next.add(DOCUMENT(root));
-    } else if (step === "//") {
-      for (const s of states) for (const d of descendantsOrSelf(s)) next.add(d);
-    } else if (step === "..") {
-      for (const s of states) if (s.parent !== undefined) next.add(s.parent);
-    } else if (step.startsWith("?")) {
-      const rest = JSON.parse(step.slice(1)) as string[];
-      for (const s of states) if (!s.kept || goesOn(select(rest, s, root))) next.add(s);
-    } else if (step.startsWith("@")) {
-      const name = step.slice(1);
-      const has = (s: Node) => s.attrs.some((a) => name === "*" || a === name);
-      const on = [...states].filter(has);
-      if (k !== path.length - 1)
-        return { nodes: new Set(), attribute: false, keptAttribute: false };
-      return {
-        nodes: new Set(),
-        attribute: on.length > 0,
-        keptAttribute: on.some((s) => s.kept || isAttributeOwner(s)),
-      };
-    } else if (step.startsWith("self::")) {
-      for (const s of states) if (nameHolds(step.slice(6), s)) next.add(s);
-    } else if (step.includes("::")) {
-      const test = step.slice(step.indexOf("::") + 2);
-      for (const s of states) for (const a of ancestors(s)) if (nameHolds(test, a)) next.add(a);
-    } else {
-      for (const s of states) for (const c of s.children) if (nameHolds(step, c)) next.add(c);
-    }
-    states = next;
-    if (states.size === 0) break;
-  }
-  return { nodes: states, attribute: false, keptAttribute: false };
+/** What a path selects from a node (see Reach.select). */
+interface Selected {
+  nodes: Set<Node>;
+  attribute: boolean;
+  keptAttribute: boolean;
+  /** The nodes after each step read, in order: a prefix of the path selects these. */
+  history: Set<Node>[];
 }
 
 function goesOn(found: { nodes: Set<Node>; attribute: boolean }): boolean {
@@ -468,60 +397,341 @@ function isAttributeOwner(node: Node): boolean {
 }
 
 /**
- * True when the path, read from `from`, can reach a node or attribute of the
- * fragment; or, where it reaches nothing at all, passes through one on the
- * way at the first element of its name: a test that something exists below
- * it then fails for what the fragment leaves out. Where the path reaches
- * something outside the fragment, or the kept element follows another of
- * its name, what it finds is there whatever the fragment holds.
+ * The rules' reach in one known tree. Each context pattern's nodes are found
+ * once, a node's state in a pattern from its parent's, each read once from a
+ * node, and a test of a node's ancestors from its parent's: the cost grows
+ * with the tree, not with its depth times its size.
  */
-function reachesKept(path: readonly string[], from: Node, root: Node): boolean {
-  const whole = select(path, from, root);
-  if (whole.keptAttribute || [...whole.nodes].some((n) => n.kept)) return true;
-  if (goesOn(whole)) return false;
-  // A guard ("?") picks which elements the path reads: the prefixes read are those past it.
-  const guard = path.findLastIndex((s) => s.startsWith("?"));
-  for (let k = guard + 2; k < path.length; k++) {
-    // Each prefix that ends at a named element.
-    if (["/", "//", ".."].includes(path[k - 1] as string) || /^[?@]/.test(path[k - 1] as string))
-      continue;
-    // A kept element after one of its name: the path finds what it reads in the first.
-    if ([...select(path.slice(0, k), from, root).nodes].some((n) => n.kept && n.index === 1))
-      return true;
-  }
-  return false;
-}
+class Reach {
+  private readonly nodes: Node[] = [];
+  private readonly byName = new Map<string, Node[]>();
+  private readonly document: Node;
+  private readonly matched = new Map<string, Node[]>();
+  private readonly reached = new Map<string, Map<Node, boolean>>();
+  private readonly above = new Map<string, Map<Node, boolean>>();
+  private readonly root: Node;
+  /** Each node's place in document order (the document's is 0) and its last descendant's. */
+  private readonly first = new Map<Node, number>();
+  private readonly last = new Map<Node, number>();
 
-/** True when the rule can be tested where it reads, or at, the fragment. */
-function ruleReaches(rule: CoveredRule, root: Node, kept: Node[]): boolean {
-  const known = descendantsOrSelf(root);
-  for (const pattern of rule.context) {
-    // Tested at a node of the fragment.
-    if (kept.some((n) => patternMatches(pattern, n))) return true;
-    for (const read of rule.reads) {
-      // Read from the document's root, wherever it is tested.
-      if (read[0] === "/") {
-        if (reachesKept(read, root, root)) return true;
-        continue;
-      }
-      // Tested at a known node outside the fragment, reading into it.
-      for (const n of known) {
-        if (!n.kept && patternMatches(pattern, n) && reachesKept(read, n, root)) return true;
-      }
-      // Tested at a node not known here, which a path starting with ".." reads up from.
-      const up = read.findIndex((s) => s !== "..");
-      if (up > 0) {
-        for (const n of known) {
-          if (n.kept) continue;
+  constructor(root: Node) {
+    this.root = root;
+    this.document = {
+      name: "#document",
+      index: 1,
+      parent: undefined,
+      children: [root],
+      kept: false,
+      attrs: [],
+    };
+    const stack = [root];
+    for (let node = stack.pop(); node !== undefined; node = stack.pop()) {
+      this.nodes.push(node);
+      this.first.set(node, this.nodes.length);
+      const same = this.byName.get(node.name);
+      if (same === undefined) this.byName.set(node.name, [node]);
+      else same.push(node);
+      for (let k = node.children.length - 1; k >= 0; k--) stack.push(node.children[k] as Node);
+    }
+    this.first.set(this.document, 0);
+    this.last.set(this.document, this.nodes.length);
+    for (let k = this.nodes.length - 1; k >= 0; k--) {
+      const node = this.nodes[k] as Node;
+      const end = node.children.at(-1);
+      this.last.set(node, end === undefined ? k + 1 : (this.last.get(end) as number));
+    }
+  }
+
+  /** The nodes named by a name test whose parent is one of these or below one (the root's parent is the document). */
+  private namedBelow(states: Set<Node>, step: string, name: string): Set<Node> {
+    // A node's descendants follow it in document order, up to its last.
+    const spans = [...states].map((s) => [this.first.get(s), this.last.get(s)] as [number, number]);
+    const under = (node: Node) => {
+      const at = this.first.get(node) as number;
+      return spans.some(([from, to]) => from <= at && at <= to);
+    };
+    const found = new Set<Node>();
+    for (const c of this.byName.get(name) ?? [])
+      if (under(c.parent ?? this.document) && this.holds(step, c)) found.add(c);
+    return found;
+  }
+
+  /** True when the rule can be tested where it reads, or at, the fragment. */
+  reaches(rule: CoveredRule): boolean {
+    for (const pattern of rule.context) {
+      const at = this.matching(pattern);
+      // Tested at a node of the fragment.
+      if (at.some((n) => n.kept)) return true;
+      const outside = at.filter((n) => !n.kept);
+      for (const read of rule.reads) {
+        // Read from the document's root, wherever it is tested.
+        if (read[0] === "/") {
+          if (this.reachesKept(read, this.root)) return true;
+          continue;
+        }
+        // Tested at a known node outside the fragment, reading into it.
+        for (const n of outside) if (this.reachesKept(read, n)) return true;
+        // Tested at a node not known here, which a path starting with ".." reads up from.
+        const up = read.findIndex((s) => s !== "..");
+        if (up > 0) {
           const below = pattern.slice(0, pattern.length - up);
           const tail = pattern.slice(pattern.length - up);
           if (tail.includes("//") || below.length === 0) continue;
-          if (patternMatches(below, n) && reachesKept(read.slice(up), n, root)) return true;
+          const from = read.slice(up);
+          for (const n of this.matching(below))
+            if (!n.kept && this.reachesKept(from, n)) return true;
         }
       }
     }
+    return false;
   }
-  return false;
+
+  /** True when a name test holds for a node (see nameTest). */
+  private holds(test: string, node: Node): boolean {
+    const t = nameTest(test);
+    if (t.index !== undefined && t.index !== node.index) return false;
+    if (t.name !== "*" && t.name !== node.name) return false;
+    const local = node.name.slice(node.name.indexOf(":") + 1);
+    for (const { not, kind, value } of t.filters) {
+      const holds =
+        kind === "ends"
+          ? local.endsWith(value)
+          : kind === "starts"
+            ? local.startsWith(value)
+            : kind === "inside"
+              ? this.inside(node, value)
+              : kind === "under"
+                ? node.parent?.name === value
+                : kind === "within"
+                  ? this.upward(kind, value, node.parent, (a) => a.name === value)
+                  : node.name.startsWith(`${value}:`);
+      if (holds === not) return false;
+    }
+    return true;
+  }
+
+  /** True when one of the node's ancestors is `outer`, with `inner` below it on the way to the node. */
+  private inside(node: Node, value: string): boolean {
+    const [outer, inner] = value.split("/") as [string, string];
+    return this.upward(
+      "inside",
+      value,
+      node.parent,
+      (a) => a.name === inner && a.parent?.name === outer,
+    );
+  }
+
+  /** True when the test holds for `from` or an ancestor of it, each node's answer kept. */
+  private upward(
+    kind: string,
+    value: string,
+    from: Node | undefined,
+    test: (node: Node) => boolean,
+  ): boolean {
+    const key = `${kind}=${value}`;
+    const memo = this.above.get(key) ?? new Map<Node, boolean>();
+    this.above.set(key, memo);
+    const unknown: Node[] = [];
+    let holds = false;
+    for (let n = from; n !== undefined; n = n.parent) {
+      const known = memo.get(n);
+      if (known !== undefined) {
+        holds = known;
+        break;
+      }
+      unknown.push(n);
+    }
+    for (let k = unknown.length - 1; k >= 0; k--) {
+      const n = unknown[k] as Node;
+      holds ||= test(n);
+      memo.set(n, holds);
+    }
+    return holds;
+  }
+
+  /**
+   * The known nodes a context pattern can match: a step is a name test or
+   * "//" (any ancestors between); "/" first anchors it at the document, and
+   * without it the pattern is matched anywhere. Predicates other than a
+   * position aren't known here, so are taken to hold.
+   */
+  private matching(pattern: readonly string[]): Node[] {
+    const key = pattern.join("\u0000");
+    const known = this.matched.get(key);
+    if (known !== undefined) return known;
+    const steps = patternSteps(pattern);
+    const last = steps.at(-1);
+    const named = last !== undefined && last !== "//" && !last.startsWith("@");
+    const name = named ? nameTest(last).name : "*";
+    const candidates = name === "*" ? this.nodes : (this.byName.get(name) ?? []);
+    // A bit a step, and one for the end: no pattern has more than 30.
+    if (steps.length > 30) throw new RangeError(`A pattern of ${steps.length} steps`);
+    const states = new Map<Node, number>();
+    const end = 1 << steps.length;
+    const found = candidates.filter((n) => (this.state(steps, states, n) & end) !== 0);
+    this.matched.set(key, found);
+    return found;
+  }
+
+  /**
+   * The steps of a pattern matched so far on the way down to a node, a bit
+   * each: from its parent's, so each node is read once a pattern.
+   */
+  private state(steps: readonly string[], states: Map<Node, number>, node: Node): number {
+    const unknown: Node[] = [];
+    let mask = closeOver(steps, 1);
+    for (let n: Node | undefined = node; n !== undefined; n = n.parent) {
+      const known = states.get(n);
+      if (known !== undefined) {
+        mask = known;
+        break;
+      }
+      unknown.push(n);
+    }
+    for (let k = unknown.length - 1; k >= 0; k--) {
+      const n = unknown[k] as Node;
+      let next = 0;
+      for (let p = 0; p < steps.length; p++) {
+        if ((mask & (1 << p)) === 0) continue;
+        const step = steps[p] as string;
+        // "//" passes over the node; a name test that holds for it is matched.
+        if (step === "//") next |= 1 << p;
+        else if (!step.startsWith("@") && this.holds(step, n)) next |= 1 << (p + 1);
+      }
+      mask = closeOver(steps, next);
+      states.set(n, mask);
+    }
+    return mask;
+  }
+
+  /**
+   * What a path selects from `from` in the known tree: the nodes it ends at,
+   * and for one ending in an attribute, whether that attribute is on a node of
+   * the fragment (`keptAttribute`) or anywhere known (`attribute`). A node
+   * outside the fragment may have children not known here: a guard step ("?"
+   * and the rest of a path) is taken to hold there.
+   */
+  private select(path: readonly string[], from: Node): Selected {
+    let states = new Set<Node>([from]);
+    const history: Set<Node>[] = [];
+    for (let k = 0; k < path.length; k++) {
+      const step = path[k] as string;
+      const next = new Set<Node>();
+      const then = path[k + 1];
+      if (step === "//" && then !== undefined && isNamed(then)) {
+        // "//" and a name: the nodes of that name below, found by name.
+        history.push(new Set());
+        states = this.namedBelow(states, then, nameTest(then).name);
+        history.push(states);
+        k++;
+        if (states.size === 0) break;
+        continue;
+      }
+      if (step === "/") {
+        next.add(this.document);
+      } else if (step === "//") {
+        // A node already found has its descendants found with it.
+        for (const s of states) {
+          const stack = [s];
+          for (let n = stack.pop(); n !== undefined; n = stack.pop()) {
+            if (next.has(n)) continue;
+            next.add(n);
+            stack.push(...n.children);
+          }
+        }
+      } else if (step === "..") {
+        for (const s of states) if (s.parent !== undefined) next.add(s.parent);
+      } else if (step.startsWith("?")) {
+        const rest = JSON.parse(step.slice(1)) as string[];
+        for (const s of states) if (!s.kept || goesOn(this.select(rest, s))) next.add(s);
+      } else if (step.startsWith("@")) {
+        const name = step.slice(1);
+        const has = (s: Node) => s.attrs.some((a) => name === "*" || a === name);
+        const on = [...states].filter(has);
+        if (k !== path.length - 1)
+          return { nodes: new Set(), attribute: false, keptAttribute: false, history };
+        return {
+          nodes: new Set(),
+          attribute: on.length > 0,
+          keptAttribute: on.some((s) => s.kept || isAttributeOwner(s)),
+          history,
+        };
+      } else if (step.startsWith("self::")) {
+        for (const s of states) if (this.holds(step.slice(6), s)) next.add(s);
+      } else if (step.includes("::")) {
+        // An ancestor already read has its own ancestors read with it.
+        const test = step.slice(step.indexOf("::") + 2);
+        const read = new Set<Node>();
+        for (const s of states) {
+          for (let a = s.parent; a !== undefined && !read.has(a); a = a.parent) {
+            read.add(a);
+            if (this.holds(test, a)) next.add(a);
+          }
+        }
+      } else {
+        const { name } = nameTest(step);
+        for (const s of states)
+          for (const c of s.children)
+            if ((name === "*" || c.name === name) && this.holds(step, c)) next.add(c);
+      }
+      states = next;
+      history.push(next);
+      if (states.size === 0) break;
+    }
+    return { nodes: states, attribute: false, keptAttribute: false, history };
+  }
+
+  /**
+   * True when the path, read from `from`, can reach a node or attribute of the
+   * fragment; or, where it reaches nothing at all, passes through one on the
+   * way at the first element of its name: a test that something exists below
+   * it then fails for what the fragment leaves out. Where the path reaches
+   * something outside the fragment, or the kept element follows another of
+   * its name, what it finds is there whatever the fragment holds. Each path is
+   * read once from a node.
+   */
+  private reachesKept(path: readonly string[], from: Node): boolean {
+    const key = path.join("\u0000");
+    const memo = this.reached.get(key) ?? new Map<Node, boolean>();
+    this.reached.set(key, memo);
+    const known = memo.get(from);
+    if (known !== undefined) return known;
+    const reaches = this.readsKept(path, from);
+    memo.set(from, reaches);
+    return reaches;
+  }
+
+  private readsKept(path: readonly string[], from: Node): boolean {
+    const whole = this.select(path, from);
+    if (whole.keptAttribute || [...whole.nodes].some((n) => n.kept)) return true;
+    if (goesOn(whole)) return false;
+    // A guard ("?") picks which elements the path reads: the prefixes read are those past it.
+    const guard = path.findLastIndex((s) => s.startsWith("?"));
+    for (let k = guard + 2; k < path.length; k++) {
+      // Each prefix that ends at a named element.
+      if (["/", "//", ".."].includes(path[k - 1] as string) || /^[?@]/.test(path[k - 1] as string))
+        continue;
+      // A kept element after one of its name: the path finds what it reads in the first.
+      // The prefix selects what the path had after its step k - 1, or nothing if it stopped before.
+      const prefix = whole.history[k - 1];
+      if (prefix !== undefined && [...prefix].some((n) => n.kept && n.index === 1)) return true;
+    }
+    return false;
+  }
+}
+
+/** True for a step that is a name test of one name, not "*": "cbc:ID", "cac:TaxTotal[1]", "cbc:X{!under=cac:Y}". */
+function isNamed(step: string): boolean {
+  if (/^(?:\/|\/\/|\.\.)$|^[?@]|::/.test(step)) return false;
+  return nameTest(step).name !== "*";
+}
+
+/** A pattern's state with each "//" reached also passed: what follows it may match the next node. */
+function closeOver(steps: readonly string[], mask: number): number {
+  let out = mask;
+  for (let p = 0; p < steps.length; p++)
+    if ((out & (1 << p)) !== 0 && steps[p] === "//") out |= 1 << (p + 1);
+  return out;
 }
 
 // ---------------------------------------------------------------------------
@@ -688,12 +898,13 @@ export function reachingRules(
   if (el === undefined && !fragment.path.includes("/@")) return [];
   const tree = knownTree(fragment, el);
   if (tree === undefined) return [];
-  const key = memo === undefined ? "" : JSON.stringify([target, shapeOf(tree.root)]);
+  const key = memo === undefined ? "" : `${target} ${shapeOf(tree.root)}`;
   const known = memo?.get(key);
   if (known !== undefined) return [...known];
+  const reach = new Reach(tree.root);
   const out: string[] = [];
   for (const rule of rules) {
-    if (rule.targets.includes(target) && ruleReaches(rule, tree.root, tree.kept)) out.push(rule.id);
+    if (rule.targets.includes(target) && reach.reaches(rule)) out.push(rule.id);
   }
   memo?.set(key, out);
   return [...out];
@@ -704,15 +915,23 @@ export function reachingRules(
  * index (those from INDEX_CAP up as one), whether it is kept, its attribute
  * names and its children. Not the text: no reach reads a value.
  */
-type Shape = [string, number, boolean, readonly string[], Shape[]];
-function shapeOf(node: Node): Shape {
-  return [
-    node.name,
-    Math.min(node.index, INDEX_CAP),
-    node.kept,
-    node.attrs,
-    node.children.map(shapeOf),
-  ];
+function shapeOf(root: Node): string {
+  // Written node by node, as deep a chain as a path names never nesting a call.
+  const out: string[] = [];
+  const stack: (Node | null)[] = [root];
+  for (let node = stack.pop(); node !== undefined; node = stack.pop()) {
+    if (node === null) {
+      out.push(")");
+      continue;
+    }
+    out.push(
+      JSON.stringify([node.name, Math.min(node.index, INDEX_CAP), node.kept, node.attrs]),
+      "(",
+    );
+    stack.push(null);
+    for (let k = node.children.length - 1; k >= 0; k--) stack.push(node.children[k] as Node);
+  }
+  return out.join("");
 }
 
 /**
