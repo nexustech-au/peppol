@@ -4241,6 +4241,20 @@ function convert(
     }
   });
   const means = writtenMeans;
+  // BPAY writes its CRN as the payment id: when every means written is
+  // BPAY, a payment reference has no place.
+  const reference = doc.payment?.reference;
+  if (
+    typeof reference === "string" &&
+    reference.trim() !== "" &&
+    means.length > 0 &&
+    means.every(({ m }) => m.wallet === undefined && isBpay(m))
+  )
+    warn(
+      "W_NOT_WRITTEN",
+      "Not written: BPAY carries the CRN as the payment id (A-NZ Guidance Note 02), so the payment reference has no place",
+      "/payment/reference",
+    );
   // A payment reference (ibt-083) is written in a payment means: with none
   // given, it has nowhere to go.
   if (doc.payment?.reference !== undefined && (doc.payment.means ?? []).length === 0)

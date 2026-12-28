@@ -4221,6 +4221,40 @@ describe("the rule that fires: renamed rules, row sums, blank strings and remove
       ]);
   });
 
+  test("a payment reference beside BPAY alone is reported as not written", () => {
+    const notWritten = (r: ToUblResult) =>
+      r.report.warnings.filter((w) => w.code === "W_NOT_WRITTEN").map((w) => w.pointer);
+    const bpay = (bpay: { biller_code: string; crn?: string }) => ({ code: "BPAY", bpay });
+    const paid = (reference: string | undefined, means: PaymentMeans[]) =>
+      ok(
+        doc("payment", (d) => {
+          d.payment = { terms: "7 days", means };
+          if (reference !== undefined) d.payment.reference = reference;
+        }),
+      );
+    const bank = { code: "30", account: { id: "12345678", branch: "062-000" } };
+    // BPAY writes the CRN as the payment id, or none: the reference is in neither.
+    for (const means of [
+      [bpay({ biller_code: "123456", crn: "1004000017" })],
+      [bpay({ biller_code: "123456" })],
+      [bpay({ biller_code: "123456" }), bpay({ biller_code: "654321", crn: "99" })],
+    ]) {
+      const r = paid("REF-77", means);
+      expect(notWritten(r)).toEqual(["/payment/reference"]);
+      expect(r.report.warnings.find((w) => w.pointer === "/payment/reference")?.detail).toContain(
+        "A-NZ Guidance Note 02",
+      );
+      expect(r.xml).not.toContain("REF-77");
+    }
+    // A bank means carries it.
+    const beside = paid("REF-77", [bpay({ biller_code: "123456", crn: "99" }), bank]);
+    expect(notWritten(beside)).toEqual([]);
+    expect(beside.xml).toContain("<cbc:PaymentID>REF-77</cbc:PaymentID>");
+    // A blank reference, or none, counts as none.
+    for (const reference of [undefined, "", "  "])
+      expect(notWritten(paid(reference, [bpay({ biller_code: "123456", crn: "99" })]))).toEqual([]);
+  });
+
   test("a wallet's fields with no UBL place are reported as not written", () => {
     const notWritten = (r: ToUblResult) =>
       r.report.warnings.filter((w) => w.code === "W_NOT_WRITTEN").map((w) => w.pointer);

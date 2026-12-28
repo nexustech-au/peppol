@@ -133,7 +133,7 @@ Each of these was refused by 0.2.1:
 
 - A Z, E or G line or row whose code has no percent (0.2.1: `ibt-152`). It is written with a rate of 0, recorded in `report.derived`.
 - A line with a quantity of 0, a net of 0 and no price: its price is 0.00, recorded in `report.derived`.
-- A BPAY entry with no CRN. PINT doesn't require one, so it is left out of the UBL.
+- A BPAY entry with no CRN. PINT doesn't require one, so it is left out of the UBL. When every means written is BPAY, a `payment.reference` has no place (BPAY carries the CRN as the payment id): it is warned `W_NOT_WRITTEN` at `/payment/reference`.
 - A line with a price and no quantity (0.2.1: `ibr-022`). Its quantity is 1, or −1 for a negative net, recorded in `report.derived`, and `aligned-ibrp-053` judges the price. An amount-only line with a base quantity gets its price per the base quantity.
 - A payment means code that PINT A-NZ lists and UNCL 4461 doesn't, `98` and `Z01` to `Z08`. Code `69`, which UNCL 4461 lists and PINT A-NZ doesn't, is refused (`ibr-cl-16`).
 - A value given as `""` where it may be left out: it is read as left out.
