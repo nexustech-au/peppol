@@ -478,6 +478,27 @@ describe("refusals: every reason at once, no partial output", () => {
     expect(ok(withTotals({})).xml).toContain(">197.89</cbc:PayableAmount>");
   });
 
+  test("a line given by its total at a rate of -100% is refused as at any other rate below zero", () => {
+    // Its GST-inclusive share divides by 100 + rate: at -100% there is none
+    // to work out, and the rate is refused (s-05) as -99% is.
+    const at = (percent: string) =>
+      doc("multi-rate", (d) => {
+        d.tax_codes = [{ id: "S10", category: "GST", rate: "standard", percent }];
+        d.lines = [{ id: "1", name: "X", unit_code: "EA", total: "110.00", tax: { code: "S10" } }];
+        d.totals = T("100.00", "10.00", "110.00");
+      });
+    for (const target of ["pint-aunz@1.1.3", "pint-aunz@1.1.4"] as const) {
+      const minus99 = refusalsOf(refused(at("-99"), { target }));
+      expect(minus99).toContainEqual([
+        "aligned-ibrp-s-05-aunz",
+        "invalid_value",
+        ["/tax_codes/0/percent"],
+      ]);
+      for (const percent of ["-100", "-100.00"])
+        expect(refusalsOf(refused(at(percent), { target }))).toEqual(minus99);
+    }
+  });
+
   test("a printed row's GST that 051 and s-09 pass is still its items' sum (ibt-117)", () => {
     // minimal-r-line-nets-sum: two S10 lines, 180.00/18.00 and 120.00/12.00.
     // 051 and s-09 compare the GST's absolute value with round(base × rate)

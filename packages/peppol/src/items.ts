@@ -135,9 +135,12 @@ export function resolveItem(
   const zero = ZERO_RATED.has(code);
   const derive = (term: string, value: Decimal, reason: string, pointer: string, from: string[]) =>
     derived.push({ ibt: term, value: format(value), reason, pointer, from });
-  // A GST worked out from the rate, rounded half away from zero.
+  // A GST worked out from the rate, rounded half away from zero. A rate of
+  // -100% has no GST-inclusive share: PINT refuses a rate below zero, and
+  // what reads it follows from that.
   const filled = (of: Decimal, inclusive: boolean): Decimal => {
-    if (zero) return { units: 0n, scale: input.minor };
+    if (zero || (inclusive && add(HUNDRED, rate).units === 0n))
+      return { units: 0n, scale: input.minor };
     const share = inclusive
       ? divide(multiply(of, rate), add(HUNDRED, rate), input.minor + 10)
       : divide(multiply(of, rate), HUNDRED, input.minor + 10);
