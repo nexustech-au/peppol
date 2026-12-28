@@ -147,6 +147,7 @@ Each of these was refused by 0.2.1:
 - A figure that is an object, such as `{"toString": 1}`, is refused as `not_a_decimal`. Its message names its JSON type: none of its own methods is called. So does the `RangeError` both converters throw for an unknown `target`, and `toJson`'s for an `id` that isn't a UUIDv7, which no longer throw another error first.
 - A line's `ext` and `references.others`, which aren't written, aren't scanned for characters XML can't hold.
 - No depth a caller gives overflows the stack: a value nested any number of levels deep, an object or a list, anywhere in the document, is refused as a shallow one is there.
+- A value that contains itself, which no JSON value does, is refused under `type` at the pointer where the cycle closes, and nothing else is read. One object given at two places, such as one address for two parties, is no cycle: it is read at each.
 
 ### Added
 

@@ -5513,3 +5513,62 @@ describe("no depth a caller gives overflows the stack", () => {
     ).toEqual(["/supplier/name", "/notes/0", "/lines/0/name"]);
   });
 });
+
+describe("a value that contains itself is refused; one object at two places is read at each", () => {
+  const timed = (d: BookkeeDocument) => {
+    const start = performance.now();
+    const out = toUbl(d, TARGET);
+    expect(performance.now() - start).toBeLessThan(1000);
+    return out.ok ? [] : out.refusals.map((r) => [r.rule, r.reason, r.pointers, r.message]);
+  };
+  const cycle = (pointer: string) => [
+    ["type", "invalid_value", [pointer], `The value at ${pointer} contains itself`],
+  ];
+
+  test("a cycle at /supplier, in a line and in references.others: refused under type where it closes", () => {
+    const supplier = doc("payment");
+    (supplier.supplier as unknown as Record<string, unknown>).self = supplier.supplier;
+    expect(timed(supplier)).toEqual(cycle("/supplier/self"));
+    const line = doc("payment");
+    const a: Record<string, unknown> = {};
+    a.b = { c: [a] };
+    (line.lines?.[0] as unknown as Record<string, unknown>).loop = a;
+    expect(timed(line)).toEqual(cycle("/lines/0/loop/b/c/0"));
+    const others = doc("payment");
+    const list: unknown[] = [];
+    list.push(list);
+    others.references = { ...others.references, others: [list] };
+    expect(timed(others)).toEqual(cycle("/references/others/0/0"));
+  });
+
+  test("one address object holding a\u0001, as supplier.address and delivery.address: refused at both", () => {
+    const d = doc("payment");
+    const address = { ...(d.supplier as Party).address, lines: ["a\u0001"] } as Party["address"];
+    (d.supplier as Party).address = address;
+    d.delivery = { ...d.delivery, location: { ...d.delivery?.location, address } };
+    expect(timed(d).filter((r) => r[0] === "xml-char")).toEqual([
+      [
+        "xml-char",
+        "invalid_value",
+        ["/supplier/address/lines/0"],
+        "The value has a character XML can't hold",
+      ],
+      [
+        "xml-char",
+        "invalid_value",
+        ["/delivery/location/address/lines/0"],
+        "The value has a character XML can't hold",
+      ],
+    ]);
+  });
+
+  test("a list 200,000 deep with no cycle is read within 1 s, as before", () => {
+    let deep: unknown = [];
+    for (let i = 0; i < 200_000; i++) deep = [deep];
+    const d = doc("allowances-charges");
+    (d as unknown as Record<string, unknown>).supplier = deep;
+    const shallow = doc("allowances-charges");
+    (shallow as unknown as Record<string, unknown>).supplier = [[]];
+    expect(timed(d)).toEqual(timed(shallow));
+  });
+});

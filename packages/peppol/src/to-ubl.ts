@@ -420,10 +420,63 @@ function nzbnOf(party: Party | undefined): { value: string; pointer: string } | 
 }
 
 /**
+ * The pointers where a value contains itself: where an object or list is met
+ * again inside itself, on the path from the root. No JSON value has one. One
+ * met again elsewhere, such as one address given twice, is no cycle. Walked
+ * with its own stack, at any depth; each cycle is reported where it closes,
+ * and not walked into again.
+ */
+function cyclesIn(document: unknown): string[] {
+  const found: string[] = [];
+  const values: unknown[] = [document];
+  const parents: number[] = [-1];
+  const keys: string[] = [""];
+  const pointerOf = (node: number): string => {
+    const steps: string[] = [];
+    for (let n = node; n > 0; n = parents[n] as number) steps.push(keys[n] as string);
+    return steps.reverse().join("");
+  };
+  // The objects and lists on the path to the node walked: a node's exit (its
+  // index, bitwise-negated) is pushed under its children, and takes it off.
+  const onPath = new Set<object>();
+  const stack = [0];
+  while (stack.length > 0) {
+    const node = stack.pop() as number;
+    if (node < 0) {
+      onPath.delete(values[~node] as object);
+      continue;
+    }
+    const v = values[node];
+    if (v === null || typeof v !== "object") continue;
+    if (onPath.has(v)) {
+      found.push(pointerOf(node));
+      continue;
+    }
+    onPath.add(v);
+    stack.push(~node);
+    const entries: [string, unknown][] = Array.isArray(v)
+      ? v.map((x, i) => [String(i), x])
+      : Object.entries(v);
+    for (let i = entries.length - 1; i >= 0; i--) {
+      const entry = entries[i];
+      // A hole in a list holds nothing.
+      if (entry === undefined) continue;
+      const [k, x] = entry;
+      values.push(x);
+      parents.push(node);
+      keys.push(`/${k.replaceAll("~", "~0").replaceAll("/", "~1")}`);
+      stack.push(values.length - 1);
+    }
+  }
+  return found;
+}
+
+/**
  * Walk every string in the parts of the document that are written, in
  * document order. Iterative, with its own stack, so no depth the caller
  * gives can overflow the call stack; a pointer is built only for a string
- * reported.
+ * reported. The document has no cycle (see cyclesIn): an object given at
+ * two places, such as one address for two parties, is walked at each.
  */
 function unsafeStrings(value: unknown, pointer: string, out: string[]): void {
   // Each node: its value, its parent's index and its key (-1 for the root).
@@ -449,7 +502,10 @@ function unsafeStrings(value: unknown, pointer: string, out: string[]): void {
       : Object.entries(v);
     // Pushed last first, so the first child is walked first.
     for (let i = entries.length - 1; i >= 0; i--) {
-      const [k, x] = entries[i] as [string, unknown];
+      const entry = entries[i];
+      // A hole in a list holds nothing.
+      if (entry === undefined) continue;
+      const [k, x] = entry;
       values.push(x);
       parents.push(node);
       keys.push(`/${k.replaceAll("~", "~0").replaceAll("/", "~1")}`);
@@ -1483,6 +1539,14 @@ function convert(
         ["/bookkee"],
         `The document is version ${shown(version)}: this converter reads ${BOOKKEE_VERSION} only`,
       );
+    return { ok: false, code: "PEPPOL_RULES_FAILED", target, refusals, warnings: report.warnings };
+  }
+  // A value that contains itself isn't JSON, and nothing could be read past
+  // it: that refusal, at each place a cycle closes, and nothing more.
+  const cycles = cyclesIn(document);
+  if (cycles.length > 0) {
+    for (const pointer of cycles)
+      refuse("type", "invalid_value", [pointer], `The value at ${pointer} contains itself`);
     return { ok: false, code: "PEPPOL_RULES_FAILED", target, refusals, warnings: report.warnings };
   }
   // The document's id, a UUIDv7 its first producer chose: never made up here.
