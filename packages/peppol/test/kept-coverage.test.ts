@@ -9,7 +9,7 @@ import { keptEvaluated } from "../src/kept-rules";
 import { toUbl } from "../src/to-ubl";
 import { parseXml } from "../src/xml/parse";
 import type { XmlElement } from "../src/xml/tree";
-import { toJson, VECTORS } from "./helpers";
+import { officialExamples, toJson, VECTORS } from "./helpers";
 
 const NS = [
   'xmlns:cac="urn:oasis:names:specification:ubl:schema:xsd:CommonAggregateComponents-2"',
@@ -156,26 +156,48 @@ describe("keptRules: the rules that reach a kept fragment at its place", () => {
   });
 
   test("every kept fragment of every vector is read without throwing, at both targets", () => {
-    for (const name of [
-      "allowances-charges",
-      "delivery",
-      "header-and-references",
-      "lines-and-items",
-      "lines-base-quantity",
-      "parties",
-      "payment",
-      "credit-note-two-references",
-      "special-characters",
-      "wallet",
-    ]) {
-      const xml = readFileSync(new URL(`converter/out/${name}.xml`, VECTORS), "utf8");
-      for (const fragment of toJson(xml).document.ext?.["org.peppol"]?.unmapped ?? [])
-        for (const target of ["pint-aunz@1.1.3", "pint-aunz@1.1.4"] as const)
+    // The vectors keep nothing as written, so each gets a field toJson keeps
+    // (AccountingCost, on the document and on each line); the official
+    // examples, where downloaded, keep many.
+    const cost = "<cbc:AccountingCost>4217:2323:2323</cbc:AccountingCost>";
+    const withKept = (xml: string) =>
+      xml
+        .replace(/<cac:AccountingSupplierParty>/, `${cost}<cac:AccountingSupplierParty>`)
+        .replace(
+          /(<\/cbc:LineExtensionAmount>)(?=[\s\S]*?<\/cac:(Invoice|CreditNote)Line>)/g,
+          `$1${cost}`,
+        );
+    const sources = [
+      ...[
+        "allowances-charges",
+        "delivery",
+        "header-and-references",
+        "lines-and-items",
+        "lines-base-quantity",
+        "parties",
+        "payment",
+        "credit-note-two-references",
+        "special-characters",
+        "wallet",
+      ].map((name) =>
+        withKept(readFileSync(new URL(`converter/out/${name}.xml`, VECTORS), "utf8")),
+      ),
+      ...officialExamples().map((e) => e.xml),
+    ];
+    let read = 0;
+    for (const xml of sources) {
+      const kept = toJson(xml).document.ext?.["org.peppol"]?.unmapped ?? [];
+      expect(kept.length).toBeGreaterThan(0);
+      for (const fragment of kept)
+        for (const target of ["pint-aunz@1.1.3", "pint-aunz@1.1.4"] as const) {
           expect(
             Array.isArray(uncheckedRules(fragment, target, keptEvaluated(fragment.path))),
           ).toBe(true);
+          read++;
+        }
     }
-  });
+    expect(read).toBeGreaterThan(0);
+  }, 60_000);
 
   test("a type code kept is reached by a rule reading it as self::", () => {
     expect(

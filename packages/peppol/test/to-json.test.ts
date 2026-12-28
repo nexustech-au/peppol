@@ -341,10 +341,20 @@ describe("toJson maps the document", () => {
           code: "W_CHARGE_INDICATOR",
           detail: `ChargeIndicator "${to}" is not true, false, 1 or 0: the allowance or charge is kept as received, out of the totals`,
         });
-        const line = toJson(firstLine(ac, to)).document;
-        expect(line.lines?.[0]?.allowances_charges).toEqual(
-          base.document.lines?.[0]?.allowances_charges?.slice(1),
-        );
+        // The first line allowance or charge is on the line with any: kept out of
+        // that line, whole, with the same warning.
+        const at = (base.document.lines ?? []).findIndex((l) => l.allowances_charges?.length);
+        expect(at).toBeGreaterThan(-1);
+        const kept = base.document.lines?.[at]?.allowances_charges ?? [];
+        const line = toJson(firstLine(ac, to));
+        expect(line.document.lines?.[at]?.allowances_charges ?? []).toEqual(kept.slice(1));
+        expect(line.document.ext?.["org.peppol"]?.unmapped?.map((u) => u.path)).toEqual([
+          `/Invoice/cac:InvoiceLine[${at + 1}]/cac:AllowanceCharge[1]`,
+        ]);
+        expect(line.report.warnings).toContainEqual({
+          code: "W_CHARGE_INDICATOR",
+          detail: `ChargeIndicator "${to}" is not true, false, 1 or 0: the allowance or charge is kept as received, out of the totals`,
+        });
       }
       const none = toJson(
         ac.replace(/<cbc:ChargeIndicator>(true|false)<\/cbc:ChargeIndicator>/, ""),

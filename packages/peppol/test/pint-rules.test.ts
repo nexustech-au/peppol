@@ -190,6 +190,24 @@ describe("the validator helper", () => {
   });
 });
 
+describe("the validator helper, fatal failures only", () => {
+  test("a warning fails without the option and passes with it; a fatal failure fails either way", () => {
+    const ran = (flag: string): ValidatorResult => ({
+      status: "fail",
+      steps: [
+        { step: "parse", status: "pass" },
+        { step: "xsd", status: "pass" },
+        { step: "pint", status: "fail", failed: [{ rule: "ibr-001", flag }] },
+        { step: "pint-aunz", status: "pass" },
+      ],
+    });
+    expect(validatorFailures(ran("warning"))).toEqual(["ibr-001"]);
+    expect(validatorFailures(ran("warning"), { fatal: true })).toEqual([]);
+    expect(validatorFailures(ran("fatal"))).toEqual(["ibr-001"]);
+    expect(validatorFailures(ran("fatal"), { fatal: true })).toEqual(["ibr-001"]);
+  });
+});
+
 describe("issue #42: refused where PINT A-NZ fails", () => {
   const allowance = (amount: string): AllowanceCharge => ({
     kind: "allowance",
