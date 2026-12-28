@@ -7,9 +7,10 @@
 import { describe, expect, test } from "bun:test";
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
+import type { BookkeeDocument } from "../src/document";
 import { elementMismatch, keptUnchecked } from "../src/kept-fragments";
 import { toUbl } from "../src/to-ubl";
-import { HAVE_ARTEFACTS, toJson, VECTORS } from "./helpers";
+import { growth, HAVE_ARTEFACTS, toJson, VECTORS } from "./helpers";
 
 const REPO = new URL("../../../", import.meta.url).pathname;
 const NS =
@@ -199,27 +200,37 @@ describe("kept fragments", () => {
     }
   });
 
-  test("thousands of kept fragments of one kind are read and written in well under a few seconds", () => {
+  test("thousands of kept fragments of one kind are read and written in time linear in their number", () => {
     // Each rule's reach is read once per shape of fragment, and each parent's count once.
     const vector = JSON.parse(readFileSync(new URL("converter/multi-rate.json", VECTORS), "utf8"));
     const written = toUbl(vector.document, { target: "pint-aunz@1.1.4" });
     if (!written.ok) throw new Error(JSON.stringify(written.refusals));
-    const properties = Array.from(
-      { length: 8000 },
-      (_, k) =>
-        `<cac:AdditionalItemProperty><cbc:Name>P${k}</cbc:Name><cbc:Value>V${k}</cbc:Value></cac:AdditionalItemProperty>`,
-    ).join("");
-    const at = written.xml.indexOf("</cac:Item>");
-    const xml = written.xml.slice(0, at) + properties + written.xml.slice(at);
-    let start = performance.now();
-    const read = toJson(xml);
-    const readMs = performance.now() - start;
-    expect(read.document.ext?.["org.peppol"]?.unmapped).toHaveLength(8000);
-    start = performance.now();
-    const again = toUbl(read.document);
-    const writeMs = performance.now() - start;
-    expect(again.ok).toBe(true);
-    expect(readMs).toBeLessThan(3000);
-    expect(writeMs).toBeLessThan(3000);
-  }, 20000);
+    const withProperties = (n: number) => {
+      const properties = Array.from(
+        { length: n },
+        (_, k) =>
+          `<cac:AdditionalItemProperty><cbc:Name>P${k}</cbc:Name><cbc:Value>V${k}</cbc:Value></cac:AdditionalItemProperty>`,
+      ).join("");
+      const at = written.xml.indexOf("</cac:Item>");
+      return written.xml.slice(0, at) + properties + written.xml.slice(at);
+    };
+    const xml = new Map([1000, 8000].map((n) => [n, withProperties(n)]));
+    const read = new Map([1000, 8000].map((n) => [n, toJson(xml.get(n) as string).document]));
+    expect(read.get(8000)?.ext?.["org.peppol"]?.unmapped).toHaveLength(8000);
+    expect(toUbl(read.get(8000) as BookkeeDocument).ok).toBe(true);
+    // 8 times the fragments: about 12 times the time to read and 7 to write,
+    // where anything quadratic would take 64.
+    expect(growth((n) => toJson(xml.get(n) as string), 1000)).toBeLessThan(32);
+    expect(growth((n) => toUbl(read.get(n) as BookkeeDocument), 1000)).toBeLessThan(32);
+    // And a cost per fragment like reading each rule's reach afresh (26 s to
+    // read 8,000, 61 s to write them) fails, with 20 times the headroom.
+    for (const run of [
+      () => toJson(xml.get(8000) as string),
+      () => toUbl(read.get(8000) as BookkeeDocument),
+    ]) {
+      const start = performance.now();
+      run();
+      expect(performance.now() - start).toBeLessThan(10_000);
+    }
+  }, 60_000);
 });
