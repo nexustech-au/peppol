@@ -111,19 +111,6 @@ impl Validator {
         self.loaded.as_ref().map(|_| ()).map_err(String::as_str)
     }
 
-    /// Adjustments made to the rule files before they ran (see
-    /// [`ValidationResult::notes`]).
-    pub fn notes(&self) -> Vec<String> {
-        match &self.loaded {
-            Ok(loaded) => [&loaded.invoice, &loaded.credit_note]
-                .iter()
-                .flat_map(|set| set.pint.notes.iter().chain(&set.aunz.notes))
-                .cloned()
-                .collect(),
-            Err(_) => Vec::new(),
-        }
-    }
-
     /// Validate one document.
     pub fn validate(&self, xml: &[u8]) -> ValidationResult {
         self.validate_ignoring(xml, &[])
@@ -141,7 +128,6 @@ impl Validator {
             artefacts: None,
             steps: Vec::new(),
             reason: None,
-            notes: Vec::new(),
         };
         let loaded = match &self.loaded {
             Ok(loaded) => loaded,
@@ -175,13 +161,6 @@ impl Validator {
             DocumentKind::CreditNote => &loaded.credit_note,
         };
         result.artefacts = Some(rules.digests.clone());
-        result.notes = rules
-            .pint
-            .notes
-            .iter()
-            .chain(&rules.aunz.notes)
-            .cloned()
-            .collect();
 
         // 2. Structure. The Schematron steps do not run on a document the XSD refuses.
         let errors = loaded.xsd.validate(kind, xml);
@@ -447,6 +426,5 @@ mod tests {
         assert!(result.steps.is_empty());
         assert!(result.artefacts.is_none());
         assert!(result.reason.unwrap().contains("not downloaded"));
-        assert!(validator.notes().is_empty());
     }
 }

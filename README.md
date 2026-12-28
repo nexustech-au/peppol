@@ -23,12 +23,9 @@ When a new release comes out, pin it with `bun scripts/pin-artefacts.ts`. Review
 ## Develop
 
 ```sh
-git submodule update --init   # vendor/barrierlab: schematron-engine with an unreleased fix
 bun run check && bun test
 cargo test && cargo clippy --all-targets
 ```
-
-`vendor/barrierlab` is a git submodule of [casoon/barrierlab](https://github.com/casoon/barrierlab), taken from a fork with the fix offered in [casoon/barrierlab#365](https://github.com/casoon/barrierlab/pull/365). It is used through `[patch.crates-io]` until that fix is released; then the submodule goes back to upstream. Published crates ignore that patch: see the crate's `value-of-workaround` feature.
 
 Run tests from the repository root: coverage there leaves out the test helpers.
 

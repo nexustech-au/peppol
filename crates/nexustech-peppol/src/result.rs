@@ -62,10 +62,6 @@ pub struct ValidationResult {
     /// Why the result is `not_run` or the parse failed, in plain words.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub reason: Option<String>,
-    /// Adjustments made to the rule files before they ran, such as the
-    /// `xsl:value-of` workaround. Empty when the files ran as published.
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    pub notes: Vec<String>,
 }
 
 impl ValidationResult {

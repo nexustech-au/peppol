@@ -100,7 +100,6 @@ A `Validator` is `Send` but not `Sync`, because the compiled XSD is not. Use one
 - Each step is `pass`, `fail`, `incomplete` or `skipped`. Parse and XSD steps list `errors` (`code`, `message`, `path`). Rule steps list `failed` assertions, with the rule ID, flag, location, message and test. A `warning` flag alone does not fail a step.
 - `artefacts` gives the digests of what ran. `pintPath` and `aunzPath` are where the two rule files are, relative to the artefact directory. They are the invoice files or the credit note files, whichever the document is.
 - An `incomplete` step names what stopped it in `unsupported`.
-- `notes` lists any change made to the rule files before they ran (see below).
 
 ## Ignoring failures
 
@@ -116,12 +115,6 @@ let result = validator.validate_ignoring(&std::fs::read("invoice.xml")?, &ignore
 ```
 
 Each entry names a `rule`, and optionally a `location` prefix. A failure is ignored when its rule matches and, if a location is given, its location starts with that prefix. An ignored failure moves from the step's `failed` to its `ignored`, and doesn't fail the step. XSD and parse errors are never ignored. An entry with any key other than `rule` and `location` is refused, so a misspelt `location` can't widen a rule to every location.
-
-## The `value-of-workaround` feature
-
-PINT A-NZ 1.1.3 writes three of its helper functions (`u:abn`, `u:gln`, `u:slack`) with `xsl:value-of` in a function declared `xs:boolean`. XSLT 2.0 converts that result to a boolean. `schematron-engine` 0.5.0 does not, so every 1.1.3 document fails with `XPTY0004`. The fix has been offered upstream.
-
-With this feature (on by default), `xsl:value-of` in those functions is read as `xsl:sequence`, which gives the same boolean. Each change is listed in the result's `notes`. 1.1.4 already uses `xsl:sequence`. Turn the feature off once `schematron-engine` releases the fix.
 
 ## Command line
 

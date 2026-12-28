@@ -7,7 +7,7 @@
 // 2. every official example: UBL -> JSON -> UBL -> validator;
 // 3. a malformed `--ignore` list is a usage error.
 // For a release check, run it against the packed npm package and a crate
-// built from `cargo package` outside the workspace (no [patch]).
+// built from `cargo package` outside the workspace.
 import { mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { isIgnorableFailure, toJson, toUbl } from "@nexustech/au-einvoice";

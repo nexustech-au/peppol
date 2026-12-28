@@ -12,8 +12,6 @@ use crate::result::{FailedAssertion, Step, StepName, StepStatus, Unsupported};
 pub(crate) struct Rules {
     schema: Schema,
     checks: HashMap<String, Check>,
-    /// Adjustments made before parsing, for the result's notes.
-    pub(crate) notes: Vec<String>,
 }
 
 struct Check {
@@ -22,10 +20,9 @@ struct Check {
 }
 
 impl Rules {
-    /// Parse a rule file. `label` names it in errors and notes.
+    /// Parse a rule file. `label` names it in errors.
     pub(crate) fn load(text: &str, label: &str) -> Result<Rules, String> {
-        let (text, notes) = prepare(text, label);
-        let schema = schematron_engine::parse(&text).map_err(|e| format!("{label}: {e}"))?;
+        let schema = schematron_engine::parse(text).map_err(|e| format!("{label}: {e}"))?;
         if let Some(function) = schema.functions.iter().find(|f| f.unsupported.is_some()) {
             return Err(format!(
                 "{label}: the engine cannot run the function {}: {:?}",
@@ -34,8 +31,7 @@ impl Rules {
         }
         Ok(Rules {
             schema,
-            checks: checks(&text)?,
-            notes,
+            checks: checks(text)?,
         })
     }
 
@@ -110,55 +106,6 @@ fn checks(text: &str) -> Result<HashMap<String, Check>, String> {
             Some((id.to_owned(), check))
         })
         .collect())
-}
-
-/// Adjust a rule file before parsing. With the `value-of-workaround` feature,
-/// `xsl:value-of` in a function declared `as="xs:boolean"` becomes
-/// `xsl:sequence`. In XSLT 2.0 the two give the same boolean there (the text
-/// node `xsl:value-of` makes is cast to the declared type), but
-/// schematron-engine 0.5.0 does not cast it. PINT A-NZ 1.1.3 writes `u:abn`,
-/// `u:gln` and `u:slack` this way; 1.1.4 already uses `xsl:sequence`.
-#[cfg(feature = "value-of-workaround")]
-fn prepare(text: &str, label: &str) -> (String, Vec<String>) {
-    const OPEN: &str = "<xsl:function";
-    const CLOSE: &str = "</xsl:function>";
-    let mut out = String::with_capacity(text.len());
-    let mut notes = Vec::new();
-    let mut rest = text;
-    while let Some(start) = rest.find(OPEN) {
-        let Some(length) = rest[start..].find(CLOSE).map(|end| end + CLOSE.len()) else {
-            break;
-        };
-        out.push_str(&rest[..start]);
-        let function = &rest[start..start + length];
-        let tag_end = function.find('>').unwrap_or(function.len());
-        let boolean = function[..tag_end].contains(r#"as="xs:boolean""#);
-        if boolean && function.contains("<xsl:value-of ") {
-            let name = function[..tag_end]
-                .split(r#"name=""#)
-                .nth(1)
-                .and_then(|s| s.split('"').next())
-                .unwrap_or("?");
-            notes.push(format!(
-                "{label}: {name} returns with xsl:value-of; it was read as xsl:sequence, which gives the same boolean in XSLT 2.0"
-            ));
-            out.push_str(
-                &function
-                    .replace("<xsl:value-of ", "<xsl:sequence ")
-                    .replace("</xsl:value-of>", "</xsl:sequence>"),
-            );
-        } else {
-            out.push_str(function);
-        }
-        rest = &rest[start + length..];
-    }
-    out.push_str(rest);
-    (out, notes)
-}
-
-#[cfg(not(feature = "value-of-workaround"))]
-fn prepare(text: &str, _label: &str) -> (String, Vec<String>) {
-    (text.to_owned(), Vec::new())
 }
 
 /// Conventional prefixes for UBL namespaces, for readable locations.
@@ -287,20 +234,6 @@ mod tests {
         assert_eq!(step.status, StepStatus::Pass);
         assert_eq!(step.failed.len(), 1);
         assert_eq!(step.failed[0].flag, "warning");
-    }
-
-    #[cfg(feature = "value-of-workaround")]
-    #[test]
-    fn the_workaround_is_noted() {
-        let rules = Rules::load(RULES, "test.sch").unwrap();
-        assert_eq!(rules.notes.len(), 1);
-        assert!(rules.notes[0].contains("u:small"), "{:?}", rules.notes);
-        // A function that already uses xsl:sequence, or is not boolean, is left alone.
-        let other = RULES
-            .replace(r#"as="xs:boolean""#, r#"as="xs:string""#)
-            .replace("$n &lt; 100", "string($n &lt; 100)")
-            .replace("u:small(cbc:Amount)", "u:small(cbc:Amount) = 'true'");
-        assert!(Rules::load(&other, "test.sch").unwrap().notes.is_empty());
     }
 
     #[test]
