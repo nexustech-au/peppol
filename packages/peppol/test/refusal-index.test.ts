@@ -261,8 +261,10 @@ describe("a refused document is refused in time linear in its refusals", () => {
       expect(refusals.slice(0, 8000), what).toEqual(
         Array.from({ length: 8000 }, (_, i) => refusal(i)),
       );
+      // 8 times the codes: about 8 times the time (21 with every core busy); a
+      // search of every item and row for each code's users took 42.
       const run = (n: number) => toUbl(sized.get(n) as BookkeeDocument);
-      expect(growth(run, 1000), what).toBeLessThan(24);
+      expect(growth(run, 1000), what).toBeLessThan(32);
       // And 8,000 in under 0.1 s: held under 1.5 s.
       expect(
         bestMs(() => run(8000)),

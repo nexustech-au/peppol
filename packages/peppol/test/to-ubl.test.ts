@@ -5628,10 +5628,11 @@ describe("a value that contains itself is refused; one object at two places is r
       return d;
     };
     expect(timed(deep(200_000))).toEqual(timed(deep(1)));
-    // 8 times as deep: about 7 times the time; a scan of the path so far at each level would take 64.
+    // 8 times as deep: about 7 times the time (23 with every core busy); a scan
+    // of the path so far at each level would take 64.
     const lists = new Map([50_000, 400_000].map((n) => [n, deep(n)]));
     const run = (n: number) => toUbl(lists.get(n) as BookkeeDocument, TARGET);
-    expect(growth(run, 50_000)).toBeLessThan(24);
+    expect(growth(run, 50_000)).toBeLessThan(32);
     // And 400,000 deep in about 40 ms: held under 0.6 s.
     expect(bestMs(() => run(400_000))).toBeLessThan(600);
   }, 60_000);
