@@ -272,6 +272,18 @@ function splitSteps(path: string): string[] {
   return steps.reverse();
 }
 
+/**
+ * A step and the position it ends with, "[n]", if any: "cac:TaxTotal[2]" is
+ * cac:TaxTotal and 2. Whatever the step holds, a line break or NUL included,
+ * it has a head: only the end is matched.
+ */
+function positionOf(step: string): { head: string; index: number | undefined } {
+  const m = /\[(\d+)\]$/.exec(step);
+  return m === null
+    ? { head: step, index: undefined }
+    : { head: step.slice(0, m.index), index: Number(m[1]) };
+}
+
 /** A path's steps: the element names (the root as ubl:Invoice or cn:CreditNote) and indexes, and a kept attribute's name. */
 function stepsOf(path: string): { steps: { name: string; index: number }[]; attr?: string } {
   const at = path.lastIndexOf("/@");
@@ -279,12 +291,8 @@ function stepsOf(path: string): { steps: { name: string; index: number }[]; attr
   const steps = splitSteps(elements)
     .slice(1)
     .map((step, k) => {
-      const m = /^(.*?)(?:\[(\d+)\])?$/.exec(step) as RegExpExecArray;
-      const name = m[1] as string;
-      return {
-        name: k === 0 ? ROOT_NAME[rootOf(path)] : name,
-        index: m[2] === undefined ? 1 : Number(m[2]),
-      };
+      const { head, index } = positionOf(step);
+      return { name: k === 0 ? ROOT_NAME[rootOf(path)] : head, index: index ?? 1 };
     });
   return at === -1 ? { steps } : { steps, attr: path.slice(at + 2).replace(/^Q\{[^}]*\}/, "") };
 }
@@ -359,11 +367,12 @@ const NAME_TESTS = new Map<string, NameTest>();
 function nameTest(test: string): NameTest {
   const known = NAME_TESTS.get(test);
   if (known !== undefined) return known;
-  const m = /^(.*?)(?:\{([^}]*)\})?(?:\[(\d+)\])?$/.exec(test) as RegExpExecArray;
+  const { head, index } = positionOf(test);
+  const tests = /\{([^}]*)\}$/.exec(head);
   const parsed: NameTest = {
-    name: m[1] as string,
-    index: m[3] === undefined ? undefined : Number(m[3]),
-    filters: (m[2]?.split(",") ?? []).map((filter) => {
+    name: tests === null ? head : head.slice(0, tests.index),
+    index,
+    filters: (tests?.[1]?.split(",") ?? []).map((filter) => {
       const not = filter.startsWith("!");
       const [kind, value] = (not ? filter.slice(1) : filter).split("=") as [string, string];
       return { not, kind, value };
