@@ -5463,3 +5463,53 @@ describe("caller values toUbl never calls into, and values it doesn't write", ()
     expect(out.ok ? [] : refusalsOf(out)).toEqual([]);
   });
 });
+
+describe("no depth a caller gives overflows the stack", () => {
+  const nested = (depth: number, list: boolean) => {
+    let v: unknown = list ? [] : {};
+    for (let i = 0; i < depth; i++) v = list ? [v] : { a: v };
+    return v;
+  };
+  const sig = (d: BookkeeDocument) => {
+    const out = toUbl(d, TARGET);
+    return out.ok ? ["ok"] : out.refusals.map((r) => [r.rule, r.reason, r.pointers, r.message]);
+  };
+  const positions: [string, (d: BookkeeDocument, v: unknown) => void][] = [
+    ["supplier", (d, v) => ((d as unknown as Record<string, unknown>).supplier = v)],
+    ["buyer", (d, v) => ((d as unknown as Record<string, unknown>).buyer = v)],
+    ["totals", (d, v) => ((d as unknown as Record<string, unknown>).totals = v)],
+    ["a line", (d, v) => ((d.lines as unknown[])[0] = v)],
+    ["an allowance", (d, v) => ((d.allowances_charges as unknown[])[0] = v)],
+    ["delivery", (d, v) => ((d as unknown as Record<string, unknown>).delivery = v)],
+    ["payment", (d, v) => ((d as unknown as Record<string, unknown>).payment = v)],
+    ["references", (d, v) => ((d as unknown as Record<string, unknown>).references = v)],
+    ["a figure", (d, v) => ((d.totals as unknown as Record<string, unknown>).net = v)],
+    ["the version", (d, v) => ((d as unknown as Record<string, unknown>).bookkee = v)],
+  ];
+
+  test("a value 200,000 deep, an object or a list, is refused as a shallow one is, never thrown on", () => {
+    for (const [where, put] of positions)
+      for (const list of [false, true]) {
+        const at = (depth: number) => {
+          const d = doc("allowances-charges");
+          put(d, nested(depth, list));
+          return sig(d);
+        };
+        expect([where, list, at(200_000)]).toEqual([where, list, at(1)]);
+      }
+  });
+
+  test("characters XML can't hold are refused in document order, however deep", () => {
+    const out = toUbl(
+      doc("payment", (d) => {
+        d.notes = ["a\u0001", "b"];
+        (d.lines?.[0] as Line).name = "c\u0002";
+        d.supplier = { ...(d.supplier as Party), name: "d\u0003" };
+      }),
+      TARGET,
+    );
+    expect(
+      out.ok ? [] : out.refusals.filter((r) => r.rule === "xml-char").map((r) => r.pointers[0]),
+    ).toEqual(["/supplier/name", "/notes/0", "/lines/0/name"]);
+  });
+});

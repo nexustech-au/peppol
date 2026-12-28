@@ -419,17 +419,41 @@ function nzbnOf(party: Party | undefined): { value: string; pointer: string } | 
   return undefined;
 }
 
-/** Walk every string in the parts of the document that are written. */
+/**
+ * Walk every string in the parts of the document that are written, in
+ * document order. Iterative, with its own stack, so no depth the caller
+ * gives can overflow the call stack; a pointer is built only for a string
+ * reported.
+ */
 function unsafeStrings(value: unknown, pointer: string, out: string[]): void {
-  if (typeof value === "string") {
-    if (!isXmlSafe(value)) out.push(pointer);
-  } else if (Array.isArray(value)) {
-    value.forEach((v, i) => {
-      unsafeStrings(v, `${pointer}/${i}`, out);
-    });
-  } else if (value !== null && typeof value === "object") {
-    for (const [k, v] of Object.entries(value)) {
-      unsafeStrings(v, `${pointer}/${k.replaceAll("~", "~0").replaceAll("/", "~1")}`, out);
+  // Each node: its value, its parent's index and its key (-1 for the root).
+  const values: unknown[] = [value];
+  const parents: number[] = [-1];
+  const keys: string[] = [""];
+  const pointerOf = (node: number): string => {
+    const steps: string[] = [];
+    for (let n = node; n > 0; n = parents[n] as number) steps.push(keys[n] as string);
+    return pointer + steps.reverse().join("");
+  };
+  const stack = [0];
+  while (stack.length > 0) {
+    const node = stack.pop() as number;
+    const v = values[node];
+    if (typeof v === "string") {
+      if (!isXmlSafe(v)) out.push(pointerOf(node));
+      continue;
+    }
+    if (v === null || typeof v !== "object") continue;
+    const entries: [string, unknown][] = Array.isArray(v)
+      ? v.map((x, i) => [String(i), x])
+      : Object.entries(v);
+    // Pushed last first, so the first child is walked first.
+    for (let i = entries.length - 1; i >= 0; i--) {
+      const [k, x] = entries[i] as [string, unknown];
+      values.push(x);
+      parents.push(node);
+      keys.push(`/${k.replaceAll("~", "~0").replaceAll("/", "~1")}`);
+      stack.push(values.length - 1);
     }
   }
 }
@@ -458,6 +482,37 @@ const onKeptOnly = (r: RefusalEntry) =>
 /** The refusals of a kept element's count beside its siblings, each with the kept fragments counted (see toUbl). */
 const COUNT_REFUSALS = new WeakMap<RefusalEntry, readonly string[]>();
 
+/**
+ * The document with each object or list on the way to each path copied, one
+ * level each, so the last key of each path can be changed without changing
+ * the caller's document. Nothing else is walked or copied, at any depth.
+ */
+function copiedAlong(document: unknown, paths: readonly (readonly string[])[]): unknown {
+  const copy = (v: unknown): unknown =>
+    Array.isArray(v) ? v.slice() : typeof v === "object" && v !== null ? { ...v } : v;
+  const root = copy(document);
+  const copied = new Set<unknown>([root]);
+  for (const keys of paths) {
+    let at: unknown = root;
+    for (const key of keys.slice(0, -1)) {
+      if (typeof at !== "object" || at === null) break;
+      const holder = at as Record<string, unknown>;
+      const next = holder[key];
+      if (typeof next !== "object" || next === null || !Object.hasOwn(holder, key)) {
+        at = next;
+        break;
+      }
+      if (!copied.has(next)) {
+        const c = copy(next);
+        holder[key] = c;
+        copied.add(c);
+        at = c;
+      } else at = next;
+    }
+  }
+  return root;
+}
+
 function keptFindings(
   document: BookkeeDocument,
   refused: readonly RefusalEntry[],
@@ -466,13 +521,15 @@ function keptFindings(
   // No kept fragment: nothing to find.
   const fragments = document.ext?.["org.peppol"]?.unmapped;
   if (!Array.isArray(fragments) || fragments.length === 0) return [];
-  const clean = structuredClone(document) as unknown as Record<string, unknown>;
   const gone = refused.flatMap((r) => r.pointers).filter((p) => !p.startsWith("/ext/"));
-  for (const pointer of gone) {
-    const keys = pointer
+  const keysOf = (pointer: string) =>
+    pointer
       .split("/")
       .slice(1)
       .map((k) => k.replaceAll("~1", "/").replaceAll("~0", "~"));
+  const clean = copiedAlong(document, gone.map(keysOf)) as Record<string, unknown>;
+  for (const pointer of gone) {
+    const keys = keysOf(pointer);
     let at: unknown = clean;
     for (const key of keys.slice(0, -1)) at = valueAt(at, key);
     if (typeof at === "object" && at !== null && !Array.isArray(at))
@@ -801,7 +858,10 @@ function withoutFigures(
   bad: readonly string[],
   options: ToUblOptions,
 ): RefusalEntry[] {
-  const clean = structuredClone(document) as unknown as Record<string, unknown>;
+  const clean = copiedAlong(
+    document,
+    bad.map((pointer) => pointer.split("/").slice(1)),
+  ) as Record<string, unknown>;
   for (const pointer of bad) {
     const keys = pointer.split("/").slice(1);
     let at: unknown = clean;
@@ -1421,7 +1481,7 @@ function convert(
         "bookkee",
         typeof version === "string" ? "unsupported" : "invalid_value",
         ["/bookkee"],
-        `The document is version ${typeof version === "string" ? version : JSON.stringify(version)}: this converter reads ${BOOKKEE_VERSION} only`,
+        `The document is version ${shown(version)}: this converter reads ${BOOKKEE_VERSION} only`,
       );
     return { ok: false, code: "PEPPOL_RULES_FAILED", target, refusals, warnings: report.warnings };
   }

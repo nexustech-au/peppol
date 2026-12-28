@@ -145,6 +145,7 @@ Each of these was refused by 0.2.1:
 - An amount-only line's price is worked out per the base quantity written, a kept one too, and checked under `aligned-ibrp-053` like any other line's. Where that price isn't exact, it is refused at the price (`ibt-146`).
 - A figure that is an object, such as `{"toString": 1}`, is refused as `not_a_decimal`. Its message names its JSON type: none of its own methods is called. So does the `RangeError` both converters throw for an unknown `target`, and `toJson`'s for an `id` that isn't a UUIDv7, which no longer throw another error first.
 - A line's `ext` and `references.others`, which aren't written, aren't scanned for characters XML can't hold.
+- No depth a caller gives overflows the stack: a value nested any number of levels deep, an object or a list, anywhere in the document, is refused as a shallow one is there.
 
 ### Added
 
