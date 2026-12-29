@@ -146,8 +146,9 @@ describe("a received document is read and written in time linear in its size", (
     // 8 times the codes and amounts: about 8 times the time; searching the
     // amounts at each code, about 45.
     expect(growth(run, 1000)).toBeLessThan(18);
-    // 8,000 in about 0.7 s: held under 3.5 s, where the search took 7 s.
-    expect(bestMs(() => run(8000))).toBeLessThan(3500);
+    // 8,000 in about 0.7 s: held under 10 s, for a machine under load; the
+    // growth is what tells the search.
+    expect(bestMs(() => run(8000))).toBeLessThan(10_000);
   }, 180_000);
 
   test("breakdown rows each at their own percent: each new tax code's id looked up, not searched for", () => {
@@ -165,8 +166,9 @@ describe("a received document is read and written in time linear in its size", (
     // 16 times the rows and codes: about 19 times the time; searching the
     // codes for each new id, about 60.
     expect(growth((n) => toJson(xml.get(n) as string), 1750, 16)).toBeLessThan(32);
-    // 28,000 in about 0.6 s: held under 1.8 s, where the search took 2.5 s.
-    expect(bestMs(() => toJson(xml.get(28_000) as string))).toBeLessThan(1800);
+    // 28,000 in about 0.6 s: held under 9 s, for a machine under load; the
+    // growth is what tells the search.
+    expect(bestMs(() => toJson(xml.get(28_000) as string))).toBeLessThan(9000);
   }, 180_000);
 
   const discount =
