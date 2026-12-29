@@ -13,15 +13,20 @@
  * browsers and Workers.
  */
 import { PeppolXmlError } from "../errors";
+import { shown } from "../shown";
 import { NS, type XmlAttribute, type XmlElement } from "./tree";
 
-/** Limits for {@link parseXml}. */
+/**
+ * Limits for {@link parseXml}. Each is a positive safe integer; one left out
+ * keeps its default. Any other value, of any type, is a `RangeError`, never
+ * read as no limit.
+ */
 export interface XmlLimits {
-  /** Largest input accepted, in bytes (UTF-8). Default 10 MiB. */
+  /** Largest input accepted, in bytes (UTF-8). Default 10 MiB. Over it: `XML_TOO_LARGE`. */
   maxBytes?: number;
-  /** Deepest element nesting accepted. Default 64. */
+  /** Deepest element nesting accepted. Default 64. Over it: `XML_TOO_DEEP`. */
   maxDepth?: number;
-  /** Most elements accepted. Default 250,000. */
+  /** Most elements accepted. Default 250,000. Over it: `XML_TOO_LARGE`. */
   maxElements?: number;
 }
 
@@ -91,8 +96,12 @@ function isXmlChar(code: number): boolean {
   );
 }
 
-/** Decode entity and character references in text or an attribute value. */
-function decode(raw: string): string {
+/**
+ * Decode entity and character references in text or an attribute value.
+ * Throws a PeppolXmlError for an undefined entity, or a character reference
+ * to a character XML doesn't allow.
+ */
+export function decode(raw: string): string {
   if (!raw.includes("&")) return raw;
   let out = "";
   let index = 0;
@@ -116,7 +125,7 @@ function decode(raw: string): string {
       if (!isXmlChar(code)) fail(`Character reference &${body}; is not an XML character`);
       out += String.fromCodePoint(code);
     } else {
-      const value = PREDEFINED[body];
+      const value = Object.hasOwn(PREDEFINED, body) ? PREDEFINED[body] : undefined;
       if (value === undefined) fail(`Entity &${body}; is not defined (DTDs are not read)`);
       out += value;
     }
@@ -136,8 +145,12 @@ function decodeInput(input: string | Uint8Array, maxBytes: number): string {
     if (input.length > maxBytes || byteLength(input, maxBytes) > maxBytes) {
       throw new PeppolXmlError("XML_TOO_LARGE", `XML is larger than ${maxBytes} bytes`);
     }
+    // A string has no bytes, so its declared encoding doesn't apply: it is
+    // read as given.
     return input.charCodeAt(0) === 0xfeff ? input.slice(1) : input;
   }
+  // Anything else, such as null or a number, is no XML.
+  if (!(input instanceof Uint8Array)) fail("XML must be a string or UTF-8 bytes");
   if (input.byteLength > maxBytes) {
     throw new PeppolXmlError("XML_TOO_LARGE", `XML is larger than ${maxBytes} bytes`);
   }
@@ -147,22 +160,40 @@ function decodeInput(input: string | Uint8Array, maxBytes: number): string {
   } catch {
     fail("XML bytes are not UTF-8");
   }
-  const declared = /^<\?xml[^>]*\bencoding\s*=\s*["']([^"']+)["']/.exec(text)?.[1];
+  refuseNonUtf8Declaration(text);
+  return text;
+}
+
+/**
+ * Refuse bytes whose XML declaration names an encoding other than UTF-8.
+ * Bytes are read as UTF-8, so such a declaration would be read wrongly.
+ */
+function refuseNonUtf8Declaration(text: string): void {
+  const declared = /^<\?xml\s[^>]*\bencoding\s*=\s*["']([^"']+)["']/.exec(text)?.[1];
   if (declared !== undefined && !/^utf-?8$/i.test(declared)) {
     fail(`XML declares encoding ${declared}; only UTF-8 is read`);
   }
-  return text;
+}
+
+/** A limit given, as a positive safe integer, else its default; anything else throws. */
+function limitOf(limits: XmlLimits, key: keyof XmlLimits): number {
+  const value: unknown = limits[key];
+  if (value === undefined) return DEFAULT_XML_LIMITS[key];
+  if (typeof value !== "number" || !Number.isSafeInteger(value) || value < 1)
+    throw new RangeError(`${key} must be a positive whole number, not ${shown(value)}`);
+  return value;
 }
 
 /**
  * Parse an XML document into a namespace-resolved tree and return the root
  * element. Throws {@link PeppolXmlError} when it is not well-formed, has a
- * DOCTYPE, or breaks a limit.
+ * DOCTYPE, or breaks a limit, and a `RangeError` for a
+ * limit that isn't a positive safe integer.
  */
 export function parseXml(input: string | Uint8Array, limits: XmlLimits = {}): XmlElement {
-  const maxBytes = limits.maxBytes ?? DEFAULT_XML_LIMITS.maxBytes;
-  const maxDepth = limits.maxDepth ?? DEFAULT_XML_LIMITS.maxDepth;
-  const maxElements = limits.maxElements ?? DEFAULT_XML_LIMITS.maxElements;
+  const maxBytes = limitOf(limits, "maxBytes");
+  const maxDepth = limitOf(limits, "maxDepth");
+  const maxElements = limitOf(limits, "maxElements");
   const xml = decodeInput(input, maxBytes).replace(/\r\n?/g, "\n");
   if (hasForbiddenChar(xml)) fail("XML contains a character XML does not allow");
 

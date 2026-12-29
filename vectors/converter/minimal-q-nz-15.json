@@ -2,11 +2,11 @@
   "$comment": "Converter test vector for @nexustech/au-einvoice. CC0-1.0: no rights reserved. Every party, number and address is fictitious; the ABNs are valid check-digit examples.",
   "license": "CC0-1.0",
   "name": "minimal-q-nz-15",
-  "description": "An NZ plumber's invoice with no lines: the GST-exclusive total, GST 15% and the total are printed. The line made from the total is S at the printed 15%.",
+  "description": "An NZ plumber's invoice with one line at 15%, with its GST: the GST-exclusive total, GST 15%, the total and the tax breakdown are printed.",
   "covers": ["ibg-25", "ibt-151"],
   "document": {
-    "$schema": "https://bookkee.dev/schema/invoice/v1",
-    "bookkee": "0.2",
+    "bookkee": "0.3",
+    "id": "019400a0-0000-7000-8000-00000000000a",
     "type": "invoice",
     "currency": "NZD",
     "number": "K-0412",
@@ -36,6 +36,9 @@
       "tax_id": {
         "scheme": "AU:ABN",
         "value": "99000000032"
+      },
+      "address": {
+        "country": "AU"
       }
     },
     "notes": [
@@ -48,33 +51,46 @@
     },
     "taxes": [
       {
-        "category": "GST",
-        "rate": "standard",
-        "percent": "15",
+        "code": "S15",
         "base": "400.00",
         "amount": "60.00"
       }
-    ]
+    ],
+    "tax_codes": [
+      {
+        "id": "S15",
+        "category": "GST",
+        "rate": "standard",
+        "percent": "15"
+      }
+    ],
+    "lines": [
+      {
+        "name": "Plumbing labour and materials",
+        "quantity": "1",
+        "unit_price": "400.00",
+        "tax": {
+          "code": "S15",
+          "amount": "60.00"
+        },
+        "net": "400.00"
+      }
+    ],
+    "references": {
+      "buyer_reference": "n/a"
+    }
   },
   "expect": {
     "ok": true,
     "derived": [
-      "ibg-25",
-      "ibt-010",
-      "ibt-030",
-      "ibt-034",
-      "ibt-047",
-      "ibt-049",
-      "ibt-055",
       "ibt-106",
       "ibt-115",
+      "ibt-034",
+      "ibt-049",
+      "ibt-030",
+      "ibt-047",
       "ibt-126",
-      "ibt-129",
-      "ibt-130",
-      "ibt-131",
-      "ibt-146",
-      "ibt-151",
-      "ibt-153"
+      "ibt-130"
     ],
     "warnings": []
   },

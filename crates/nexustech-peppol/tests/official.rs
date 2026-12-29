@@ -221,6 +221,56 @@ fn each_rule_family_fails_a_broken_invoice() {
     }
 }
 
+/// The helper functions 1.1.3 declares `xs:boolean` but writes with
+/// `xsl:value-of` (`u:gln`, `u:slack`; `u:abn` is covered above), each
+/// passing and failing at both targets: (what, from, to, the rules that fire).
+const HELPERS: &[(&str, &str, &str, &[&str])] = &[
+    (
+        "u:gln: a GLN endpoint with its check digit",
+        r#"<cbc:EndpointID schemeID="0151">47555222000<"#,
+        r#"<cbc:EndpointID schemeID="0088">9400000000016<"#,
+        &[],
+    ),
+    (
+        "u:gln: a GLN endpoint with a wrong check digit",
+        r#"<cbc:EndpointID schemeID="0151">47555222000<"#,
+        r#"<cbc:EndpointID schemeID="0088">9400000000017<"#,
+        &["ibr-068"],
+    ),
+    (
+        "u:slack: a line amount 0.02 from quantity times price",
+        r#"<cbc:PriceAmount currencyID="AUD">500</cbc:PriceAmount>"#,
+        r#"<cbc:PriceAmount currencyID="AUD">500.01</cbc:PriceAmount>"#,
+        &[],
+    ),
+    (
+        "u:slack: a line amount 0.03 from quantity times price",
+        r#"<cbc:PriceAmount currencyID="AUD">500</cbc:PriceAmount>"#,
+        r#"<cbc:PriceAmount currencyID="AUD">500.015</cbc:PriceAmount>"#,
+        &["aligned-ibrp-053"],
+    ),
+];
+
+#[test]
+fn the_boolean_helpers_pass_and_fail_at_both_targets() {
+    if !present() {
+        return;
+    }
+    for target in Target::ALL {
+        let base = example(target, INVOICE);
+        for (what, from, to, expected) in HELPERS {
+            let result = validator(target).validate(replace_nth(&base, from, to, 0).as_bytes());
+            let status = if expected.is_empty() {
+                Status::Pass
+            } else {
+                Status::Fail
+            };
+            assert_eq!(result.status, status, "{target} {what}: {result:?}");
+            assert_eq!(rules(&result), *expected, "{target} {what}");
+        }
+    }
+}
+
 #[test]
 fn a_failed_assertion_names_its_location() {
     if !present() {

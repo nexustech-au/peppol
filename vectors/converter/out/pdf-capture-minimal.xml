@@ -40,6 +40,12 @@
           <cbc:IdentificationCode>AU</cbc:IdentificationCode>
         </cac:Country>
       </cac:PostalAddress>
+      <cac:PartyTaxScheme>
+        <cbc:CompanyID>99000000032</cbc:CompanyID>
+        <cac:TaxScheme>
+          <cbc:ID>GST</cbc:ID>
+        </cac:TaxScheme>
+      </cac:PartyTaxScheme>
       <cac:PartyLegalEntity>
         <cbc:RegistrationName>Example Cafe Pty Ltd</cbc:RegistrationName>
         <cbc:CompanyID schemeID="0151">99000000032</cbc:CompanyID>
@@ -71,7 +77,6 @@
     <cbc:InvoicedQuantity unitCode="HUR">3</cbc:InvoicedQuantity>
     <cbc:LineExtensionAmount currencyID="AUD">180.00</cbc:LineExtensionAmount>
     <cac:Item>
-      <cbc:Description>Window cleaning</cbc:Description>
       <cbc:Name>Window cleaning</cbc:Name>
       <cac:ClassifiedTaxCategory>
         <cbc:ID>S</cbc:ID>
@@ -90,7 +95,6 @@
     <cbc:InvoicedQuantity unitCode="EA">1</cbc:InvoicedQuantity>
     <cbc:LineExtensionAmount currencyID="AUD">40.00</cbc:LineExtensionAmount>
     <cac:Item>
-      <cbc:Description>Call-out fee</cbc:Description>
       <cbc:Name>Call-out fee</cbc:Name>
       <cac:ClassifiedTaxCategory>
         <cbc:ID>S</cbc:ID>

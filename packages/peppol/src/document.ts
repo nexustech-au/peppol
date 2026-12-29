@@ -1,29 +1,48 @@
 /**
- * The Bookkee JSON invoice document (schema 0.2), the parts this package
+ * The Bookkee JSON invoice document (schema 0.3), the parts this package
  * reads and writes. Money, quantities, prices and percents are decimal
  * strings kept at the scale printed; they are never JS numbers. Omitted means
  * not known.
  */
 
-/** A decimal string such as "10.00" or "-0.02". */
+import type { TaxCategoryCode, TaxRate } from "./codelists";
+
+/**
+ * A decimal string such as "10.00" or "-0.02": an optional minus, digits with
+ * no leading zero, and an optional fraction. Any other form ("+1", ".5",
+ * "10.", "0100", padding) is refused. Written as given.
+ */
 export type DecimalString = string;
 
 /** A calendar date, YYYY-MM-DD. */
 export type IsoDate = string;
 
-/** The document type, as the receiver sees it. */
-export type DocumentType =
-  "invoice" | "credit_note" | "debit_note" | "other" | "purchase_order" | "delivery_docket";
+/**
+ * The document type (ibt-003): 380, 381 or 383, or for `other` the
+ * `type_code` given.
+ */
+export type DocumentType = "invoice" | "credit_note" | "debit_note" | "other";
 
-/** An identifier with its scheme (`AU:ABN`, `NZ:NZBN`, `GLN`, an ISO 6523 ICD code, ...). */
-export interface SchemedId {
-  /** Absent when the document printed the id with no scheme. */
+/** An identifier with its scheme: a tax id's, for one. */
+export interface Identifier {
+  scheme: string;
+  value: string;
+}
+
+/**
+ * An identifier whose scheme may be absent: a party's (ibt-029, ibt-046) or a
+ * delivery location's (ibt-071), where PINT A-NZ doesn't require one, and an
+ * electronic address or barcode, where it does and `toUbl` refuses one with
+ * none.
+ */
+export interface OptionalSchemeId {
+  /** Absent when the document gives the id with no scheme; written with no schemeID. */
   scheme?: string;
   value: string;
 }
 
 /** An identifier printed for a party. */
-export interface PartyIdentifier extends SchemedId {
+export interface PartyIdentifier extends OptionalSchemeId {
   /** True for the party's legal registration (UBL `PartyLegalEntity/CompanyID`). */
   legal?: boolean;
 }
@@ -52,11 +71,20 @@ export interface Contact {
 export interface Party {
   /** The legal (registration) name. */
   name?: string;
-  /** The tax registration the document quotes: `AU:ABN`, `NZ:GST`. */
-  tax_id?: SchemedId;
+  /** Trading name. PINT ibt-028 (seller) and ibt-045 (buyer): the party's `PartyName`. */
+  trading_name?: string;
+  /**
+   * The GST registration the document quotes: `AU:ABN` or `NZ:GST`. An NZBN
+   * isn't one, and is refused here: give it in `identifiers`.
+   */
+  tax_id?: Identifier;
   identifiers?: PartyIdentifier[];
-  /** Peppol electronic address. `scheme` is an EAS code such as "0151". */
-  endpoint?: SchemedId;
+  /**
+   * Peppol electronic address. `scheme` is an EAS code such as "0151".
+   * @remarks The scheme is mandatory: `toUbl` refuses one with none under
+   * ibr-062 (seller) or ibr-063 (buyer).
+   */
+  endpoint?: OptionalSchemeId;
   address?: Address;
   contact?: Contact;
 }
@@ -73,53 +101,99 @@ export interface References {
   tender?: string;
   /** The supplier's account number for the buyer. */
   customer_account?: string;
-  others?: { label: string; value: string }[];
+  /** Other references, in any shape. Not written. */
+  others?: object[];
 }
 
 /** A delivery. */
 export interface Delivery {
   date?: IsoDate;
-  location?: { id?: SchemedId; address?: Address };
+  location?: { id?: OptionalSchemeId; address?: Address };
   party_name?: string;
 }
 
-/** A tax category and rate. */
-export interface Tax {
-  /** The tax: "GST" (also "WET" or "LCT"). */
-  category: string;
-  /** The GST rate name; "other" when the PINT category isn't one of the five. */
-  rate?: "standard" | "free" | "input_taxed" | "export" | "out_of_scope" | "other";
-  /** The PINT category code, kept when `rate` is "other". */
-  code?: string;
-  /** Percent units: "10" is 10 %. Absent for out of scope. */
+/**
+ * A tax, declared once in `tax_codes` and referred to by its `id` from the
+ * lines, document allowances and charges, and tax breakdown rows.
+ */
+export interface TaxCode {
+  /** Unique in the document. */
+  id: string;
+  /** The ledger's name for the tax. Not written. */
+  name?: string;
+  /** `GST`, or `other` for a tax given by its PINT category. */
+  category: "GST" | "other";
+  /** The GST rate. For category `GST`. */
+  rate?: TaxRate;
+  /**
+   * Percent units: "10" is 10 %. Required for `standard`; 0 or absent for
+   * `free`, `input_taxed` and `export`; 0 or absent, and never written, for
+   * `out_of_scope`.
+   */
   percent?: DecimalString;
+  /**
+   * The PINT category, for category `other` only. S, Z, E, G and O are the
+   * codes PINT A-NZ uses: `toUbl` refuses any other value under
+   * aligned-ibrp-cl-01-aunz, a blank one as missing_term, and one with
+   * anything around it, as " S". `toJson` reads a received one with its
+   * outer XML whitespace trimmed, as the validator reads it.
+   */
+  pint_category?: TaxCategoryCode | (string & {});
 }
 
-/** A tax breakdown row (one per category and percent). */
-export interface TaxBreakdown extends Tax {
-  base?: DecimalString;
+/** An item's tax: its code, and its GST when printed. */
+export interface ItemTax {
+  /** A `tax_codes` id. */
+  code: string;
+  /** The item's GST. */
   amount?: DecimalString;
 }
 
-/** An allowance or charge, on the document or a line. */
-export interface AllowanceCharge {
+/**
+ * A tax breakdown row: one per code. Rows for codes of one rate are written
+ * as one, their sum.
+ */
+export interface TaxBreakdown {
+  /** A `tax_codes` id. */
+  code: string;
+  base: DecimalString;
+  amount: DecimalString;
+}
+
+/** A tracking category and option a ledger codes an item to. */
+export interface Tracking {
+  category?: string;
+  option?: string;
+}
+
+/** How the ledger codes an item. `toUbl` ignores it. */
+export interface Bookkeeping {
+  account?: string;
+  project?: string;
+  cost_centre?: string;
+  tracking?: Tracking[];
+}
+
+/** A line's allowance or charge (ibg-27, ibg-28): GST-exclusive, in the line's net. */
+export interface LineAllowanceCharge {
   kind: "allowance" | "charge";
   reason?: string;
   reason_code?: string;
   amount?: DecimalString;
   base?: DecimalString;
   percent?: DecimalString;
-  /** Document level only. */
-  tax?: Tax;
 }
 
-/** The item on a line. */
-export interface Item {
-  name?: string;
-  seller_id?: string;
-  buyer_id?: string;
-  standard_id?: SchemedId;
-  origin_country?: string;
+/**
+ * A document allowance or charge (ibg-20, ibg-21). Like a line, it gives a
+ * tax code, its `amount` (its net, ibt-092 or ibt-099) or its `total`, and
+ * its `tax.amount` when it has one to give.
+ */
+export interface AllowanceCharge extends LineAllowanceCharge {
+  tax?: ItemTax;
+  /** GST-inclusive: `amount` + `tax.amount`. */
+  total?: DecimalString;
+  bookkeeping?: Bookkeeping;
 }
 
 /** A period. */
@@ -128,44 +202,95 @@ export interface Period {
   end?: IsoDate;
 }
 
-/** An invoice line. */
+/**
+ * How many units a line's price is for (ibg-30's base quantity): 12.00 per
+ * 100 screws is `unit_price` "12.00" and a base quantity of "100".
+ */
+export interface BaseQuantity {
+  /** Above zero (ibt-149, ibr-087). */
+  value: DecimalString;
+  /** As printed. Without one, it is the line's unit. Not written to UBL. */
+  unit?: string;
+  /** The UN/ECE code (ibt-150), the same as the line's (ibr-088). Without one, it is the line's `unit_code`. */
+  unit_code?: string;
+}
+
+/**
+ * An invoice line. It gives a tax code, its `net` (GST-exclusive, ibt-131)
+ * or its `total` (GST-inclusive), and its `tax.amount` (its GST) when it
+ * has one to give. Without it, `toUbl` works out the GST from the code's
+ * percent: net × percent, or total × percent ÷ (100 + percent), rounded half
+ * away from zero to the currency's decimals. Net + GST = total, and all
+ * three, when given, agree exactly.
+ */
 export interface Line {
   id?: string;
+  /** The item's name (ibt-153). */
+  name: string;
+  /** The item's description (ibt-154). */
   description?: string;
-  item?: Item;
+  /** The seller's item id (ibt-155). */
+  sku?: string;
+  /** The buyer's item id (ibt-156). */
+  buyer_item_id?: string;
+  /**
+   * The item's standard id (ibt-157): its scheme an ISO 6523 ICD code, such
+   * as `0160` for a GTIN (ibr-cl-21). No scheme name is read as one.
+   * @remarks The scheme is mandatory: `toUbl` refuses one with none under
+   * ibr-064.
+   */
+  barcode?: OptionalSchemeId;
+  /** ISO 3166-1 alpha-2 (ibt-159, ibr-cl-15). */
+  origin_country?: string;
   order_line_ref?: string;
+  /** Absent means 1, or −1 when the net is negative. */
   quantity?: DecimalString;
   /** As printed. */
   unit?: string;
   /** UN/ECE Rec 20 (or Rec 21 with X) code. */
   unit_code?: string;
-  unit_price?: DecimalString;
   /**
-   * How many units the price is for (ibt-149), above zero: 12.00 per 100
-   * screws is `unit_price` "12.00", `base_quantity` "100". Absent means 1.
+   * GST-exclusive. Absent means the net ÷ the quantity (× the base quantity),
+   * only where that division is exact in at most 6 decimals: otherwise the
+   * line is refused as missing its price (ibt-146).
    */
-  base_quantity?: DecimalString;
-  /** The unit of the base quantity (ibt-150): the same as `unit_code`. */
-  base_unit_code?: string;
-  allowances_charges?: AllowanceCharge[];
-  tax?: Tax;
+  unit_price?: DecimalString;
+  /** How many units the price is for. Absent means 1. */
+  base_quantity?: BaseQuantity;
+  allowances_charges?: LineAllowanceCharge[];
+  tax: ItemTax;
+  /** GST-exclusive (ibt-131). */
   net?: DecimalString;
+  /** GST-inclusive: `net` + `tax.amount`. */
+  total?: DecimalString;
   period?: Period;
+  bookkeeping?: Bookkeeping;
+  /**
+   * The caller's own extensions, keyed by reverse DNS. `toUbl` ignores every
+   * key but `org.peppol`, which it refuses on a line (`unmapped`): a line's
+   * kept fragments are the document's, in its `ext`, with their paths.
+   * `toJson` never writes one.
+   */
+  ext?: Ext;
 }
 
-/** Document totals. */
+/** Extensions keyed by reverse DNS. */
+export type Ext = Record<string, object>;
+
+/**
+ * Document totals. `net`, `tax` and `total` are required; the sums of the
+ * lines, allowances and charges are their exact sums when absent.
+ */
 export interface Totals {
   lines?: DecimalString;
   allowances?: DecimalString;
   charges?: DecimalString;
-  net?: DecimalString;
-  tax?: DecimalString;
+  net: DecimalString;
+  tax: DecimalString;
   rounding?: DecimalString;
-  total?: DecimalString;
-  prices_include_tax?: boolean;
+  total: DecimalString;
   paid?: DecimalString;
   due?: DecimalString;
-  converted?: unknown;
 }
 
 /** A bank or other account to pay into. */
@@ -181,14 +306,35 @@ export interface PaymentAccount {
 export interface PaymentMeans {
   /**
    * UNCL4461 code, or `BPAY` (Bookkee's marker, with `bpay`). With an account
-   * id and no code, toUbl writes 30 (credit transfer); an account with no id
-   * and no code is not written. BPAY is written as A-NZ
+   * and no code, toUbl writes 30 (credit transfer); a credit transfer (30, 58)
+   * with no account id (ibt-084) is refused (aligned-ibrp-018 when the code
+   * is given). BPAY is written as A-NZ
    * Guidance Note 02 shows: code 30, the biller code as the account, branch
-   * `BPAY` and the CRN as the payment id.
+   * `BPAY` and the CRN as the payment id. The biller code must be non-blank;
+   * a missing or blank CRN is left out (PINT does not require it).
    */
   code?: string;
+  /** The payment means text (ibt-082). */
+  text?: string;
   account?: PaymentAccount;
-  bpay?: { biller_code: string; crn: string };
+  bpay?: { biller_code: string; crn?: string };
+  /**
+   * A digital wallet. PINT has no wallet fields: it is written as code
+   * `ZZZ`, the text "<token> on <network>" unless `text` is given, the
+   * `address` as the account id and the `memo` as the remittance reference
+   * when `payment.reference` isn't given.
+   */
+  wallet?: Wallet;
+}
+
+/** A digital wallet to pay into. */
+export interface Wallet {
+  network: string;
+  chain_id?: string;
+  token: string;
+  token_contract?: string;
+  address: string;
+  memo?: string;
 }
 
 /** Payment terms and instructions. */
@@ -207,8 +353,8 @@ export interface PrecedingInvoice {
 
 /** A file referenced by hash. */
 export interface Attachment {
-  role: "source" | "supporting" | "rendition";
-  media_type: string;
+  role?: string;
+  media_type?: string;
   sha256?: string;
   name?: string;
   render_layout?: string;
@@ -226,20 +372,27 @@ export interface UnmappedFragment {
 export interface PeppolExtension {
   customizationId?: string;
   profileId?: string;
-  /** The UNCL1001 type code when `type` is "other". */
-  typeCode?: string;
   selfBilling?: boolean;
   unmapped?: UnmappedFragment[];
 }
 
 /** A Bookkee JSON document. */
 export interface BookkeeDocument {
-  $schema?: string;
-  bookkee?: string;
+  /** The schema version: "0.3". Any other is refused. */
+  bookkee: string;
+  /**
+   * A UUIDv7 chosen by the first producer of the record, Bookkee: `toUbl`
+   * refuses a document with none, or one that isn't a UUIDv7, under
+   * `bookkee`. Not written to UBL. Optional in the type, so a partial
+   * document, such as `toJson`'s with no `options.id`, can be held.
+   */
   id?: string;
   type?: DocumentType;
+  /** The UNCL1001 type code (ibt-003), for `type` "other" only. */
+  type_code?: string;
   currency?: string;
-  number?: string;
+  /** The invoice number (ibt-001). */
+  number: string;
   issue_date?: IsoDate;
   due_date?: IsoDate;
   period?: Period;
@@ -247,6 +400,8 @@ export interface BookkeeDocument {
   buyer?: Party;
   references?: References;
   delivery?: Delivery;
+  /** Each tax the document uses, at least one. */
+  tax_codes: TaxCode[];
   lines?: Line[];
   allowances_charges?: AllowanceCharge[];
   taxes?: TaxBreakdown[];
@@ -255,12 +410,11 @@ export interface BookkeeDocument {
   preceding?: PrecedingInvoice[];
   notes?: string[];
   attachments?: Attachment[];
-  bookkeeping?: unknown;
+  /** The ledger's narration. `toUbl` ignores it. */
+  narration?: string;
   evidence?: unknown;
   ext?: { "org.peppol"?: PeppolExtension; [key: string]: unknown };
 }
 
-/** The schema URI toJson writes. */
-export const BOOKKEE_SCHEMA = "https://bookkee.dev/schema/invoice/v1";
 /** The schema version toJson writes. */
-export const BOOKKEE_VERSION = "0.2";
+export const BOOKKEE_VERSION = "0.3";

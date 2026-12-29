@@ -470,7 +470,9 @@ checksum = "cf54715a573b99ac80df0bc206da022bcd442c974952c7b9720069370852e21f"
 
 [[package]]
 name = "schematron-engine"
-version = "0.5.0"
+version = "0.5.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "bffe0fd7bead3859ace4bb6f5b5e293a1a3b0be913fb5147dd8a12682084685f"
 dependencies = [
  "roxmltree 0.21.3",
  "xpath-eval",
@@ -706,7 +708,9 @@ checksum = "1ebf944e87a7c253233ad6766e082e3cd714b5d03812acc24c318f549614536e"
 
 [[package]]
 name = "xml-adapters"
-version = "0.2.0"
+version = "0.2.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d559f2d6a45b867e236a3ac0316da17b8bcd73f399da98111063be9b88894ee1"
 dependencies = [
  "roxmltree 0.21.3",
  "xpath-eval",
@@ -714,7 +718,9 @@ dependencies = [
 
 [[package]]
 name = "xpath-eval"
-version = "0.4.0"
+version = "0.4.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "82071f982dc57ea3755f450ac9db82add049233d3bbde11ea9a851955f204cce"
 
 [[package]]
 name = "xsd-schema"

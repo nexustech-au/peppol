@@ -2,11 +2,11 @@
   "$comment": "Converter test vector for @nexustech/au-einvoice. CC0-1.0: no rights reserved. Every party, number and address is fictitious; the ABNs are valid check-digit examples.",
   "license": "CC0-1.0",
   "name": "minimal-x-paid-receipt",
-  "description": "A paid receipt: the amount due is printed as 0.00, the total is not zero and no payment label is printed. The paid amount (ibt-113) is derived as the total, with the warning paid_receipt_inferred.",
+  "description": "A paid receipt: the amount due is printed as 0.00 and no payment is printed. No paid amount is inferred from a due of 0.00: the amount due disagrees with the total, and is refused (ibr-co-16).",
   "covers": ["ibt-113"],
   "document": {
-    "$schema": "https://bookkee.dev/schema/invoice/v1",
-    "bookkee": "0.2",
+    "bookkee": "0.3",
+    "id": "019400a0-0000-7000-8000-00000000000c",
     "type": "invoice",
     "currency": "AUD",
     "number": "2302",
@@ -31,6 +31,9 @@
       "tax_id": {
         "scheme": "AU:ABN",
         "value": "99000000032"
+      },
+      "address": {
+        "country": "AU"
       }
     },
     "notes": [
@@ -42,33 +45,40 @@
       "tax": "45.00",
       "total": "495.00",
       "due": "0.00"
+    },
+    "tax_codes": [
+      {
+        "id": "S10",
+        "category": "GST",
+        "rate": "standard",
+        "percent": "10"
+      }
+    ],
+    "lines": [
+      {
+        "name": "Labour and materials",
+        "quantity": "1",
+        "unit_price": "450.00",
+        "tax": {
+          "code": "S10",
+          "amount": "45.00"
+        },
+        "net": "450.00"
+      }
+    ],
+    "references": {
+      "buyer_reference": "n/a"
     }
   },
   "expect": {
-    "ok": true,
-    "derived": [
-      "ibg-23",
-      "ibg-25",
-      "ibt-010",
-      "ibt-022",
-      "ibt-030",
-      "ibt-034",
-      "ibt-047",
-      "ibt-049",
-      "ibt-055",
-      "ibt-106",
-      "ibt-113",
-      "ibt-116",
-      "ibt-117",
-      "ibt-126",
-      "ibt-129",
-      "ibt-130",
-      "ibt-131",
-      "ibt-146",
-      "ibt-151",
-      "ibt-153"
-    ],
-    "warnings": ["paid_receipt_inferred"]
+    "ok": false,
+    "refusals": [
+      {
+        "rule": "ibr-co-16",
+        "reason": "arithmetic",
+        "kind": "invoice_invalid"
+      }
+    ]
   },
   "options": {
     "target": "pint-aunz@1.1.4"

@@ -80,7 +80,6 @@ Checked the hot water unit while on site: tempering valve operating normally, re
     <cbc:InvoicedQuantity unitCode="EA">1</cbc:InvoicedQuantity>
     <cbc:LineExtensionAmount currencyID="AUD">180.00</cbc:LineExtensionAmount>
     <cac:Item>
-      <cbc:Description>Clear blocked stormwater drain with electric eel</cbc:Description>
       <cbc:Name>Clear blocked stormwater drain with electric eel</cbc:Name>
       <cac:ClassifiedTaxCategory>
         <cbc:ID>S</cbc:ID>
@@ -99,7 +98,6 @@ Checked the hot water unit while on site: tempering valve operating normally, re
     <cbc:InvoicedQuantity unitCode="EA">1</cbc:InvoicedQuantity>
     <cbc:LineExtensionAmount currencyID="AUD">120.00</cbc:LineExtensionAmount>
     <cac:Item>
-      <cbc:Description>CCTV camera inspection of the line</cbc:Description>
       <cbc:Name>CCTV camera inspection of the line</cbc:Name>
       <cac:ClassifiedTaxCategory>
         <cbc:ID>S</cbc:ID>

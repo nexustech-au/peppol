@@ -4,9 +4,9 @@ export type PeppolXmlErrorCode =
   | "XML_NOT_WELL_FORMED"
   /** The input has a DOCTYPE (a DTD). DTDs are never processed. */
   | "XML_DOCTYPE"
-  /** The input is larger than the size limit. */
+  /** The input is larger than the size limit, or has more elements than the element limit. */
   | "XML_TOO_LARGE"
-  /** Elements are nested deeper than the depth limit, or there are too many. */
+  /** Elements are nested deeper than the depth limit. */
   | "XML_TOO_DEEP"
   /** The root element is not a UBL 2.1 `Invoice` or `CreditNote`. */
   | "NOT_INVOICE_OR_CREDIT_NOTE";

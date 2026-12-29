@@ -62,10 +62,6 @@ pub struct ValidationResult {
     /// Why the result is `not_run` or the parse failed, in plain words.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub reason: Option<String>,
-    /// Adjustments made to the rule files before they ran, such as the
-    /// `xsl:value-of` workaround. Empty when the files ran as published.
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    pub notes: Vec<String>,
 }
 
 impl ValidationResult {
@@ -75,8 +71,10 @@ impl ValidationResult {
     }
 }
 
-/// SHA-256 digests (hex) of the artefacts a result ran against.
+/// SHA-256 digests (hex) of the artefacts a result ran against, and the
+/// paths of the two rule files.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct ArtefactDigests {
     /// The manifest the artefacts were checked against.
     pub manifest: String,
@@ -86,6 +84,14 @@ pub struct ArtefactDigests {
     pub pint: String,
     /// The PINT A-NZ Schematron file.
     pub aunz: String,
+    /// Where the shared PINT Schematron file is, relative to the artefact
+    /// directory: `<set-id>/<path>`, such as
+    /// `pint-aunz@1.1.4/trn-invoice/schematron/PINT-UBL-validation-preprocessed.sch`.
+    pub pint_path: String,
+    /// Where the PINT A-NZ Schematron file is, relative to the artefact
+    /// directory, such as
+    /// `pint-aunz@1.1.4/trn-invoice/schematron/PINT-jurisdiction-aligned-rules.sch`.
+    pub aunz_path: String,
 }
 
 /// One step's outcome.
@@ -100,6 +106,11 @@ pub struct Step {
     /// too, but only fatal ones fail the step.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub failed: Vec<FailedAssertion>,
+    /// Failed assertions the caller said to ignore (see
+    /// [`Validator::validate_ignoring`](crate::Validator::validate_ignoring)).
+    /// They do not count towards the step's status.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub ignored: Vec<FailedAssertion>,
     /// What stopped an `incomplete` step.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub unsupported: Option<Unsupported>,
@@ -112,6 +123,7 @@ impl Step {
             status,
             errors: Vec::new(),
             failed: Vec::new(),
+            ignored: Vec::new(),
             unsupported: None,
         }
     }
