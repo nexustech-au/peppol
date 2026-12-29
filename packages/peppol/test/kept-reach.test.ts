@@ -205,10 +205,11 @@ describe("kept fragments: the rules' reach in time that grows with the input", (
       "W_UNMAPPED_NOT_PLACED",
     ]);
     const write = (n: number) => toUbl(deep.get(n) as BookkeeDocument, { target: TARGET });
-    // A limit at the large size, about 15 times the 1.3 ms it takes, fails a
-    // slowdown that grows linearly but costs many times more; first, so the
-    // matching before (17 s here) fails it without the slower ratio's runs.
-    expect(bestMs(() => write(800))).toBeLessThan(20);
+    // A loose limit at the large size: it takes 1.3 ms quiet and 2 ms at a
+    // load of 5 here, and went past 20 ms on a busy 4-core machine. First, so
+    // the matching before (17 s here) fails it without the slower ratio's
+    // runs; the ratio below is what holds the growth.
+    expect(bestMs(() => write(800))).toBeLessThan(250);
     // Four writes a run, so the small size takes a few ms, well above the
     // timer's noise. Matching each pattern up every node's ancestors took
     // 64 times: 0.27 s, then 17 s.
