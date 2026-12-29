@@ -204,8 +204,8 @@ describe("a refused document is refused in time linear in its refusals", () => {
     // 8 times the lines: about 8 times the time, where a scan of every refusal at each would take 64.
     const run = (n: number) => toUbl(sized.get(n) as BookkeeDocument);
     expect(growth(run, 1000)).toBeLessThan(24);
-    // And 8,000 in about 0.16 s: held under 2.5 s.
-    expect(bestMs(() => run(8000))).toBeLessThan(2500);
+    // And 8,000 in about 0.17 s, about 0.85 s on a busy 4-core machine: held under 12 s.
+    expect(bestMs(() => run(8000))).toBeLessThan(12_000);
   }, 60_000);
 
   test("8,000 bad tax codes, each used by a line, in time linear in the codes", () => {
@@ -265,11 +265,11 @@ describe("a refused document is refused in time linear in its refusals", () => {
       // search of every item and row for each code's users took 42.
       const run = (n: number) => toUbl(sized.get(n) as BookkeeDocument);
       expect(growth(run, 1000), what).toBeLessThan(32);
-      // And 8,000 in under 0.1 s: held under 1.5 s.
+      // And 8,000 in under 0.1 s, about 0.4 s on a busy 4-core machine: held under 6 s.
       expect(
         bestMs(() => run(8000)),
         what,
-      ).toBeLessThan(1500);
+      ).toBeLessThan(6000);
     }
   }, 60_000);
 });

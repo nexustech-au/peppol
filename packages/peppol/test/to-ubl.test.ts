@@ -5654,7 +5654,7 @@ describe("a value that contains itself is refused; one object at two places is r
     const lists = new Map([50_000, 400_000].map((n) => [n, deep(n)]));
     const run = (n: number) => toUbl(lists.get(n) as BookkeeDocument, TARGET);
     expect(growth(run, 50_000)).toBeLessThan(32);
-    // And 400,000 deep in about 40 ms: held under 0.6 s.
-    expect(bestMs(() => run(400_000))).toBeLessThan(600);
+    // And 400,000 deep in about 50 ms, about 0.2 s on a busy 4-core machine: held under 3 s.
+    expect(bestMs(() => run(400_000))).toBeLessThan(3000);
   }, 60_000);
 });

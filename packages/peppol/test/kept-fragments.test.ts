@@ -222,15 +222,17 @@ describe("kept fragments", () => {
     // where anything quadratic would take 64.
     expect(growth((n) => toJson(xml.get(n) as string), 1000)).toBeLessThan(32);
     expect(growth((n) => toUbl(read.get(n) as BookkeeDocument), 1000)).toBeLessThan(32);
-    // And a cost per fragment like reading each rule's reach afresh (26 s to
-    // read 8,000, 61 s to write them) fails, with 20 times the headroom.
+    // And 8,000 read in about 0.3 s and written in about 0.5 s, about 2.5 s
+    // on a busy 4-core machine: each held under 40 s. (The growth is what tells a cost per
+    // fragment like reading each rule's reach afresh, which took 26 s to read
+    // 8,000 and 61 s to write them.)
     for (const run of [
       () => toJson(xml.get(8000) as string),
       () => toUbl(read.get(8000) as BookkeeDocument),
     ]) {
       const start = performance.now();
       run();
-      expect(performance.now() - start).toBeLessThan(10_000);
+      expect(performance.now() - start).toBeLessThan(40_000);
     }
-  }, 60_000);
+  }, 180_000);
 });

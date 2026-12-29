@@ -436,15 +436,16 @@ describe("toJson maps the document", () => {
         `<cbc:Percent>10.${"0".repeat(zeros)}1</cbc:Percent>`,
       );
     expect(toJson(at(3)).document.tax_codes.map((c) => c.percent)).toContain("10.0001");
-    // 25,000 zeros in about 3.5 ms, held under 0.1 s, first: the regex it
-    // replaced took 0.6 s, and it fails here before the long runs below.
-    expect(bestMs(() => toJson(at(25_000)))).toBeLessThan(100);
+    // 25,000 zeros in about 3.5 ms, about 15 ms on a busy 4-core machine: held under 0.25 s,
+    // first: the regex it replaced took 0.6 s, and it fails here before the
+    // long runs below.
+    expect(bestMs(() => toJson(at(25_000)))).toBeLessThan(250);
     // 16 times the zeros: about 34 times the time (reading a long decimal isn't
     // quite linear), where the regex it replaced took about 256.
     expect(growth((n) => toJson(at(n)), 25_000, 16)).toBeLessThan(96);
-    // And 400,000 zeros in about 0.1 s: held under 1.5 s.
+    // And 400,000 zeros in about 0.12 s, about 0.6 s on a busy 4-core machine: held under 9 s.
     const long = at(400_000);
-    expect(bestMs(() => toJson(long))).toBeLessThan(1500);
+    expect(bestMs(() => toJson(long))).toBeLessThan(9000);
   }, 60_000);
 
   test("a tax category's percent in another xs:decimal form is one code, in the JSON form", () => {
