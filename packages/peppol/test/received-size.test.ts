@@ -203,8 +203,9 @@ describe("a received document is read and written in time linear in its size", (
       const leavingIn = categoryFailuresLeavingIn(root, kept);
       for (const el of kept) leavingIn(el);
     };
-    // 8 times the discounts: about 8 times the time; a copy for each, about 50.
-    expect(growth(run, 3500)).toBeLessThan(16);
+    // 8 times the discounts: about 8 times the time (15 with every core
+    // busy); a copy for each, about 50.
+    expect(growth(run, 3500)).toBeLessThan(24);
     // 28,000 in about 0.15 s, about 0.75 s on a busy 4-core machine: held under 11 s; the
     // growth is what tells a copy for each.
     expect(bestMs(() => run(28_000))).toBeLessThan(11_000);
