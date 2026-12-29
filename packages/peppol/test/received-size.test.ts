@@ -126,6 +126,49 @@ describe("a received document is read and written in time linear in its size", (
     expect(bestMs(() => run(2000))).toBeLessThan(3000);
   }, 120_000);
 
+  test("kept tax currency codes beside one kept total of many amounts: each code's currency looked up, not searched for", () => {
+    // One kept total, so the amounts cost little each but the search's:
+    // n codes and 4n amounts.
+    const docs = readAt([1000, 8000], (n) =>
+      beforeTotals(
+        MULTI.replace(
+          "<cbc:DocumentCurrencyCode>",
+          `${times(n, "<cbc:TaxCurrencyCode>NZD</cbc:TaxCurrencyCode>")}<cbc:DocumentCurrencyCode>`,
+        ),
+        `<cac:TaxTotal>${times(4 * n, '<cbc:TaxAmount currencyID="EUR">1.00</cbc:TaxAmount>')}</cac:TaxTotal>`,
+      ),
+    );
+    const run = (n: number) => toUbl(docs.get(n) as BookkeeDocument);
+    const refused = run(1000);
+    // Refused for the schema (the second codes, the second amounts), which the
+    // kept checks report over their own: they're all read first.
+    expect(refused.ok ? [] : refused.refusals.map((r) => r.rule)).toEqual(["unmapped", "unmapped"]);
+    // 8 times the codes and amounts: about 8 times the time; searching the
+    // amounts at each code, about 45.
+    expect(growth(run, 1000)).toBeLessThan(18);
+    // 8,000 in about 0.7 s: held under 3.5 s, where the search took 7 s.
+    expect(bestMs(() => run(8000))).toBeLessThan(3500);
+  }, 180_000);
+
+  test("breakdown rows each at their own percent: each new tax code's id looked up, not searched for", () => {
+    const row = (i: number) =>
+      `<cac:TaxSubtotal><cbc:TaxableAmount currencyID="AUD">0.00</cbc:TaxableAmount><cbc:TaxAmount currencyID="AUD">0.00</cbc:TaxAmount><cac:TaxCategory><cbc:ID>S</cbc:ID><cbc:Percent>${20 + (i + 1) / 100_000}</cbc:Percent><cac:TaxScheme><cbc:ID>GST</cbc:ID></cac:TaxScheme></cac:TaxCategory></cac:TaxSubtotal>`;
+    // 28,000 rows of 8 elements each: within the parser's 250,000.
+    const make = (n: number) =>
+      MULTI.replace(
+        "</cac:TaxTotal>",
+        `${Array.from({ length: n }, (_, i) => row(i)).join("")}</cac:TaxTotal>`,
+      );
+    const xml = new Map([1750, 28_000].map((n) => [n, make(n)]));
+    // A code for each row, and the example's own three.
+    expect(toJson(xml.get(1750) as string).document.tax_codes).toHaveLength(1753);
+    // 16 times the rows and codes: about 19 times the time; searching the
+    // codes for each new id, about 60.
+    expect(growth((n) => toJson(xml.get(n) as string), 1750, 16)).toBeLessThan(32);
+    // 28,000 in about 0.6 s: held under 1.8 s, where the search took 2.5 s.
+    expect(bestMs(() => toJson(xml.get(28_000) as string))).toBeLessThan(1800);
+  }, 180_000);
+
   const discount =
     '<cac:AllowanceCharge><cbc:ChargeIndicator>false</cbc:ChargeIndicator><cbc:Amount currencyID="AUD">0.00</cbc:Amount><cac:TaxCategory><cbc:ID>S</cbc:ID><cbc:Percent>0</cbc:Percent><cac:TaxScheme><cbc:ID>GST</cbc:ID></cac:TaxScheme></cac:TaxCategory></cac:AllowanceCharge>';
   const discounts = (n: number) =>

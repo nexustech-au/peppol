@@ -1853,6 +1853,31 @@ describe("toJson: each item's GST is its net × its percent, rounded, and its to
     expect(near.lineGst).toEqual([]);
   });
 
+  test("two rows at one code are summed against its items' GST, and warned at the first", () => {
+    // 100.00 at 10% is 10.00: rows of 5.00 and 5.00 hold, 5.00 and 6.00 don't.
+    const at = (second: string) =>
+      gst(
+        invoice({
+          lines: [{ ...S10, net: "100.00" }],
+          rows: [
+            { ...S10, base: "50.00", amount: "5.00" },
+            { ...S10, base: "50.00", amount: second },
+          ],
+        }),
+      );
+    const held = at("5.00");
+    expect(held.lines).toEqual(["10.00"]);
+    expect(held.lineGst).toEqual([]);
+    expect(at("6.00").lineGst).toEqual([
+      {
+        code: "W_LINE_GST",
+        detail:
+          "The GST of the items at S10, each its net × its percent rounded, sums to 10.00; the breakdown's is 11.00, more than 0.01 an item away (1 item), which toUbl refuses",
+        pointer: "/taxes/0",
+      },
+    ]);
+  });
+
   test("the row's allowance is toUbl's: one minor unit an item at each target, 0.001 in BHD at 1.1.4", () => {
     // 10.000 × 10% is 1.000; the row's 1.005 is 0.005 off: within 0.01 at
     // 1.1.3, more than 0.001 at 1.1.4.
