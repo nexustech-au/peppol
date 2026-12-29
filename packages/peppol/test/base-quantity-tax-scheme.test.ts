@@ -865,18 +865,17 @@ describe("taxes other than GST are refused (tax_not_gst)", () => {
       expect([path, refusals(withFragment(path, xml("WET")))] as unknown[]).toEqual([path, wet]);
     }
     expect(unchecked).toBeGreaterThan(cases.length - 4);
-    // Placement reads no index in the last step: one without is read as [1].
-    // In GST it is refused just as that one is; in another scheme it is
-    // refused wherever that one is.
+    // Placement reads no index in the last step: one without is read as [1],
+    // and refused just as that one is, in GST or not.
     for (const { path, xml } of cases) {
       const first = path.replace(/\[\d+\]$/, "[1]");
       const bare = path.replace(/\[\d+\]$/, "");
-      expect([bare, refusals(withFragment(bare, xml("GST")))] as unknown[]).toEqual([
-        bare,
-        refusals(withFragment(first, xml("GST"))),
-      ]);
-      if (refusals(withFragment(first, xml("WET"))).length > 0)
-        expect([bare, refusals(withFragment(bare, xml("WET"))).length > 0]).toEqual([bare, true]);
+      for (const id of ["GST", "WET"])
+        expect([bare, id, refusals(withFragment(bare, xml(id)))] as unknown[]).toEqual([
+          bare,
+          id,
+          refusals(withFragment(first, xml(id))),
+        ]);
     }
     // A ChargeIndicator that isn't an xs:boolean fails the schema: refused under `unmapped`,
     // in GST or not, on the document, on a line, or inside a kept line.

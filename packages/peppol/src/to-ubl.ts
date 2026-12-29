@@ -73,6 +73,7 @@ import { keptExistsFindings } from "./kept-exists";
 import {
   elementMismatch,
   keptAttribute,
+  keptPath,
   keptUnchecked,
   type ReachMemo,
   schemaFailures,
@@ -4373,7 +4374,8 @@ function convert(
   const money = (step: string, value: string | undefined, pointer: string) =>
     b.leaf(step, value, pointer, cur);
   const fragments = peppol?.unmapped ?? [];
-  const fragmentPaths = new Set(fragments.map((f) => f.path));
+  // As placement reads them: a last step with no index is [1].
+  const fragmentPaths = new Set(fragments.map((f) => keptPath(f.path)));
 
   const taxCategory = (step: string, tax: IRow | undefined, pointer: string): Built => {
     const code = categoryCode(tax);
@@ -5059,18 +5061,6 @@ function keptAlwaysWritten(doc: IDoc, path: string, root: string): boolean {
     `^/${root}/cac:AllowanceCharge\\[(\\d+)\\](?:/cac:TaxCategory\\[1\\])?$`,
   ).exec(parent);
   return ac !== null && inRange(Number(ac[1]), (doc.allowances_charges ?? []).length);
-}
-
-/**
- * A kept element's path as placement reads it. Placement looks up the parent
- * by its path as the output's paths are written, and appends the element there,
- * whatever the last step says; a fragment whose last step names another
- * element is refused (elementMismatch). So the last step names the element,
- * with or without an index: one without is read as [1], as the kept checks
- * read it. A kept attribute's path is as given.
- */
-function keptPath(path: string): string {
-  return path.includes("/@") || /\[\d+\]$/.test(path) ? path : `${path}[1]`;
 }
 
 /** A category's ID as the validator reads it, outer XML whitespace aside. */
