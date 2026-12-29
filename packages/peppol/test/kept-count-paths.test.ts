@@ -6,7 +6,7 @@
 // exactly what its [1] form gives.
 import { describe, expect, test } from "bun:test";
 import type { BookkeeDocument } from "../src/document";
-import { keptCountFindings } from "../src/kept-counts";
+import { COUNTED_RULES, keptCountFindings } from "../src/kept-counts";
 import { toUbl } from "../src/to-ubl";
 import { parseXml } from "../src/xml/parse";
 import { NS as XMLNS, type XmlElement } from "../src/xml/tree";
@@ -325,6 +325,42 @@ const CASES: Case[] = [
   }),
 ];
 
+const keptAt = (i: number) => `/ext/org.peppol/unmapped/${i}`;
+
+/** The two count rules no written document reaches (see below), at the outcomes toUbl has. */
+const UNREACHED: (Omit<Case, "expect"> & { expect: unknown })[] = [
+  {
+    rule: "ibr-sr-28",
+    doc: "base",
+    before: [{ path: `${means(2)}/cac:PaymentMandate[1]`, xml: mandate() }],
+    path: `${means(2)}/cac:PaymentMandate[1]/cbc:ID`,
+    xml: leaf("cbc:ID"),
+    expect: { warnings: [["W_UNMAPPED_NOT_PLACED", keptAt(1)]] },
+  },
+  {
+    rule: "ibr-sr-28",
+    doc: "base",
+    path: `${means(2)}/cac:PaymentMandate`,
+    xml: mandate(mark(), mark()),
+    expect: { refusals: [["unmapped", [keptAt(0)]]] },
+  },
+  {
+    rule: "ibr-sr-62",
+    doc: "base",
+    before: [{ path: `${line}/cac:DespatchLineReference[1]`, xml: despatch() }],
+    path: `${line}/cac:DespatchLineReference[1]/cac:DocumentReference`,
+    xml: `<cac:DocumentReference ${NS}><cbc:ID>${mark()}</cbc:ID></cac:DocumentReference>`,
+    expect: { refusals: [["unmapped", [keptAt(1)]]] },
+  },
+  {
+    rule: "ibr-sr-62",
+    doc: "base",
+    path: `${line}/cac:DespatchLineReference`,
+    xml: despatch(mark(), mark()),
+    expect: { refusals: [["unmapped", [keptAt(0)]]] },
+  },
+];
+
 const run = (c: Case, path: string, target: Target) =>
   toUbl(
     {
@@ -339,7 +375,6 @@ const outcome = (c: Case, path: string, target: Target) => {
     ? { xml: out.xml, warnings: out.report.warnings.map((w) => [w.code, w.pointer]) }
     : { refusals: out.refusals.map((r) => [r.rule, r.reason, r.pointers]) };
 };
-const keptAt = (i: number) => `/ext/org.peppol/unmapped/${i}`;
 const label = (c: Case, target: Target) => `${target} ${c.rule} ${c.doc} ${c.path}`;
 
 describe("count rules on a kept element at the place each counts", () => {
@@ -352,8 +387,8 @@ describe("count rules on a kept element at the place each counts", () => {
         true,
       ]);
     }
-    // With ibr-sr-28 and ibr-sr-62, below: every rule in src/kept-counts.ts.
-    expect(new Set(CASES.map((c) => c.rule)).size).toBe(14);
+    // With ibr-sr-28 and ibr-sr-62, below: every count rule, so a new one without a case fails.
+    expect(new Set([...CASES, ...UNREACHED].map((c) => c.rule))).toEqual(new Set(COUNTED_RULES));
   });
 
   test("each [1] form is refused exactly under its rule over the count, and written within it", () => {
@@ -428,39 +463,6 @@ describe("count rules on a kept element at the place each counts", () => {
 // is pinned at those outcomes, and its row is evaluated on a tree that holds
 // two.
 describe("the two count rules no written document reaches", () => {
-  const UNREACHED: (Omit<Case, "expect"> & { expect: unknown })[] = [
-    {
-      rule: "ibr-sr-28",
-      doc: "base",
-      before: [{ path: `${means(2)}/cac:PaymentMandate[1]`, xml: mandate() }],
-      path: `${means(2)}/cac:PaymentMandate[1]/cbc:ID`,
-      xml: leaf("cbc:ID"),
-      expect: { warnings: [["W_UNMAPPED_NOT_PLACED", keptAt(1)]] },
-    },
-    {
-      rule: "ibr-sr-28",
-      doc: "base",
-      path: `${means(2)}/cac:PaymentMandate`,
-      xml: mandate(mark(), mark()),
-      expect: { refusals: [["unmapped", [keptAt(0)]]] },
-    },
-    {
-      rule: "ibr-sr-62",
-      doc: "base",
-      before: [{ path: `${line}/cac:DespatchLineReference[1]`, xml: despatch() }],
-      path: `${line}/cac:DespatchLineReference[1]/cac:DocumentReference`,
-      xml: `<cac:DocumentReference ${NS}><cbc:ID>${mark()}</cbc:ID></cac:DocumentReference>`,
-      expect: { refusals: [["unmapped", [keptAt(1)]]] },
-    },
-    {
-      rule: "ibr-sr-62",
-      doc: "base",
-      path: `${line}/cac:DespatchLineReference`,
-      xml: despatch(mark(), mark()),
-      expect: { refusals: [["unmapped", [keptAt(0)]]] },
-    },
-  ];
-
   test("toUbl refuses or leaves unplaced each, the same with no last index", () => {
     for (const target of TARGETS)
       for (const c of UNREACHED) {
