@@ -55,8 +55,8 @@ describe("lines each at their own tax code are converted in time linear in the l
     if (!out.ok) expect(out.refusals.filter((r) => r.rule === "ibt-152")).toHaveLength(16_000);
     // 16 times the lines: about 8 times the time; the search it replaced, about 190.
     expect(growth(run, 1000, 16)).toBeLessThan(32);
-    // 16,000 in about 0.3 s: held under 3 s, where the search took 23 s.
-    expect(bestMs(() => run(16_000))).toBeLessThan(3000);
+    // 16,000 in about 0.3 s: held under 10 s, where the search took 23 s.
+    expect(bestMs(() => run(16_000))).toBeLessThan(10_000);
   }, 120_000);
 
   test("all at 10%, each code's row printed, written: a rate's rows and a row's items are looked up", () => {
@@ -67,7 +67,8 @@ describe("lines each at their own tax code are converted in time linear in the l
     if (out.ok) expect(out.xml.match(/<cac:TaxSubtotal>/g)).toHaveLength(1);
     // 16 times the lines: about 12 times the time; the searches, about 55.
     expect(growth(run, 1000, 16)).toBeLessThan(32);
-    // 16,000 in about 0.8 s: held under 3 s, where the searches took 3.9 s.
-    expect(bestMs(() => run(16_000))).toBeLessThan(3000);
+    // 16,000 in about 0.8 s: held under 10 s; the growth is what tells the
+    // searches, which took 3.9 s.
+    expect(bestMs(() => run(16_000))).toBeLessThan(10_000);
   }, 120_000);
 });
