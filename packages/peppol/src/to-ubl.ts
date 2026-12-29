@@ -59,11 +59,11 @@ import { gstDecimals } from "./gst-decimals";
 import { identifierFormatRule } from "./identifier-formats";
 import {
   codeGroupsOf,
+  groupKey,
   groupsOf,
   type Item,
   type ItemInput,
   type ItemRefusal,
-  inGroup,
   type RateGroup,
   resolveItem,
 } from "./items";
@@ -1807,6 +1807,20 @@ function convert(
   // Each document allowance or charge with a second standard rate kept as
   // received, refused when reading its first fails a check (see toUbl).
   const secondCategories = refuseSecond ? secondCategoriesOf(given) : new Map<number, number>();
+  // Each id's first tax code, as a scan with === finds it: one with no id,
+  // or no entry, is undefined's; NaN is no code's. Made on first use.
+  let firstCodes: Map<unknown, { percent?: unknown } | null | undefined> | undefined;
+  const firstCodeOf = () => {
+    if (firstCodes === undefined) {
+      firstCodes = new Map();
+      for (const c of (given.tax_codes ?? []) as ({ id?: unknown; percent?: unknown } | null)[]) {
+        const id = c?.id;
+        const nan = typeof id === "number" && Number.isNaN(id);
+        if (!nan && !firstCodes.has(id)) firstCodes.set(id, c);
+      }
+    }
+    return firstCodes;
+  };
   const doc: IDoc = {
     ...given,
     lines: given.lines?.map((line, i) => {
@@ -1833,7 +1847,7 @@ function convert(
       // that reads it is checked.
       const second = secondCategories.get(i);
       if (second !== undefined) {
-        const firstPercent = given.tax_codes?.find((c) => c?.id === ac.tax?.code)?.percent;
+        const firstPercent = firstCodeOf().get(ac.tax?.code)?.percent;
         refuse(
           kind === "charge" ? "ibt-102" : "ibt-095",
           "invalid_value",
@@ -2601,14 +2615,16 @@ function convert(
   // its GST that × its rate. UBL has one row a category and rate, so the rows
   // of one (a ledger's expense and capital codes, say) are written as one,
   // at the first, their exact sum.
-  const inRow = (g: RateGroup, row: IRow) => {
+  // Every printed row of a rate: one a code, or more. By the rate's key, so
+  // a rate's rows are found without reading every row.
+  const printedByKey = new Map<string, number[]>();
+  printedRows.forEach((row, k) => {
     const code = categoryCode(row);
-    return (
-      code !== undefined && inGroup(g, code, code === "O" ? undefined : (dec(row.percent) ?? ZERO))
-    );
-  };
-  // Every printed row of a rate: one a code, or more.
-  const rowsOfGroup = (g: RateGroup) => printedRows.flatMap((row, k) => (inRow(g, row) ? [k] : []));
+    if (code === undefined) return;
+    const key = groupKey(code, code === "O" ? undefined : (dec(row.percent) ?? ZERO));
+    entryOf(printedByKey, key).push(k);
+  });
+  const rowsOfGroup = (g: RateGroup) => printedByKey.get(groupKey(g.code, g.rate)) ?? [];
   // A breakdown printed in the GST tax total with rows in another scheme
   // only, kept as received: it was printed, so no GST row is added, and the
   // categories with no row are refused (-01, below).
@@ -2631,15 +2647,17 @@ function convert(
   // (Not in the pass for the kept fragments' findings, which leaves the
   // refused rows out: there the rows are added, as before.)
   const keptRowsOnly = !keptOnly && printedRows.length === 0 && keptRowCategories.length > 0;
-  const addedRows = keptRowsOnly
-    ? []
-    : codeGroups.filter((g) => !printedRows.some((row) => row.id === g.ref));
+  const printedIds = new Set(printedRows.map((row) => row.id));
+  const addedRows = keptRowsOnly ? [] : codeGroups.filter((g) => !printedIds.has(g.ref));
   // Beside a printed row whose code can't be read, which codes have none isn't known.
   const rowCodesKnown = printedRows.every((row) => row.id !== undefined);
   // A rate's rows, printed and added, by their index in the rows written.
+  const addedByKey = new Map<string, number[]>();
+  for (const [j, a] of addedRows.entries())
+    entryOf(addedByKey, groupKey(a.code, a.rate)).push(printedRows.length + j);
   const rowsInGroup = (g: RateGroup) => [
     ...rowsOfGroup(g),
-    ...addedRows.flatMap((a, j) => (inGroup(g, a.code, a.rate) ? [printedRows.length + j] : [])),
+    ...(addedByKey.get(groupKey(g.code, g.rate)) ?? []),
   ];
   const addedAt = (k: number) => addedRows[k - printedRows.length];
   const idOf = (k: number) => (k < printedRows.length ? printedRows[k]?.id : addedAt(k)?.ref);
@@ -2718,9 +2736,12 @@ function convert(
       )
         continue;
       ownChecked.add(g);
+      // The group's items by code, in order: each row's are its code's.
+      const byRef = new Map<unknown, Item[]>();
+      for (const item of g.items) entryOf(byRef, item.ref).push(item);
       for (const k of ks) {
         const row = printedRows[k] as IRow;
-        const mine = g.items.filter((item) => item.ref === row.id);
+        const mine = byRef.get(row.id) ?? [];
         const signed = (d: Decimal, item: Item) => ({
           units: d.units * item.sign,
           scale: d.scale,
@@ -2752,6 +2773,13 @@ function convert(
       }
     }
   const ownFailed = new Set(ownRefusals.map((o) => o.group));
+  // The rows, printed and added, of a rate one of whose printed rows is off
+  // its own code's items. Made on first use.
+  let ownFailedRowSet: Set<number> | undefined;
+  const ownFailedRows = () => {
+    ownFailedRowSet ??= new Set([...ownFailed].flatMap(rowsInGroup));
+    return ownFailedRowSet;
+  };
   // When one code with a rate above 0 has no printed row, its row's GST is
   // the GST total less the other rows' (printed, or 0.00 for the zero
   // categories), when that is within a minor unit an item (its lines,
@@ -2931,8 +2959,14 @@ function convert(
     }
   // Two standard-rated rows for one code: PINT allows them, but the code's
   // GST is then printed twice. Z, E, G and O are one row a category (-01).
+  // Each id's first row (an id that isn't itself, NaN, is no row's).
+  const firstRowOf = new Map<unknown, number>();
   printedRows.forEach((row, k) => {
-    const first = printedRows.findIndex((r) => r.id !== undefined && r.id === row.id);
+    const nan = typeof row.id === "number" && Number.isNaN(row.id);
+    if (row.id !== undefined && !nan && !firstRowOf.has(row.id)) firstRowOf.set(row.id, k);
+  });
+  printedRows.forEach((row, k) => {
+    const first = firstRowOf.get(row.id) ?? -1;
     if (first < 0 || first === k || categoryCode(row) !== "S") return;
     refuse(
       "ibt-118",
@@ -3029,14 +3063,20 @@ function convert(
         (c): c is string => c !== undefined,
       ),
     );
+    const rowsOfCode = new Map<string, number[]>();
+    printedRows.forEach((row, k) => {
+      const code = categoryCode(row);
+      if (code !== undefined) entryOf(rowsOfCode, code).push(k);
+    });
+    const groupCodes = new Set(groups.map((g) => g.code));
     for (const code of codes) {
-      const rows = printedRows.flatMap((row, k) => (categoryCode(row) === code ? [k] : []));
+      const rows = rowsOfCode.get(code) ?? [];
       // Rows for distinct codes of a category its items use are one rate,
       // merged into one row, whether or not their figures can be read. Rows
       // for a category no item uses aren't merged: there is no rate to merge
       // them into, so they are written as given, and -01 fires.
       const ids = rows.map((k) => printedRows[k]?.id);
-      const used = allItems ? groups.some((g) => g.code === code) : itemCodes.has(code);
+      const used = allItems ? groupCodes.has(code) : itemCodes.has(code);
       const merged =
         used && ids.every((id) => id !== undefined) && new Set(ids).size === ids.length;
       if (code === "S" && !itemCodes.has("S")) {
@@ -3275,20 +3315,21 @@ function convert(
   ];
   // The rows are complete when each item's rate, from its code, has one:
   // printed, or added from items whose figures are all known.
+  // (By groupKey, equal just when the category matches and, but for Z, E,
+  // G and O, the rate.)
+  const printedKeys = new Set(
+    printedRows.flatMap((row) => {
+      const rowCode = categoryCode(row);
+      return rowCode === undefined ? [] : [groupKey(rowCode, dec(row.percent) ?? ZERO)];
+    }),
+  );
   const rowsComplete =
     allItems ||
     [...lines, ...acs].every((x) => {
       const code = categoryCode(x.tax);
       if (code === undefined) return false;
       const rate = code === "O" ? undefined : (dec(x.tax?.percent) ?? ZERO);
-      return printedRows.some((row) => {
-        const rowCode = categoryCode(row);
-        return (
-          rowCode === code &&
-          (["Z", "E", "G", "O"].includes(code) ||
-            compare(dec(row.percent) ?? ZERO, rate ?? ZERO) === 0)
-        );
-      });
+      return printedKeys.has(groupKey(code, rate));
     });
   // The rows each PINT row rule fired for: their base (-08) or GST (051, -09).
   const rowRuleFired = { base: new Set<number>(), gst: new Set<number>() };
@@ -3385,10 +3426,7 @@ function convert(
       const k = Number(/^\/taxes\/(\d+)\//.exec(f.pointers[0] ?? "")?.[1] ?? -1);
       // A rate's row as written, beside a printed row of it off its own code's
       // items: that is refused, and the sums of the row it is in follow from it.
-      if (
-        /^aligned-ibrp-(051|[szego]-0[89])-aunz$/.test(f.rule) &&
-        groups.some((g) => ownFailed.has(g) && rowsInGroup(g).includes(k))
-      )
+      if (/^aligned-ibrp-(051|[szego]-0[89])-aunz$/.test(f.rule) && ownFailedRows().has(k))
         continue;
       if (/^aligned-ibrp-[szego]-08-aunz$/.test(f.rule)) rowRuleFired.base.add(k);
       if (/^aligned-ibrp-(051|[szego]-09)-aunz$/.test(f.rule)) rowRuleFired.gst.add(k);
@@ -5106,6 +5144,16 @@ function docAcCategories(
   )
     return childrenNamed(el, NS.cac, "TaxCategory");
   return [];
+}
+
+/** The list at `key`, made empty when there is none. */
+function entryOf<K, V>(map: Map<K, V[]>, key: K): V[] {
+  let list = map.get(key);
+  if (list === undefined) {
+    list = [];
+    map.set(key, list);
+  }
+  return list;
 }
 
 /** Whether a 1-based UBL index names one of `count` items given. */

@@ -14,7 +14,7 @@
  * currency (0.01 in AUD, 0.001 in BHD at 1.1.4) of net × the code's
  * percent, and 0.00 in categories Z, E, G and O.
  */
-import { categoryCode, type ResolvedTax } from "./arithmetic";
+import { categoryCode, decimalKey, type ResolvedTax } from "./arithmetic";
 import {
   add,
   compare,
@@ -264,35 +264,40 @@ export interface RateGroup {
   gst: Decimal;
 }
 
-/** Whether a category and percent is a group's: Z, E, G and O by category alone. */
-export function inGroup(group: RateGroup, code: string, rate: Decimal | undefined): boolean {
-  return (
-    group.code === code && (ZERO_RATED.has(code) || compare(group.rate ?? ZERO, rate ?? ZERO) === 0)
-  );
+/**
+ * A category and percent as a key: equal for two just when they are one
+ * group's, the same category at the same rate. Z, E, G and O by category
+ * alone; no percent is 0.
+ */
+export function groupKey(code: string, rate: Decimal | undefined): string {
+  return ZERO_RATED.has(code) ? code : `${code} ${decimalKey(rate ?? ZERO)}`;
 }
 
 /** The items grouped by category and rate, in the order first seen. */
 export function groupsOf(items: readonly Item[]): RateGroup[] {
   // Z, E, G and O: one row a category, as PINT sums them (z-08 and the rest).
-  return grouped(items, (g, item, rate) => inGroup(g, item.code, rate));
+  return grouped(items, (item, rate) => groupKey(item.code, rate));
 }
 
 /** The items grouped by tax code, in the order first seen: each is one rate's. */
 export function codeGroupsOf(items: readonly Item[]): RateGroup[] {
-  return grouped(items, (g, item) => g.ref === item.ref);
+  return grouped(items, (item) => item.ref);
 }
 
 function grouped(
   items: readonly Item[],
-  same: (group: RateGroup, item: Item, rate: Decimal | undefined) => boolean,
+  keyOf: (item: Item, rate: Decimal | undefined) => string,
 ): RateGroup[] {
   const groups: RateGroup[] = [];
+  const byKey = new Map<string, RateGroup>();
   for (const item of items) {
     const rate = item.code === "O" ? undefined : item.rate;
-    let group = groups.find((g) => same(g, item, rate));
+    const key = keyOf(item, rate);
+    let group = byKey.get(key);
     if (group === undefined) {
       group = { code: item.code, rate, ref: item.ref, items: [], base: ZERO, gst: ZERO_CENTS };
       groups.push(group);
+      byKey.set(key, group);
     }
     group.items.push(item);
     const signed = (d: Decimal) => (item.sign < 0n ? { units: -d.units, scale: d.scale } : d);
