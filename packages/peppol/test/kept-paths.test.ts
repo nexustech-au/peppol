@@ -5,11 +5,13 @@
  * or warned of as not placed, as it is with a space there.
  */
 import { describe, expect, test } from "bun:test";
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
+import { join } from "node:path";
 import type { BookkeeDocument } from "../src/document";
 import { PeppolXmlError } from "../src/errors";
+import { keptPath, keptUnchecked, secondStandardRate } from "../src/kept-fragments";
 import { toUbl } from "../src/to-ubl";
-import { toJson, VECTORS } from "./helpers";
+import { HAVE_ARTEFACTS, toJson, VECTORS } from "./helpers";
 
 const NS =
   'xmlns:cac="urn:oasis:names:specification:ubl:schema:xsd:CommonAggregateComponents-2" ' +
@@ -116,4 +118,120 @@ describe("kept paths with a line break, separator or NUL in them", () => {
     const nul = `${written.xml.slice(0, at)}<z:e xmlns:z="urn:&#0;x">V</z:e>${written.xml.slice(at)}`;
     expect(() => toJson(nul, { target: TARGET })).toThrow(PeppolXmlError);
   });
+});
+
+const scheme = (id: string) => `<cac:TaxScheme><cbc:ID>${id}</cbc:ID></cac:TaxScheme>`;
+const category = (id: string, percent = "10") =>
+  `<cbc:ID>S</cbc:ID><cbc:Percent>${percent}</cbc:Percent>${scheme(id)}`;
+const el = (name: string, inner: string) => `<${name} ${NS}>${inner}</${name}>`;
+const rowOf = (id: string) =>
+  `<cbc:TaxableAmount currencyID="AUD">0.00</cbc:TaxableAmount><cbc:TaxAmount currencyID="AUD">0.00</cbc:TaxAmount><cac:TaxCategory>${category(id)}</cac:TaxCategory>`;
+const taxTotal = (id: string) =>
+  el(
+    "cac:TaxTotal",
+    `<cbc:TaxAmount currencyID="AUD">0.00</cbc:TaxAmount><cac:TaxSubtotal>${rowOf(id)}</cac:TaxSubtotal>`,
+  );
+
+/** Kept at [1], each where toUbl reads its place: refused for its scheme, counted, or not placed. */
+const AT_ONE: readonly [string, string][] = [
+  [
+    "/Invoice/cac:InvoiceLine[1]",
+    el(
+      "cac:InvoiceLine",
+      `<cbc:ID>1</cbc:ID><cbc:InvoicedQuantity unitCode="EA">1</cbc:InvoicedQuantity><cbc:LineExtensionAmount currencyID="AUD">1.00</cbc:LineExtensionAmount><cac:Item><cbc:Name>K</cbc:Name><cac:ClassifiedTaxCategory>${category("VAT")}</cac:ClassifiedTaxCategory></cac:Item><cac:Price><cbc:PriceAmount currencyID="AUD">1.00</cbc:PriceAmount></cac:Price>`,
+    ),
+  ],
+  [
+    "/Invoice/cac:InvoiceLine[1]/cac:Item[1]/cac:ClassifiedTaxCategory[1]/cac:TaxScheme[1]",
+    el("cac:TaxScheme", "<cbc:ID>VAT</cbc:ID>"),
+  ],
+  [
+    "/Invoice/cac:InvoiceLine[1]/cac:Item[1]/cac:ClassifiedTaxCategory[1]",
+    el("cac:ClassifiedTaxCategory", category("VAT")),
+  ],
+  ["/Invoice/cac:TaxTotal[1]", taxTotal("VAT")],
+  ["/Invoice/cac:TaxTotal[1]/cac:TaxSubtotal[1]", el("cac:TaxSubtotal", rowOf("VAT"))],
+  [
+    "/Invoice/cac:AllowanceCharge[1]",
+    el(
+      "cac:AllowanceCharge",
+      `<cbc:ChargeIndicator>false</cbc:ChargeIndicator><cbc:AllowanceChargeReason>R</cbc:AllowanceChargeReason><cbc:Amount currencyID="AUD">1.00</cbc:Amount><cac:TaxCategory>${category("VAT")}</cac:TaxCategory>`,
+    ),
+  ],
+  [
+    "/Invoice/cac:AllowanceCharge[1]/cac:TaxCategory[1]/cac:TaxScheme[1]",
+    el("cac:TaxScheme", "<cbc:ID>VAT</cbc:ID>"),
+  ],
+  [
+    "/Invoice/cac:AllowanceCharge[1]/cac:TaxCategory[1]",
+    el("cac:TaxCategory", category("GST", "15")),
+  ],
+  // A line's tax total in another scheme, on a line given and on one that isn't.
+  ["/Invoice/cac:InvoiceLine[1]/cac:TaxTotal[1]", taxTotal("WET")],
+  ["/Invoice/cac:InvoiceLine[9]/cac:TaxTotal[1]", taxTotal("WET")],
+  ["/Invoice/cbc:Note[1]", el("cbc:Note", "Kept")],
+];
+
+describe("kept paths with no index on their last step", () => {
+  test("keptPath reads a last element step with no index as [1], and leaves the rest as given", () => {
+    expect(keptPath("/Invoice/cac:TaxTotal")).toBe("/Invoice/cac:TaxTotal[1]");
+    expect(keptPath("/Invoice/cac:TaxTotal[2]")).toBe("/Invoice/cac:TaxTotal[2]");
+    expect(keptPath("/Invoice/cbc:ID/@schemeID")).toBe("/Invoice/cbc:ID/@schemeID");
+    expect(keptPath("/Invoice/cac:InvoiceLine/cbc:Note")).toBe(
+      "/Invoice/cac:InvoiceLine/cbc:Note[1]",
+    );
+  });
+
+  test("each is checked, refused or left unplaced exactly as its [1] form is", () => {
+    for (const [path, xml] of AT_ONE) {
+      const bare = path.slice(0, -"[1]".length);
+      expect([bare, outcome(bare, xml)]).toEqual([bare, outcome(path, xml)]);
+      expect(keptUnchecked({ path: bare, xml }, TARGET)).toEqual(
+        keptUnchecked({ path, xml }, TARGET),
+      );
+    }
+    // Neither reads as kept unchecked a tax total in another scheme on a line not given.
+    expect(outcome("/Invoice/cac:InvoiceLine[9]/cac:TaxTotal", taxTotal("WET"))).toBe(
+      "written W_UNMAPPED_NOT_PLACED",
+    );
+  });
+
+  test("a second category on a document allowance with no index is the one at [2] only when it says so", () => {
+    const second = {
+      path: "/Invoice/cac:AllowanceCharge[1]/cac:TaxCategory",
+      xml: el("cac:TaxCategory", category("GST", "15")),
+    };
+    expect(secondStandardRate(second, () => "10")).toBe(
+      secondStandardRate({ ...second, path: `${second.path}[1]` }, () => "10"),
+    );
+    expect(secondStandardRate({ ...second, path: `${second.path}[2]` }, () => "10")).toBe(0);
+  });
+
+  test.if(HAVE_ARTEFACTS)(
+    "every official example's kept fragment at [1] leaves the same rules unchecked with no index",
+    () => {
+      let read = 0;
+      for (const target of ["pint-aunz@1.1.3", "pint-aunz@1.1.4"] as const)
+        for (const kind of ["trn-invoice", "trn-creditnote"]) {
+          const dir = join(
+            new URL("../../../", import.meta.url).pathname,
+            "artefacts/cache",
+            target,
+            kind,
+            "example",
+          );
+          for (const name of readdirSync(dir))
+            for (const f of toJson(readFileSync(join(dir, name)), { target }).document.ext?.[
+              "org.peppol"
+            ]?.unmapped ?? []) {
+              if (!f.path.endsWith("[1]")) continue;
+              read++;
+              expect(keptUnchecked({ ...f, path: f.path.slice(0, -3) }, target)).toEqual(
+                keptUnchecked(f, target),
+              );
+            }
+        }
+      expect(read).toBeGreaterThan(100);
+    },
+  );
 });

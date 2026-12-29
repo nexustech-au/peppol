@@ -244,6 +244,16 @@ interface Node {
   attrs: readonly string[];
 }
 
+/**
+ * A kept path as placement reads it: a last element step with no index is at
+ * [1], as toUbl places and checks it. A kept attribute's path is as given.
+ * Every test here of where a fragment is reads its path so, so a fragment
+ * at cac:TaxTotal is judged as the one at cac:TaxTotal[1].
+ */
+export function keptPath(path: string): string {
+  return path.includes("/@") || /\[\d+\]$/.test(path) ? path : `${path}[1]`;
+}
+
 /** The document root a path starts with: CreditNote, else Invoice. */
 function rootOf(path: string): "Invoice" | "CreditNote" {
   return path.startsWith("/CreditNote") ? "CreditNote" : "Invoice";
@@ -858,8 +868,9 @@ export function keptUnchecked(
 ): string[] {
   if (typeof fragment?.path !== "string" || typeof fragment.xml !== "string") return [];
   const el = elementOf(fragment);
-  if (el !== undefined && holdsOtherScheme(el) && refusedForScheme(fragment.path, el)) return [];
-  return uncheckedRules(fragment, target, keptEvaluated(fragment.path), memo);
+  const at = keptPath(fragment.path);
+  if (el !== undefined && holdsOtherScheme(el) && refusedForScheme(at, el)) return [];
+  return uncheckedRules(fragment, target, keptEvaluated(at), memo);
 }
 
 /**
@@ -1012,7 +1023,7 @@ export function uncheckedRules(
       !evaluated.has(id) &&
       !COUNTED_RULES.has(id) &&
       !EXISTS_RULE_IDS.has(id) &&
-      !valueRulesAt(fragment.path).has(id),
+      !valueRulesAt(keptPath(fragment.path)).has(id),
   );
 }
 
@@ -1030,7 +1041,7 @@ export function secondStandardRate(
 ): number | undefined {
   const m =
     /^\/(?:Invoice|CreditNote)\/cac:AllowanceCharge\[(\d+)\]\/cac:TaxCategory\[(\d+)\]$/.exec(
-      fragment.path,
+      keptPath(fragment.path),
     );
   if (m === null || Number(m[2]) < 2) return undefined;
   let el: XmlElement;
