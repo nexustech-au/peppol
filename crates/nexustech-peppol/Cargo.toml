@@ -1,6 +1,6 @@
 [package]
 name = "nexustech-peppol"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2024"
 rust-version = "1.88"
 description = "Validate PINT A-NZ (Peppol) UBL invoices and credit notes offline: UBL 2.1 XSD, then the shared PINT and PINT A-NZ Schematron, against pinned official artefacts."
