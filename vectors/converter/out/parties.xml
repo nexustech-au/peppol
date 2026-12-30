@@ -101,7 +101,6 @@
     <cbc:InvoicedQuantity unitCode="EA">1</cbc:InvoicedQuantity>
     <cbc:LineExtensionAmount currencyID="AUD">45.00</cbc:LineExtensionAmount>
     <cac:Item>
-      <cbc:Description>Desk lamp</cbc:Description>
       <cbc:Name>Desk lamp</cbc:Name>
       <cac:ClassifiedTaxCategory>
         <cbc:ID>S</cbc:ID>

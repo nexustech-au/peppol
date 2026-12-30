@@ -32,8 +32,8 @@
     "ibt-162"
   ],
   "document": {
-    "$schema": "https://bookkee.dev/schema/invoice/v1",
-    "bookkee": "0.2",
+    "bookkee": "0.3",
+    "id": "019400a0-0000-7000-8000-000000000013",
     "type": "invoice",
     "currency": "AUD",
     "number": "INV-1002",
@@ -43,7 +43,7 @@
       "name": "Harbour Office Supplies Pty Ltd",
       "tax_id": {
         "scheme": "AU:ABN",
-        "value": "51824753556"
+        "value": "51824753556001"
       },
       "address": {
         "lines": ["Level 2", "12 Wharf St", "Rear entrance"],
@@ -61,10 +61,6 @@
           "scheme": "AU:ABN",
           "value": "51824753556",
           "legal": true
-        },
-        {
-          "scheme": "AU:GST_BRANCH",
-          "value": "001"
         }
       ],
       "endpoint": {
@@ -113,27 +109,32 @@
       "purchase_order": "PO-7782",
       "customer_account": "CUST-0042"
     },
+    "tax_codes": [
+      {
+        "id": "S10",
+        "category": "GST",
+        "rate": "standard",
+        "percent": "10"
+      }
+    ],
     "lines": [
       {
         "id": "1",
-        "description": "Desk lamp",
+        "name": "Desk lamp",
         "quantity": "1",
-        "unit_code": "EA",
         "unit": "each",
+        "unit_code": "EA",
         "unit_price": "45.00",
         "tax": {
-          "category": "GST",
-          "rate": "standard",
-          "percent": "10"
+          "code": "S10",
+          "amount": "4.50"
         },
         "net": "45.00"
       }
     ],
     "taxes": [
       {
-        "category": "GST",
-        "rate": "standard",
-        "percent": "10",
+        "code": "S10",
         "base": "45.00",
         "amount": "4.50"
       }
@@ -148,7 +149,7 @@
   },
   "expect": {
     "ok": true,
-    "derived": ["ibt-153"],
+    "derived": [],
     "warnings": []
   },
   "options": {

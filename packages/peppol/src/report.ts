@@ -2,7 +2,10 @@ import type { Target } from "./targets";
 
 /** A term the converter wrote that the source didn't state. */
 export interface DerivedTerm {
-  /** The business term, such as "ibt-034". */
+  /**
+   * The business term, such as "ibt-034"; or "tax.amount" for an item's
+   * GST, which has none.
+   */
   ibt: string;
   /** The value written, or "" when the term was left out. */
   value: string;
@@ -12,12 +15,19 @@ export interface DerivedTerm {
   pointer?: string;
   /** The UBL element path written (toUbl). */
   path?: string;
+  /**
+   * The given values it was made from, as JSON Pointers (toUbl): the ABN or
+   * NZBN an address or legal id came from, or the rows merged into one.
+   */
+  from?: string[];
 }
 
 /** Something the caller should know about. */
 export interface ConversionWarning {
   /** Such as "W_ARITH_TOTAL". */
   code: string;
+  /** The PINT rule the warning comes from, such as "ibr-co-15", when there is one. */
+  rule?: string;
   detail: string;
   pointer?: string;
   path?: string;

@@ -1,13 +1,16 @@
 /**
  * Code lists used by PINT A-NZ invoices and credit notes, as typed constants
- * with a lookup. Each list names its public source and the version its codes
- * and labels were taken from. Lists marked `complete: false` hold only the
- * codes this package needs or that are common on Australian and New Zealand
- * invoices; a code outside them may still be valid.
+ * with a lookup. Each list names its public source and the version its labels
+ * were taken from.
  *
- * The lists are written from the publishers' own lists, not from OpenPeppol's
- * validation artefacts.
+ * For a list PINT A-NZ checks codes against (currencies, countries, allowance
+ * and charge reasons, payment means, units, electronic address schemes and
+ * ICD schemes), `has` is that list, from `pint-code-lists.ts`, at either
+ * target: there is one copy of the codes. `codes` gives each its label; a
+ * list marked `complete: false` labels only some of the codes `has` accepts.
  */
+import { type PintCodeLists, pintCodeLists } from "./pint-code-lists";
+import { TARGETS } from "./targets";
 
 /** One code and its label. */
 export interface Code {
@@ -42,13 +45,26 @@ interface Meta {
   complete: boolean;
 }
 
-function codeList(meta: Meta, entries: readonly (readonly [string, string])[]): CodeList {
+/** A PINT A-NZ code list, at either target (each target's list is a subset of 1.1.4's). */
+function pint(list: keyof PintCodeLists): ReadonlySet<string> {
+  return new Set(TARGETS.flatMap((target) => [...pintCodeLists(target)[list]]));
+}
+
+/**
+ * A code list. With `accepts`, `has` is that set (a PINT A-NZ list), and every
+ * labelled code is in it (a test checks).
+ */
+function codeList(
+  meta: Meta,
+  entries: readonly (readonly [string, string])[],
+  accepts?: ReadonlySet<string>,
+): CodeList {
   const labels = new Map(entries);
   const codes = Object.freeze(entries.map(([code, label]) => Object.freeze({ code, label })));
   return Object.freeze({
     ...meta,
     codes,
-    has: (code: string) => labels.has(code),
+    has: (code: string) => (accepts ?? labels).has(code),
     label: (code: string) => labels.get(code),
   });
 }
@@ -200,6 +216,7 @@ const CURRENCY_ENTRIES: readonly (readonly [string, string, number | null])[] = 
   ["CHW", "WIR Franc", 2],
   ["CLF", "Unidad de Fomento", 4],
   ["CLP", "Chilean Peso", 0],
+  ["CNH", "Renminbi (offshore)", 2],
   ["CNY", "Yuan Renminbi", 2],
   ["COP", "Colombian Peso", 2],
   ["COU", "Unidad de Valor Real", 2],
@@ -356,10 +373,11 @@ export const ISO4217: CodeList = codeList(
     source:
       "ISO 4217 list one, maintained by SIX Financial Information, https://www.six-group.com/en/products-services/financial-information/data-standards.html",
     version:
-      "List one as current in 2026 (XCG and ZWG added; ANG, BGN, HRK, SLL and ZWL withdrawn)",
+      "List one as current in 2026 (XCG and ZWG added; ANG, BGN, HRK, SLL and ZWL withdrawn), with CNH from European Commission, EN 16931 code lists values v17b (genericode 2026-05-15), Currency list, https://ec.europa.eu/digital-building-blocks/sites/display/DIGITAL/Registry+of+supporting+artefacts+to+implement+EN16931",
     complete: true,
   },
   CURRENCY_ENTRIES.map(([code, label]) => [code, label] as const),
+  pint("currency"),
 );
 
 const MINOR_UNITS = new Map(CURRENCY_ENTRIES.map(([code, , minor]) => [code, minor]));
@@ -383,9 +401,10 @@ export const EAS: CodeList = codeList(
     id: "EAS",
     name: "Electronic Address Scheme (EAS)",
     source:
-      "European Commission, CEF eDelivery EAS code list, https://ec.europa.eu/digital-building-blocks/sites/display/DIGITAL/Registry+of+supporting+artefacts+to+implement+EN16931",
-    version: "Version 13 (2024); codes withdrawn before then are left out",
-    complete: false,
+      "European Commission, Electronic Address Scheme code list, https://ec.europa.eu/digital-building-blocks/sites/display/DIGITAL/Registry+of+supporting+artefacts+to+implement+EN16931",
+    version:
+      "Version 17 (published September 2026), the codes PINT A-NZ 1.1.3 and 1.1.4 list (1.1.4 adds 9960)",
+    complete: true,
   },
   [
     ["0002", "System Information et Repertoire des Entreprise et des Etablissements: SIRENE"],
@@ -404,6 +423,12 @@ export const EAS: CodeList = codeList(
     ["0135", "SIA Object Identifiers"],
     ["0142", "SECETI Object Identifiers"],
     ["0151", "Australian Business Number (ABN) Scheme"],
+    ["0154", "Identification number of economic subjects: (ICO)"],
+    [
+      "0158",
+      "Identification number of economic subject (ICO) Act on State Statistics of 29 November 2001, § 27",
+    ],
+    ["0177", "Odette International Limited"],
     ["0183", "Swiss Unique Business Identification Number (UIDB)"],
     ["0184", "DIGSTORG"],
     ["0188", "Corporate Number of The Social Security and Tax Number System"],
@@ -427,6 +452,16 @@ export const EAS: CodeList = codeList(
     ["0213", "Finnish Organization Value Add Tax Identifier"],
     ["0215", "Net service ID"],
     ["0216", "OVTcode"],
+    ["0218", "Unified registration number (Latvia)"],
+    ["0221", "The registered number of the qualified invoice issuer"],
+    ["0230", "National e-Invoicing Framework"],
+    ["0235", "UAE Tax Identification Number (TIN)"],
+    ["0240", "Register of legal persons (in French : Répertoire des personnes morales)"],
+    ["0242", "OpenPeppol Service Provider Identification Scheme (SPIS)"],
+    ["0244", "Tax Identification (Tax ID), Nigeria"],
+    ["0245", "Tax identification number (DIČ, Slovakia)"],
+    ["0246", "German Electronic Business Address"],
+    ["0248", "Oman Value Added Tax Identification Number (VATIN)"],
     ["9910", "Hungary VAT number"],
     ["9913", "Business Registers Network"],
     ["9914", "Österreichische Umsatzsteuer-Identifikationsnummer"],
@@ -468,7 +503,9 @@ export const EAS: CodeList = codeList(
     ["9953", "Holy See (Vatican City State) VAT number"],
     ["9957", "French VAT number"],
     ["9959", "Employer Identification Number (EIN, USA)"],
+    ["9960", "Taiwan Unified Business Number (UBN)"],
   ],
+  pint("eas"),
 );
 
 // ---------------------------------------------------------------------------
@@ -480,8 +517,10 @@ export const UNCL4461: CodeList = codeList(
   {
     id: "UNCL4461",
     name: "Payment means code",
-    source: "UN/CEFACT UNTDID 4461, https://service.unece.org/trade/untdid/d16b/tred/tred4461.htm",
-    version: "D.16B",
+    source:
+      "UN/CEFACT UNTDID 4461, https://service.unece.org/trade/untdid/d16b/tred/tred4461.htm, as PINT A-NZ lists it, with PINT's Z01 to Z08, https://docs.peppol.eu/poac/aunz/pint-aunz/trn-invoice/codelist/UNCL4461/",
+    version:
+      "D.16B, as PINT A-NZ 1.1.3 and 1.1.4 list it; 98 from European Commission, EN 16931 code lists values v17b (genericode 2026-05-15), Payment list, https://ec.europa.eu/digital-building-blocks/sites/display/DIGITAL/Registry+of+supporting+artefacts+to+implement+EN16931; Z01 to Z08 from the PINT A-NZ Billing 1.1.3 specification's code list page",
     complete: true,
   },
   [
@@ -556,7 +595,6 @@ export const UNCL4461: CodeList = codeList(
     ["66", "Promissory note signed by a third party"],
     ["67", "Promissory note signed by a third party and endorsed by a bank"],
     ["68", "Online payment service"],
-    ["69", "Transfer Advice"],
     ["70", "Bill drawn by the creditor on the debtor"],
     ["74", "Bill drawn by the creditor on a bank"],
     ["75", "Bill drawn by the creditor, endorsed by another bank"],
@@ -570,8 +608,18 @@ export const UNCL4461: CodeList = codeList(
     ["95", "Free format giro"],
     ["96", "Requested method for payment was not used"],
     ["97", "Clearing between partners"],
+    ["98", "JP, Electronically Recorded Monetary Claims"],
+    ["Z01", "GIRO (Singapore, Malaysa)"],
+    ["Z02", "PayNow Corporate (Singapore)"],
+    ["Z03", "DuitNow (Malaysia)"],
+    ["Z04", "FPX (Malaysia)"],
+    ["Z05", "JomPay (Malaysia)"],
+    ["Z06", "MyDebit (Malaysia)"],
+    ["Z07", "RENTAS (Malaysia)"],
+    ["Z08", "Telegraphic Transfer (TT, Malaysia)"],
     ["ZZZ", "Mutually defined"],
   ],
+  pint("paymentMeans"),
 );
 
 // ---------------------------------------------------------------------------
@@ -608,6 +656,7 @@ export const UNCL5189: CodeList = codeList(
     ["104", "Standard"],
     ["105", "Yearly turnover"],
   ],
+  pint("allowanceReason"),
 );
 
 /** UNTDID 7161 special service codes, used as charge reasons. */
@@ -615,9 +664,11 @@ export const UNCL7161: CodeList = codeList(
   {
     id: "UNCL7161",
     name: "Special service description code (charges)",
-    source: "UN/CEFACT UNTDID 7161, https://service.unece.org/trade/untdid/d16b/tred/tred7161.htm",
-    version: "D.16B",
-    complete: false,
+    source:
+      "UN/CEFACT UNTDID 7161, https://service.unece.org/trade/untdid/d16b/tred/tred7161.htm, as EN 16931 code lists values v17b list it",
+    version:
+      "D.16B, with PRV from European Commission, EN 16931 code lists values v17b (genericode 2026-05-15), Charge list, https://ec.europa.eu/digital-building-blocks/sites/display/DIGITAL/Registry+of+supporting+artefacts+to+implement+EN16931",
+    complete: true,
   },
   [
     ["AA", "Advertising"],
@@ -770,6 +821,7 @@ export const UNCL7161: CodeList = codeList(
     ["PAA", "Phosphatizing (steel treatment)"],
     ["PC", "Packing"],
     ["PL", "Palletizing"],
+    ["PRV", "Price variation"],
     ["RAB", "Repacking"],
     ["RAC", "Repair"],
     ["RAD", "Returnable container"],
@@ -798,6 +850,7 @@ export const UNCL7161: CodeList = codeList(
     ["YY", "Split pick-up"],
     ["ZZZ", "Mutually defined"],
   ],
+  pint("chargeReason"),
 );
 
 // ---------------------------------------------------------------------------
@@ -854,6 +907,7 @@ export const REC20: CodeList = codeList(
     ["XPX", "Pallet"],
     ["XRO", "Roll"],
   ],
+  pint("unit"),
 );
 
 /**
@@ -955,16 +1009,19 @@ const UNIT_ALIASES: Readonly<Record<string, string>> = {
 
 /**
  * Map a unit as printed to a Rec 20/21 code: case-insensitive and
- * plural-tolerant ("Hrs", "hours" → "HUR"). A Rec 20 code itself is returned
- * as is. `undefined` when the unit isn't known.
+ * plural-tolerant ("Hrs", "hours" → "HUR"). A labelled code (one of
+ * {@link REC20}'s `codes`) is returned as is; another code PINT A-NZ lists is
+ * not, since printed text such as "KGS" or "CTN" is more likely a word than
+ * that code. `undefined` when the unit isn't known.
  */
 export function unitCodeFor(printed: string): string | undefined {
   const text = printed.trim().replace(/\.$/, "");
-  if (REC20.has(text)) return text;
+  if (REC20.label(text) !== undefined) return text;
   const lower = text.toLowerCase();
   const candidates = [lower, lower.replace(/s$/, ""), lower.replace(/es$/, "")];
   for (const candidate of candidates) {
-    const code = UNIT_ALIASES[candidate];
+    // Own keys only: "constructor" or "__proto__" isn't a unit.
+    const code = Object.hasOwn(UNIT_ALIASES, candidate) ? UNIT_ALIASES[candidate] : undefined;
     if (code !== undefined) return code;
   }
   return undefined;
@@ -972,8 +1029,288 @@ export function unitCodeFor(printed: string): string | undefined {
 
 /** The readable label for a unit code: from {@link UNIT_LABELS}, else the code. */
 export function unitLabel(code: string): string {
-  return UNIT_LABELS[code] ?? code;
+  return (Object.hasOwn(UNIT_LABELS, code) ? UNIT_LABELS[code] : undefined) ?? code;
 }
+
+// ---------------------------------------------------------------------------
+// ISO 3166-1 country codes
+// ---------------------------------------------------------------------------
+
+/** Country codes, as for an item's country of origin (ibt-159, ibr-cl-15). */
+export const ISO3166: CodeList = codeList(
+  {
+    id: "ISO3166",
+    name: "ISO 3166-1 alpha-2 country codes",
+    source: "ISO 3166 Maintenance Agency, https://www.iso.org/iso-3166-country-codes.html",
+    version: "ISO 3166-1:2020, with 1A and XI, which PINT A-NZ also accepts",
+    complete: true,
+  },
+  [
+    ["1A", "Kosovo (a code PINT A-NZ accepts beside ISO 3166-1)"],
+    ["AD", "Andorra"],
+    ["AE", "United Arab Emirates"],
+    ["AF", "Afghanistan"],
+    ["AG", "Antigua and Barbuda"],
+    ["AI", "Anguilla"],
+    ["AL", "Albania"],
+    ["AM", "Armenia"],
+    ["AO", "Angola"],
+    ["AQ", "Antarctica"],
+    ["AR", "Argentina"],
+    ["AS", "American Samoa"],
+    ["AT", "Austria"],
+    ["AU", "Australia"],
+    ["AW", "Aruba"],
+    ["AX", "Åland Islands"],
+    ["AZ", "Azerbaijan"],
+    ["BA", "Bosnia and Herzegovina"],
+    ["BB", "Barbados"],
+    ["BD", "Bangladesh"],
+    ["BE", "Belgium"],
+    ["BF", "Burkina Faso"],
+    ["BG", "Bulgaria"],
+    ["BH", "Bahrain"],
+    ["BI", "Burundi"],
+    ["BJ", "Benin"],
+    ["BL", "Saint Barthélemy"],
+    ["BM", "Bermuda"],
+    ["BN", "Brunei Darussalam"],
+    ["BO", "Bolivia"],
+    ["BQ", "Bonaire, Sint Eustatius and Saba"],
+    ["BR", "Brazil"],
+    ["BS", "Bahamas"],
+    ["BT", "Bhutan"],
+    ["BV", "Bouvet Island"],
+    ["BW", "Botswana"],
+    ["BY", "Belarus"],
+    ["BZ", "Belize"],
+    ["CA", "Canada"],
+    ["CC", "Cocos (Keeling) Islands"],
+    ["CD", "Congo, Democratic Republic of the"],
+    ["CF", "Central African Republic"],
+    ["CG", "Congo"],
+    ["CH", "Switzerland"],
+    ["CI", "Côte d'Ivoire"],
+    ["CK", "Cook Islands"],
+    ["CL", "Chile"],
+    ["CM", "Cameroon"],
+    ["CN", "China"],
+    ["CO", "Colombia"],
+    ["CR", "Costa Rica"],
+    ["CU", "Cuba"],
+    ["CV", "Cabo Verde"],
+    ["CW", "Curaçao"],
+    ["CX", "Christmas Island"],
+    ["CY", "Cyprus"],
+    ["CZ", "Czechia"],
+    ["DE", "Germany"],
+    ["DJ", "Djibouti"],
+    ["DK", "Denmark"],
+    ["DM", "Dominica"],
+    ["DO", "Dominican Republic"],
+    ["DZ", "Algeria"],
+    ["EC", "Ecuador"],
+    ["EE", "Estonia"],
+    ["EG", "Egypt"],
+    ["EH", "Western Sahara"],
+    ["ER", "Eritrea"],
+    ["ES", "Spain"],
+    ["ET", "Ethiopia"],
+    ["FI", "Finland"],
+    ["FJ", "Fiji"],
+    ["FK", "Falkland Islands (Malvinas)"],
+    ["FM", "Micronesia"],
+    ["FO", "Faroe Islands"],
+    ["FR", "France"],
+    ["GA", "Gabon"],
+    ["GB", "United Kingdom"],
+    ["GD", "Grenada"],
+    ["GE", "Georgia"],
+    ["GF", "French Guiana"],
+    ["GG", "Guernsey"],
+    ["GH", "Ghana"],
+    ["GI", "Gibraltar"],
+    ["GL", "Greenland"],
+    ["GM", "Gambia"],
+    ["GN", "Guinea"],
+    ["GP", "Guadeloupe"],
+    ["GQ", "Equatorial Guinea"],
+    ["GR", "Greece"],
+    ["GS", "South Georgia and the South Sandwich Islands"],
+    ["GT", "Guatemala"],
+    ["GU", "Guam"],
+    ["GW", "Guinea-Bissau"],
+    ["GY", "Guyana"],
+    ["HK", "Hong Kong"],
+    ["HM", "Heard Island and McDonald Islands"],
+    ["HN", "Honduras"],
+    ["HR", "Croatia"],
+    ["HT", "Haiti"],
+    ["HU", "Hungary"],
+    ["ID", "Indonesia"],
+    ["IE", "Ireland"],
+    ["IL", "Israel"],
+    ["IM", "Isle of Man"],
+    ["IN", "India"],
+    ["IO", "British Indian Ocean Territory"],
+    ["IQ", "Iraq"],
+    ["IR", "Iran"],
+    ["IS", "Iceland"],
+    ["IT", "Italy"],
+    ["JE", "Jersey"],
+    ["JM", "Jamaica"],
+    ["JO", "Jordan"],
+    ["JP", "Japan"],
+    ["KE", "Kenya"],
+    ["KG", "Kyrgyzstan"],
+    ["KH", "Cambodia"],
+    ["KI", "Kiribati"],
+    ["KM", "Comoros"],
+    ["KN", "Saint Kitts and Nevis"],
+    ["KP", "Korea, Democratic People's Republic of"],
+    ["KR", "Korea, Republic of"],
+    ["KW", "Kuwait"],
+    ["KY", "Cayman Islands"],
+    ["KZ", "Kazakhstan"],
+    ["LA", "Lao People's Democratic Republic"],
+    ["LB", "Lebanon"],
+    ["LC", "Saint Lucia"],
+    ["LI", "Liechtenstein"],
+    ["LK", "Sri Lanka"],
+    ["LR", "Liberia"],
+    ["LS", "Lesotho"],
+    ["LT", "Lithuania"],
+    ["LU", "Luxembourg"],
+    ["LV", "Latvia"],
+    ["LY", "Libya"],
+    ["MA", "Morocco"],
+    ["MC", "Monaco"],
+    ["MD", "Moldova"],
+    ["ME", "Montenegro"],
+    ["MF", "Saint Martin (French part)"],
+    ["MG", "Madagascar"],
+    ["MH", "Marshall Islands"],
+    ["MK", "North Macedonia"],
+    ["ML", "Mali"],
+    ["MM", "Myanmar"],
+    ["MN", "Mongolia"],
+    ["MO", "Macao"],
+    ["MP", "Northern Mariana Islands"],
+    ["MQ", "Martinique"],
+    ["MR", "Mauritania"],
+    ["MS", "Montserrat"],
+    ["MT", "Malta"],
+    ["MU", "Mauritius"],
+    ["MV", "Maldives"],
+    ["MW", "Malawi"],
+    ["MX", "Mexico"],
+    ["MY", "Malaysia"],
+    ["MZ", "Mozambique"],
+    ["NA", "Namibia"],
+    ["NC", "New Caledonia"],
+    ["NE", "Niger"],
+    ["NF", "Norfolk Island"],
+    ["NG", "Nigeria"],
+    ["NI", "Nicaragua"],
+    ["NL", "Netherlands"],
+    ["NO", "Norway"],
+    ["NP", "Nepal"],
+    ["NR", "Nauru"],
+    ["NU", "Niue"],
+    ["NZ", "New Zealand"],
+    ["OM", "Oman"],
+    ["PA", "Panama"],
+    ["PE", "Peru"],
+    ["PF", "French Polynesia"],
+    ["PG", "Papua New Guinea"],
+    ["PH", "Philippines"],
+    ["PK", "Pakistan"],
+    ["PL", "Poland"],
+    ["PM", "Saint Pierre and Miquelon"],
+    ["PN", "Pitcairn"],
+    ["PR", "Puerto Rico"],
+    ["PS", "Palestine, State of"],
+    ["PT", "Portugal"],
+    ["PW", "Palau"],
+    ["PY", "Paraguay"],
+    ["QA", "Qatar"],
+    ["RE", "Réunion"],
+    ["RO", "Romania"],
+    ["RS", "Serbia"],
+    ["RU", "Russian Federation"],
+    ["RW", "Rwanda"],
+    ["SA", "Saudi Arabia"],
+    ["SB", "Solomon Islands"],
+    ["SC", "Seychelles"],
+    ["SD", "Sudan"],
+    ["SE", "Sweden"],
+    ["SG", "Singapore"],
+    ["SH", "Saint Helena, Ascension and Tristan da Cunha"],
+    ["SI", "Slovenia"],
+    ["SJ", "Svalbard and Jan Mayen"],
+    ["SK", "Slovakia"],
+    ["SL", "Sierra Leone"],
+    ["SM", "San Marino"],
+    ["SN", "Senegal"],
+    ["SO", "Somalia"],
+    ["SR", "Suriname"],
+    ["SS", "South Sudan"],
+    ["ST", "Sao Tome and Principe"],
+    ["SV", "El Salvador"],
+    ["SX", "Sint Maarten (Dutch part)"],
+    ["SY", "Syrian Arab Republic"],
+    ["SZ", "Eswatini"],
+    ["TC", "Turks and Caicos Islands"],
+    ["TD", "Chad"],
+    ["TF", "French Southern Territories"],
+    ["TG", "Togo"],
+    ["TH", "Thailand"],
+    ["TJ", "Tajikistan"],
+    ["TK", "Tokelau"],
+    ["TL", "Timor-Leste"],
+    ["TM", "Turkmenistan"],
+    ["TN", "Tunisia"],
+    ["TO", "Tonga"],
+    ["TR", "Türkiye"],
+    ["TT", "Trinidad and Tobago"],
+    ["TV", "Tuvalu"],
+    ["TW", "Taiwan"],
+    ["TZ", "Tanzania"],
+    ["UA", "Ukraine"],
+    ["UG", "Uganda"],
+    ["UM", "United States Minor Outlying Islands"],
+    ["US", "United States of America"],
+    ["UY", "Uruguay"],
+    ["UZ", "Uzbekistan"],
+    ["VA", "Holy See"],
+    ["VC", "Saint Vincent and the Grenadines"],
+    ["VE", "Venezuela"],
+    ["VG", "Virgin Islands (British)"],
+    ["VI", "Virgin Islands (U.S.)"],
+    ["VN", "Viet Nam"],
+    ["VU", "Vanuatu"],
+    ["WF", "Wallis and Futuna"],
+    ["WS", "Samoa"],
+    ["XI", "United Kingdom (Northern Ireland) (a code PINT A-NZ accepts beside ISO 3166-1)"],
+    ["YE", "Yemen"],
+    ["YT", "Mayotte"],
+    ["ZA", "South Africa"],
+    ["ZM", "Zambia"],
+    ["ZW", "Zimbabwe"],
+  ],
+  pint("country"),
+);
+
+// ---------------------------------------------------------------------------
+// ISO 6523 ICD scheme codes
+// ---------------------------------------------------------------------------
+
+/**
+ * ISO 6523 International Code Designators: the schemes an identifier, such
+ * as an item's standard id (ibt-157, ibr-cl-21), may be given in. Codes only:
+ * the issuers' names are in the registry.
+ */
+export const ICD: ReadonlySet<string> = pint("icd");
 
 /** Every code list in this module. */
 export const CODE_LISTS: readonly CodeList[] = [
@@ -985,4 +1322,5 @@ export const CODE_LISTS: readonly CodeList[] = [
   UNCL5189,
   UNCL7161,
   REC20,
+  ISO3166,
 ];

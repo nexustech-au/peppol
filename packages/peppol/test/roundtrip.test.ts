@@ -7,11 +7,17 @@
 import { describe, expect, test } from "bun:test";
 import { readdirSync, readFileSync, writeFileSync } from "node:fs";
 import type { BookkeeDocument } from "../src/document";
-import { toJson } from "../src/to-json";
 import { type ToUblOptions, toUbl } from "../src/to-ubl";
 import { parseXml } from "../src/xml/parse";
 import { NS, stepName, type XmlElement } from "../src/xml/tree";
-import { businessTerms, HAVE_ARTEFACTS, leafFacts, officialExamples, VECTORS } from "./helpers";
+import {
+  businessTerms,
+  HAVE_ARTEFACTS,
+  leafFacts,
+  officialExamples,
+  toJson,
+  VECTORS,
+} from "./helpers";
 
 const examples = officialExamples();
 
@@ -22,6 +28,14 @@ if (!HAVE_ARTEFACTS) {
 }
 
 describe.skipIf(!HAVE_ARTEFACTS)("every official example round-trips UBL → JSON → UBL", () => {
+  test("leafFacts, for a failing round trip's diff, gives each leaf's path, text and attributes, sorted", () => {
+    expect(leafFacts('<a><c x="1"> 2 </c><b>t</b><d><e/></d></a>')).toEqual([
+      "/b = t",
+      "/c = 2 @x=1",
+      "/d/e =",
+    ]);
+  });
+
   test("all 38 examples are present (17 invoices and 2 credit notes per version)", () => {
     expect(examples.length).toBe(38);
   });
@@ -36,8 +50,12 @@ describe.skipIf(!HAVE_ARTEFACTS)("every official example round-trips UBL → JSO
       // Nothing is derived from an official example: every term came from the source.
       expect(out.report.derived).toEqual([]);
       if (businessTerms(out.xml) !== businessTerms(example.xml)) {
-        const a = new Set(leafFacts(example.xml));
-        const b = new Set(leafFacts(out.xml));
+        // A percent is a value: one printed as 10 and 10.00 is one tax code,
+        // written with one text, and toJson records it.
+        const value = (fact: string) =>
+          fact.replace(/(\/Percent = )(\S+)/, (_, at: string, p: string) => `${at}${Number(p)}`);
+        const a = new Set(leafFacts(example.xml).map(value));
+        const b = new Set(leafFacts(out.xml).map(value));
         expect({
           lost: [...a].filter((x) => !b.has(x)),
           added: [...b].filter((x) => !a.has(x)),
@@ -46,6 +64,26 @@ describe.skipIf(!HAVE_ARTEFACTS)("every official example round-trips UBL → JSO
       expect(report.mapped + report.preserved_unmapped).toBeGreaterThan(0);
     },
   );
+
+  test("an example printing one percent two ways: one code, recorded, and it round-trips", () => {
+    const example = examples.find(
+      (e) => e.name === "PINT_AUNZ_invoice.xml" && e.version === "1.1.4",
+    );
+    if (example === undefined) throw new Error("PINT_AUNZ_invoice.xml not found");
+    const { document, report } = toJson(example.xml);
+    expect(document.tax_codes?.filter((c) => c.id.startsWith("S")).map((c) => c.percent)).toEqual([
+      "10",
+    ]);
+    expect(report.derived.filter((d) => d.pointer === "/tax_codes/0/percent")).toEqual([
+      {
+        ibt: "ibt-119",
+        value: "10",
+        reason:
+          "The percent is printed as 10.00 and 10, one rate: one tax code, with the tax breakdown's text",
+        pointer: "/tax_codes/0/percent",
+      },
+    ]);
+  });
 });
 
 interface Vector {
@@ -107,13 +145,23 @@ function elementPaths(root: XmlElement): Set<string> {
   return out;
 }
 
-/** JSON fields UBL can't carry back: the printed unit label, and the GST-inclusive flag once prices are made exclusive. */
+/**
+ * JSON fields UBL can't carry back: the printed unit label, and a line's
+ * GST-inclusive total and GST, as toJson writes each line as its net and rate.
+ */
 const NOT_IN_UBL = [
   /^\/ext\//,
   /^\/evidence\//,
   /^\/lines\/\d+\/unit$/,
-  /^\/totals\/prices_include_tax$/,
+  /^\/lines\/\d+\/base_quantity\/unit$/,
+  /^\/lines\/\d+\/(total|tax\/amount)$/,
 ];
+
+/**
+ * A wallet's fields, which UBL has no place for: toJson reads its ZZZ means
+ * back as given, an account id and a text, and its memo as the payment id.
+ */
+const WALLET_WRITTEN = /^\/payment\/(means\/\d+\/(wallet\/.*|account\/id|text)|reference)$/;
 
 describe("converter vectors (vectors/converter)", () => {
   test("there is a vector for each mapping group, each kind of refusal, and the named cases", () => {
@@ -185,18 +233,28 @@ describe("converter vectors (vectors/converter)", () => {
       expect({ path, pointer, reached }).toEqual({ path, pointer, reached: true });
     }
 
-    // JSON → UBL → JSON is equal but for derived terms.
-    const back = toJson(result.xml).document;
+    // JSON → UBL → JSON is equal but for derived terms, toUbl's or toJson's
+    // (an item's total, the net plus its GST, say).
+    const read = toJson(result.xml, { id: vector.document.id });
+    const back = read.document;
+    const readDerived = read.report.derived.flatMap((d) =>
+      d.pointer === undefined ? [] : [d.pointer],
+    );
     const before = leaves(vector.document);
     const after = leaves(back);
+    const hasWallet = (vector.document.payment?.means ?? []).some((m) => m.wallet !== undefined);
     const allowed = (pointer: string) =>
       NOT_IN_UBL.some((re) => re.test(pointer)) ||
+      (hasWallet && WALLET_WRITTEN.test(pointer)) ||
       notWritten.some((p) => pointer.startsWith(`${p}/`)) ||
       derived.some((p) => pointer === p || pointer.startsWith(`${p}/`));
     const differences: string[] = [];
     for (const [k, v] of before)
       if (after.get(k) !== v && !allowed(k)) differences.push(`${k}: ${v} → ${after.get(k)}`);
-    for (const [k, v] of after) if (!before.has(k) && !allowed(k)) differences.push(`+${k}: ${v}`);
+    // toJson's own derived terms may be added, never changed.
+    for (const [k, v] of after)
+      if (!before.has(k) && !allowed(k) && !readDerived.includes(k))
+        differences.push(`+${k}: ${v}`);
     expect(differences).toEqual([]);
 
     // Converting the output again gives the same UBL (stable).

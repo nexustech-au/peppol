@@ -5,8 +5,8 @@
   "description": "The other side of the paid-receipt rule: an amount due below the total but not 0.00, with no payment label, is the supplier's own arithmetic and fails ibr-co-16 (invoice_invalid).",
   "covers": ["ibr-co-16"],
   "document": {
-    "$schema": "https://bookkee.dev/schema/invoice/v1",
-    "bookkee": "0.2",
+    "bookkee": "0.3",
+    "id": "019400a0-0000-7000-8000-00000000000d",
     "type": "invoice",
     "currency": "AUD",
     "number": "2303",
@@ -31,6 +31,9 @@
       "tax_id": {
         "scheme": "AU:ABN",
         "value": "99000000032"
+      },
+      "address": {
+        "country": "AU"
       }
     },
     "notes": [
@@ -42,6 +45,29 @@
       "tax": "45.00",
       "total": "495.00",
       "due": "295.00"
+    },
+    "tax_codes": [
+      {
+        "id": "S10",
+        "category": "GST",
+        "rate": "standard",
+        "percent": "10"
+      }
+    ],
+    "lines": [
+      {
+        "name": "Labour and materials",
+        "quantity": "1",
+        "unit_price": "450.00",
+        "tax": {
+          "code": "S10",
+          "amount": "45.00"
+        },
+        "net": "450.00"
+      }
+    ],
+    "references": {
+      "buyer_reference": "n/a"
     }
   },
   "expect": {

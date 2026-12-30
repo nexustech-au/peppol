@@ -14,8 +14,8 @@
     "ibt-080"
   ],
   "document": {
-    "$schema": "https://bookkee.dev/schema/invoice/v1",
-    "bookkee": "0.2",
+    "bookkee": "0.3",
+    "id": "019400a0-0000-7000-8000-000000000004",
     "type": "invoice",
     "currency": "AUD",
     "number": "INV-1003",
@@ -69,30 +69,33 @@
       },
       "party_name": "Example Cafe (kitchen door)"
     },
+    "tax_codes": [
+      {
+        "id": "Z",
+        "category": "GST",
+        "rate": "free",
+        "percent": "0"
+      }
+    ],
     "lines": [
       {
         "id": "1",
+        "name": "Coffee beans",
         "description": "Coffee beans 1 kg",
-        "item": {
-          "name": "Coffee beans"
-        },
         "quantity": "5",
-        "unit_code": "KGM",
         "unit": "kg",
+        "unit_code": "KGM",
         "unit_price": "32.00",
         "tax": {
-          "category": "GST",
-          "rate": "free",
-          "percent": "0"
+          "code": "Z",
+          "amount": "0.00"
         },
         "net": "160.00"
       }
     ],
     "taxes": [
       {
-        "category": "GST",
-        "rate": "free",
-        "percent": "0",
+        "code": "Z",
         "base": "160.00",
         "amount": "0.00"
       }

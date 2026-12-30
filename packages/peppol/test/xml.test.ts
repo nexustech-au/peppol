@@ -4,10 +4,21 @@
  *
  */
 import { describe, expect, test } from "bun:test";
+import { readFileSync } from "node:fs";
 import { PeppolXmlError } from "../src/errors";
 import { parseXml } from "../src/xml/parse";
-import { attr, childElements, element, NS, parseStepName, stepName, textOf } from "../src/xml/tree";
+import {
+  attr,
+  childElements,
+  element,
+  NS,
+  parseStepName,
+  stepName,
+  textOf,
+  xmlTrim,
+} from "../src/xml/tree";
 import { canonicalXml, escapeAttribute, escapeText, isXmlSafe, writeXml } from "../src/xml/write";
+import { toJson, VECTORS } from "./helpers";
 
 function code(fn: () => unknown): string {
   try {
@@ -228,5 +239,59 @@ describe("path steps", () => {
       expect(parseStepName(step, NS.invoice)).toEqual({ ns, local });
     }
     expect(parseStepName("zz:Q", NS.invoice)).toEqual({ ns: "", local: "Q" });
+  });
+});
+
+describe("xmlTrim", () => {
+  test("trims outer XML whitespace in linear time, a long run inside the value included", () => {
+    expect(xmlTrim(" \t\r\nA \u00a0B\n\r\t ")).toBe("A \u00a0B");
+    expect(xmlTrim(" \t\r\n")).toBe("");
+    const value = `A${" ".repeat(100_000)}UD`;
+    let start = performance.now();
+    expect(xmlTrim(` ${value}\n`)).toBe(value);
+    expect(performance.now() - start).toBeLessThan(100);
+    // The same value through toJson, as a received invoice's currency code.
+    const xml = readFileSync(
+      new URL("converter/out/allowances-charges.xml", VECTORS),
+      "utf8",
+    ).replace("<cbc:DocumentCurrencyCode>AUD<", `<cbc:DocumentCurrencyCode>${value}<`);
+    expect(xml).toContain(value);
+    start = performance.now();
+    toJson(xml);
+    expect(performance.now() - start).toBeLessThan(1000);
+  });
+});
+
+describe("a limit that isn't a positive safe integer is a RangeError, never no limit", () => {
+  const XML = "<a><b/></a>";
+  test("each bad value, for each limit, in parseXml and toJson", () => {
+    const bad: unknown[] = [
+      0,
+      -1,
+      1.5,
+      Number.NaN,
+      Number.POSITIVE_INFINITY,
+      Number.MAX_SAFE_INTEGER + 1,
+      "100",
+      "",
+      null,
+      true,
+      1n,
+      {},
+      [],
+      { toString: 1, valueOf: 1 },
+      { valueOf: () => 100 },
+    ];
+    for (const key of ["maxBytes", "maxDepth", "maxElements"] as const)
+      for (const value of bad) {
+        expect(() => parseXml(XML, { [key]: value } as never)).toThrow(RangeError);
+        expect(() => toJson(XML, { [key]: value } as never)).toThrow(RangeError);
+      }
+  });
+
+  test("a limit left out keeps its default, and a positive safe integer is used", () => {
+    expect(parseXml(XML, { maxBytes: undefined }).local).toBe("a");
+    expect(parseXml(XML, { maxDepth: 2, maxElements: 2, maxBytes: XML.length }).local).toBe("a");
+    expect(() => parseXml(XML, { maxDepth: 1 })).toThrow("XML is nested deeper than 1");
   });
 });

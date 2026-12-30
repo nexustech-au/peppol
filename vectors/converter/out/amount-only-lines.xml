@@ -94,7 +94,6 @@ Please quote the invoice number</cbc:Note>
     <cbc:InvoicedQuantity unitCode="EA">1</cbc:InvoicedQuantity>
     <cbc:LineExtensionAmount currencyID="AUD">40.00</cbc:LineExtensionAmount>
     <cac:Item>
-      <cbc:Description>Call-out fee</cbc:Description>
       <cbc:Name>Call-out fee</cbc:Name>
       <cac:ClassifiedTaxCategory>
         <cbc:ID>S</cbc:ID>
@@ -113,7 +112,6 @@ Please quote the invoice number</cbc:Note>
     <cbc:InvoicedQuantity unitCode="EA">-1</cbc:InvoicedQuantity>
     <cbc:LineExtensionAmount currencyID="AUD">-15.00</cbc:LineExtensionAmount>
     <cac:Item>
-      <cbc:Description>Refund of last visit's overcharge</cbc:Description>
       <cbc:Name>Refund of last visit's overcharge</cbc:Name>
       <cac:ClassifiedTaxCategory>
         <cbc:ID>S</cbc:ID>
@@ -129,10 +127,9 @@ Please quote the invoice number</cbc:Note>
   </cac:InvoiceLine>
   <cac:InvoiceLine>
     <cbc:ID>3</cbc:ID>
-    <cbc:InvoicedQuantity unitCode="HUR">3</cbc:InvoicedQuantity>
+    <cbc:InvoicedQuantity unitCode="HUR">4</cbc:InvoicedQuantity>
     <cbc:LineExtensionAmount currencyID="AUD">100.00</cbc:LineExtensionAmount>
     <cac:Item>
-      <cbc:Description>Labour</cbc:Description>
       <cbc:Name>Labour</cbc:Name>
       <cac:ClassifiedTaxCategory>
         <cbc:ID>S</cbc:ID>
@@ -143,7 +140,7 @@ Please quote the invoice number</cbc:Note>
       </cac:ClassifiedTaxCategory>
     </cac:Item>
     <cac:Price>
-      <cbc:PriceAmount currencyID="AUD">33.33</cbc:PriceAmount>
+      <cbc:PriceAmount currencyID="AUD">25.00</cbc:PriceAmount>
     </cac:Price>
   </cac:InvoiceLine>
   <cac:InvoiceLine>
@@ -151,7 +148,6 @@ Please quote the invoice number</cbc:Note>
     <cbc:InvoicedQuantity unitCode="EA">-1</cbc:InvoicedQuantity>
     <cbc:LineExtensionAmount currencyID="AUD">-5.00</cbc:LineExtensionAmount>
     <cac:Item>
-      <cbc:Description>Returned part</cbc:Description>
       <cbc:Name>Returned part</cbc:Name>
       <cac:ClassifiedTaxCategory>
         <cbc:ID>S</cbc:ID>

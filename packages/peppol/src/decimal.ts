@@ -6,6 +6,8 @@
  * larger scale of their inputs; rounding is half-up (away from zero on a tie).
  */
 
+import { xmlTrim } from "./xml/tree";
+
 /** A decimal as an integer number of units and a scale. */
 export interface Decimal {
   units: bigint;
@@ -13,24 +15,40 @@ export interface Decimal {
 }
 
 /**
- * The strict decimal pattern of Bookkee JSON: an optional minus, no leading
- * zeros, an optional fraction. "1", "-0.50" and "10.00" match; "+1", ".5",
- * "01" and "1." don't.
+ * The decimal pattern of Bookkee JSON: an optional minus, digits with no
+ * leading zero, and an optional fraction. "1", "-0.50" and "10.00" match;
+ * "+1", ".5", "10.", "0100", " 1" and "" don't.
  */
 export const DECIMAL_PATTERN = /^-?(0|[1-9][0-9]*)(\.[0-9]+)?$/;
 
-/** The lexical space of xs:decimal: "+1", ".5" and "007" are allowed. */
-const XS_DECIMAL = /^[+-]?([0-9]+(\.[0-9]*)?|\.[0-9]+)$/;
+/**
+ * The lexical space of xs:decimal, as UBL and PINT A-NZ accept it: "+1", ".5",
+ * "10." and "0100" match too; "1e2", "1,5", " 1" and "" don't.
+ */
+export const XS_DECIMAL_PATTERN = /^[+-]?([0-9]+(\.[0-9]*)?|\.[0-9]+)$/;
 
-/** True when the string matches the strict Bookkee JSON decimal pattern. */
+/** True when the string is a Bookkee JSON decimal, in the document's one form. */
 export function isDecimalString(value: string): boolean {
   return DECIMAL_PATTERN.test(value);
 }
 
-/** Parse an xs:decimal string. Returns `null` when it isn't one. */
+/**
+ * An xs:decimal from UBL, in the Bookkee JSON form with every decimal place
+ * kept: "+1" is "1", ".5" "0.5", "10." "10" and "0100" "100". Outer XML
+ * whitespace aside; a value that isn't an xs:decimal is returned as given.
+ */
+export function plainDecimal(value: string): string {
+  const d = parseDecimal(value);
+  return d === null ? value : format(d);
+}
+
+/**
+ * Parse an xs:decimal string, outer XML whitespace (space, tab, CR, LF) aside, as
+ * the schema reads one. Returns `null` when it isn't one.
+ */
 export function parseDecimal(value: string): Decimal | null {
-  const text = value.trim();
-  if (!XS_DECIMAL.test(text)) return null;
+  const text = xmlTrim(value);
+  if (!XS_DECIMAL_PATTERN.test(text)) return null;
   const negative = text.startsWith("-");
   const unsigned = text.replace(/^[+-]/, "");
   const [whole = "", fraction = ""] = unsigned.split(".");
