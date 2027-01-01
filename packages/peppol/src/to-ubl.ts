@@ -770,10 +770,17 @@ function unknownAt(document: unknown, pointer: string): string[] {
  */
 function knockOn(document: unknown, bad: readonly string[]): (refusal: RefusalEntry) => boolean {
   const tokens = bad.flatMap((pointer) => unknownAt(document, pointer));
+  // A line's own text, ids and origin: no check of its figures or tax reads
+  // them, and their own checks read nothing else.
+  const text =
+    /^\/lines\/\d+\/(id|name|description|sku|buyer_item_id|barcode|origin_country|order_line_ref)(\/|$)/;
   // An item with a bad figure, tax or entry is the bad one's: its own checks
-  // are out too. Its price, quantity, base or allowance percent are its own.
+  // are out too. Its price, quantity, base, text or allowance percent are its own.
   const items = bad.flatMap((b) => {
-    if (/\/(unit_price|quantity|base_quantity|unit|unit_code|id|description|period)(\/|$)/.test(b))
+    if (
+      text.test(b) ||
+      /\/(unit_price|quantity|base_quantity|unit|unit_code|id|description|period)(\/|$)/.test(b)
+    )
       return [];
     if (/^\/(lines\/\d+\/)?allowances_charges\/\d+\/(base|percent|reason|reason_code)$/.test(b))
       return [];
@@ -782,14 +789,13 @@ function knockOn(document: unknown, bad: readonly string[]): (refusal: RefusalEn
     );
     return m === null ? [] : [m[1] as string];
   });
-  // A line with no description has no item name, and a tax with no category
-  // or rate, none at all.
+  // A tax with no category or rate has none at all.
   const covers = bad.flatMap((b) => {
     // A party's endpoint and country can come from its tax id or identifiers.
     const party = /^(\/(?:supplier|buyer))\/(?:tax_id|identifiers)(\/|$)/.exec(b)?.[1];
     if (party !== undefined) return [`${party}/endpoint`, `${party}/address/country`];
-    const m = /^(.*)\/(?:tax\/(?:category|rate)|description)$/.exec(b);
-    return m === null ? [] : [b.endsWith("/description") ? `${m[1]}/item` : `${m[1]}/tax`];
+    const m = /^(.*)\/tax\/(?:category|rate)$/.exec(b);
+    return m === null ? [] : [`${m[1]}/tax`];
   });
   // A line's net is its quantity × price ÷ base quantity, less its allowances
   // and plus its charges (aligned-ibrp-053); a derived price reads its gross
@@ -812,12 +818,15 @@ function knockOn(document: unknown, bad: readonly string[]): (refusal: RefusalEn
   // only a bad value among those is about the item as a whole.
   const item = /^(\/lines\/\d+(\/allowances_charges\/\d+)?|\/allowances_charges\/\d+)$/;
   const itemSet = new Set(items);
-  // A pointer is about a bad value at it, above it, or under it.
+  // A pointer is about a bad value at it, above it, or under it. One at a
+  // line's text is about only a bad value at it, or the line or list it is in.
   const about = (pointer: string, at: PointerSet) =>
-    at.atOrUnder(pointer) ||
-    (at.over(pointer) &&
-      !collection.test(pointer) &&
-      (!item.test(pointer) || itemSet.has(pointer)));
+    text.test(pointer)
+      ? badSet.atOrUnder(pointer)
+      : at.atOrUnder(pointer) ||
+        (at.over(pointer) &&
+          !collection.test(pointer) &&
+          (!item.test(pointer) || itemSet.has(pointer)));
   const totals = valueAt(document, "totals");
   const rows = valueAt(document, "taxes");
   const rowList = Array.isArray(rows) ? (rows as unknown[]) : [];
