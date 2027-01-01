@@ -24,6 +24,7 @@ export const LIST_RULES: Readonly<Record<keyof PintCodeLists, readonly string[]>
   paymentMeans: ["ibr-cl-16"],
   itemClassification: ["ibr-cl-13"],
   documentReference: ["ibr-cl-07"],
+  taxPoint: ["aligned-ibrp-cl-02"],
   // ibr-cl-24 also allows application/xml; PINT A-NZ's own rule doesn't.
   mime: ["aligned-ibrp-cl-04"],
   eas: ["ibr-cl-25"],

@@ -332,8 +332,8 @@ describe("through toUbl", () => {
       );
     const out = toUbl(toJson(xml).document, { target: T114 });
     const named = out.ok ? [] : out.refusals.filter((r) => r.rule === "aligned-ibrp-006");
-    expect(named.map((r) => [...r.pointers].sort())).toEqual([
-      ["/ext/org.peppol/unmapped/0", "/ext/org.peppol/unmapped/1"],
-    ]);
+    // The period's code is read into period.tax_point_code: the tax point date alone is kept.
+    expect(toJson(xml).document.period).toEqual({ start: "2026-11-01", tax_point_code: "3" });
+    expect(named.map((r) => [...r.pointers].sort())).toEqual([["/ext/org.peppol/unmapped/0"]]);
   });
 });

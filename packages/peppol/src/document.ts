@@ -203,6 +203,21 @@ export interface Period {
 }
 
 /**
+ * The invoicing period (ibg-14). It has a start, an end, or both, or only a
+ * `tax_point_code` (ibr-co-19).
+ */
+export interface InvoicePeriod extends Period {
+  /**
+   * When GST falls due, as a code (ibt-008, the period's DescriptionCode):
+   * "3", the invoice's issue date; "35", the delivery date; "432", the date
+   * paid to. Another is refused (aligned-ibrp-cl-02). A document with a tax
+   * point date (ibt-007) can't have one too (aligned-ibrp-006). A line's
+   * period has none.
+   */
+  tax_point_code?: string;
+}
+
+/**
  * How many units a line's price is for (ibg-30's base quantity): 12.00 per
  * 100 screws is `unit_price` "12.00" and a base quantity of "100".
  */
@@ -396,7 +411,7 @@ export interface BookkeeDocument {
   number: string;
   issue_date?: IsoDate;
   due_date?: IsoDate;
-  period?: Period;
+  period?: InvoicePeriod;
   supplier?: Party;
   buyer?: Party;
   references?: References;

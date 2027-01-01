@@ -147,6 +147,9 @@ const PAYMENT_MEANS = set(
     "70 74 75 76 77 78 8 9 91 92 93 94 95 96 97 98 Z01 Z02 Z03 Z04 Z05 Z06 Z07 Z08 ZZZ",
 );
 
+/** UNCL 2005 tax point date codes, as PINT A-NZ restricts them (aligned-ibrp-cl-02): 3, the invoice's issue date; 35, the delivery date; 432, the date paid to. Source: PINT A-NZ Billing 1.1.3 specification, code list UNCL2005; the same at 1.1.4. https://docs.peppol.eu/poac/aunz/pint-aunz/trn-invoice/codelist/UNCL2005/ */
+const TAX_POINT = set("3 35 432");
+
 /** Electronic address schemes (ibr-cl-25), PINT A-NZ 1.1.3. Source: PINT A-NZ Billing 1.1.3 specification, code list eas. https://docs.peppol.eu/poac/aunz/pint-aunz/trn-invoice/codelist/eas/ */
 const EAS_113 = set(
   "0002 0007 0009 0037 0060 0088 0096 0097 0106 0130 0135 0142 0151 0154 0158 0177 0183 0184 0188 " +
@@ -265,6 +268,8 @@ export interface PintCodeLists {
   readonly itemClassification: ReadonlySet<string>;
   /** Reference code qualifiers (UNCL 1153), for a document reference's scheme. */
   readonly documentReference: ReadonlySet<string>;
+  /** Tax point date codes (UNCL 2005), for the invoicing period's. */
+  readonly taxPoint: ReadonlySet<string>;
   /** Media types an attached document may have. */
   readonly mime: ReadonlySet<string>;
   /** Electronic address schemes (EAS). */
@@ -282,6 +287,7 @@ const COMMON = {
   paymentMeans: PAYMENT_MEANS,
   itemClassification: ITEM_CLASSIFICATION,
   documentReference: DOCUMENT_REFERENCE,
+  taxPoint: TAX_POINT,
   mime: MIME,
 } as const;
 
