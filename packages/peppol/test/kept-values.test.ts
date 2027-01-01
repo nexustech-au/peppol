@@ -328,12 +328,28 @@ describe("through toUbl", () => {
       )
       .replace(
         "<cac:OrderReference>",
-        "<cac:InvoicePeriod><cbc:StartDate>2026-11-01</cbc:StartDate><cbc:DescriptionCode>3</cbc:DescriptionCode></cac:InvoicePeriod><cac:OrderReference>",
+        "<cac:InvoicePeriod><cbc:StartDate>2026-11-01</cbc:StartDate><cbc:DescriptionCode>3</cbc:DescriptionCode><cbc:DescriptionCode>35</cbc:DescriptionCode></cac:InvoicePeriod><cac:OrderReference>",
       );
-    const out = toUbl(toJson(xml).document, { target: T114 });
-    const named = out.ok ? [] : out.refusals.filter((r) => r.rule === "aligned-ibrp-006");
-    // The period's code is read into period.tax_point_code: the tax point date alone is kept.
-    expect(toJson(xml).document.period).toEqual({ start: "2026-11-01", tax_point_code: "3" });
-    expect(named.map((r) => [...r.pointers].sort())).toEqual([["/ext/org.peppol/unmapped/0"]]);
+    // The first code is read into period.tax_point_code; the tax point date and
+    // the second code are kept, so the period code's check and this one both fire.
+    for (const target of ["pint-aunz@1.1.3", "pint-aunz@1.1.4"] as const) {
+      const { document } = toJson(xml, { target });
+      expect(document.period).toEqual({ start: "2026-11-01", tax_point_code: "3" });
+      expect(document.ext?.["org.peppol"]?.unmapped?.map((f) => f.path)).toEqual([
+        "/Invoice/cbc:TaxPointDate[1]",
+        "/Invoice/cac:InvoicePeriod[1]/cbc:DescriptionCode[2]",
+      ]);
+      const out = toUbl(document, { target });
+      expect(
+        out.ok ? [] : out.refusals.map((r) => [r.rule, r.reason, [...r.pointers].sort()]),
+      ).toEqual([
+        [
+          "aligned-ibrp-006",
+          "invalid_value",
+          ["/ext/org.peppol/unmapped/0", "/ext/org.peppol/unmapped/1"],
+        ],
+        ["ibr-sr-49", "invalid_value", ["/ext/org.peppol/unmapped/1"]],
+      ]);
+    }
   });
 });
