@@ -1,0 +1,98 @@
+{
+  "$comment": "Converter test vector for @nexustech/au-einvoice. CC0-1.0: no rights reserved. Every party, number and address is fictitious; the ABNs, NZBNs and GST numbers are valid check-digit examples.",
+  "license": "CC0-1.0",
+  "name": "nz-buyer",
+  "description": "An Australian supplier exporting to a New Zealand buyer with an NZBN and a GST number: ibt-049 is 0088:<NZBN>, ibt-047 its NZBN, and ibt-048 its GST number as given.",
+  "covers": ["ibt-046", "ibt-047", "ibt-048", "ibt-049"],
+  "document": {
+    "bookkee": "0.3",
+    "id": "019400a0-0000-7000-8000-000000000027",
+    "type": "invoice",
+    "currency": "AUD",
+    "number": "INV-1201",
+    "issue_date": "2026-11-28",
+    "due_date": "2026-12-20",
+    "supplier": {
+      "name": "Harbour Office Supplies Pty Ltd",
+      "tax_id": {
+        "scheme": "AU:ABN",
+        "value": "51824753556"
+      },
+      "address": {
+        "lines": ["12 Wharf St"],
+        "locality": "Pyrmont",
+        "region": "NSW",
+        "postcode": "2009",
+        "country": "AU"
+      }
+    },
+    "buyer": {
+      "name": "Example Supplies NZ Limited",
+      "tax_id": {
+        "scheme": "NZ:GST",
+        "value": "35-901-981"
+      },
+      "identifiers": [
+        {
+          "scheme": "NZ:NZBN",
+          "value": "9429000000024"
+        }
+      ],
+      "address": {
+        "lines": ["22 Queen St"],
+        "locality": "Auckland",
+        "postcode": "1010",
+        "country": "NZ"
+      }
+    },
+    "references": {
+      "purchase_order": "PO-5521"
+    },
+    "tax_codes": [
+      {
+        "id": "G",
+        "category": "GST",
+        "rate": "export",
+        "percent": "0"
+      }
+    ],
+    "lines": [
+      {
+        "id": "1",
+        "name": "Filing cabinet",
+        "description": "Four-drawer filing cabinet, exported",
+        "quantity": "2",
+        "unit": "each",
+        "unit_code": "EA",
+        "unit_price": "240.00",
+        "tax": {
+          "code": "G",
+          "amount": "0.00"
+        },
+        "net": "480.00"
+      }
+    ],
+    "taxes": [
+      {
+        "code": "G",
+        "base": "480.00",
+        "amount": "0.00"
+      }
+    ],
+    "totals": {
+      "lines": "480.00",
+      "net": "480.00",
+      "tax": "0.00",
+      "total": "480.00",
+      "due": "480.00"
+    }
+  },
+  "expect": {
+    "ok": true,
+    "derived": ["ibt-034", "ibt-049", "ibt-030", "ibt-047"],
+    "warnings": []
+  },
+  "options": {
+    "target": "pint-aunz@1.1.4"
+  }
+}

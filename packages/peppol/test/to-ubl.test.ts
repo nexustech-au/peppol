@@ -3343,7 +3343,7 @@ describe("what toUbl writes", () => {
           identifiers: [
             ...(d[party]?.identifiers ?? []),
             { scheme: "AU:ABN", value: "51100000170", legal: true },
-            { scheme: "NZ:NZBN", value: "9429041234567", legal: true },
+            { scheme: "NZ:NZBN", value: "9429000000048", legal: true },
           ],
         } as never;
       });
@@ -4962,7 +4962,7 @@ describe("one rate's codes merged; the rules that fire", () => {
       doc("payment", (d) => {
         d.buyer = {
           name: "Totara Supplies Limited",
-          tax_id: { scheme: "NZ:NZBN", value: "9429041234563" },
+          tax_id: { scheme: "NZ:NZBN", value: "9429000000024" },
         };
       }),
     );
@@ -4978,15 +4978,15 @@ describe("one rate's codes merged; the rules that fire", () => {
       doc("payment", (d) => {
         d.buyer = {
           name: "Totara Supplies Limited",
-          identifiers: [{ scheme: "NZ:NZBN", value: "9429041234563" }],
+          identifiers: [{ scheme: "NZ:NZBN", value: "9429000000024" }],
           address: { country: "NZ" },
         };
       }),
     );
-    expect(derivedOf(given, "ibt-049")).toEqual(["/buyer/endpoint=0088:9429041234563"]);
-    expect(given.xml).toContain('<cbc:EndpointID schemeID="0088">9429041234563</cbc:EndpointID>');
+    expect(derivedOf(given, "ibt-049")).toEqual(["/buyer/endpoint=0088:9429000000024"]);
+    expect(given.xml).toContain('<cbc:EndpointID schemeID="0088">9429000000024</cbc:EndpointID>');
     expect(given.xml).toMatch(
-      /<cac:PartyIdentification>\s*<cbc:ID schemeID="0088">9429041234563<\/cbc:ID>/,
+      /<cac:PartyIdentification>\s*<cbc:ID schemeID="0088">9429000000024<\/cbc:ID>/,
     );
     // Given with spaces, it is refused, not normalised.
     expect(
@@ -4995,7 +4995,7 @@ describe("one rate's codes merged; the rules that fire", () => {
           doc("payment", (d) => {
             d.buyer = {
               name: "Totara Supplies Limited",
-              identifiers: [{ scheme: "NZ:NZBN", value: " 9429 0412 34563 " }],
+              identifiers: [{ scheme: "NZ:NZBN", value: " 9429 0000 00024 " }],
               address: { country: "NZ" },
             };
           }),
@@ -5234,7 +5234,7 @@ describe("the term named where the XSD fails first; ABNs and NZBNs as their digi
   test("an NZBN as a tax id is refused: it is the GST registration", () => {
     const supplier = refused(
       doc("payment", (d) => {
-        (d.supplier as { tax_id: unknown }).tax_id = { scheme: "NZ:NZBN", value: "9429041234563" };
+        (d.supplier as { tax_id: unknown }).tax_id = { scheme: "NZ:NZBN", value: "9429000000024" };
       }),
     );
     expect(refusalsOf(supplier)).toEqual([
@@ -5249,8 +5249,8 @@ describe("the term named where the XSD fails first; ABNs and NZBNs as their digi
       doc("payment", (d) => {
         d.buyer = {
           name: "Totara Supplies Limited",
-          tax_id: { scheme: "NZ:NZBN", value: "9429041234563" },
-          endpoint: { scheme: "0088", value: "9429041234563" },
+          tax_id: { scheme: "NZ:NZBN", value: "9429000000024" },
+          endpoint: { scheme: "0088", value: "9429000000024" },
           address: { country: "NZ" },
         };
       }),
@@ -5276,16 +5276,16 @@ describe("the term named where the XSD fails first; ABNs and NZBNs as their digi
         d.buyer = {
           name: "Totara Supplies Limited",
           identifiers: [
-            { scheme: "NZ:NZBN", value: "9429 0412 34563" },
-            { scheme: "NZ:NZBN", value: "9429 041234563", legal: true },
+            { scheme: "NZ:NZBN", value: "9429 0000 00024" },
+            { scheme: "NZ:NZBN", value: "9429 000000024", legal: true },
           ],
-          endpoint: { scheme: "0088", value: "9429-0412-34563" },
+          endpoint: { scheme: "0088", value: "9429-0000-00024" },
           address: { country: "NZ" },
         };
       }),
     );
     const ABN = "51824753556";
-    const NZBN = "9429041234563";
+    const NZBN = "9429000000024";
     const at = (rule: string, pointer: string, value: string, ibt: string) => [
       rule,
       "invalid_value",
@@ -5302,10 +5302,10 @@ describe("the term named where the XSD fails first; ABNs and NZBNs as their digi
         "ibr-068",
         "invalid_value",
         ["/buyer/endpoint/value"],
-        "9429-0412-34563 (ibt-049) is written as given: give the GLN as its 13 digits, 9429041234563",
+        "9429-0000-00024 (ibt-049) is written as given: give the GLN as its 13 digits, 9429000000024",
       ],
-      at("ibr-068", "/buyer/identifiers/0/value", "9429 0412 34563", "ibt-046"),
-      at("ibr-068", "/buyer/identifiers/1/value", "9429 041234563", "ibt-047"),
+      at("ibr-068", "/buyer/identifiers/0/value", "9429 0000 00024", "ibt-046"),
+      at("ibr-068", "/buyer/identifiers/1/value", "9429 000000024", "ibt-047"),
     ]);
     // Given as its digits: written as given, and nothing recorded.
     const digits = ok(
@@ -5343,7 +5343,7 @@ describe("the term named where the XSD fails first; ABNs and NZBNs as their digi
           { scheme: "AU:ABN", value: "abc", legal: true },
         ];
         (d.buyer as { endpoint: unknown }).endpoint = { scheme: "0151", value: "12" };
-        (d.buyer as Party).identifiers = [{ scheme: "NZ:NZBN", value: "9429041234564" }];
+        (d.buyer as Party).identifiers = [{ scheme: "NZ:NZBN", value: "9429000000025" }];
       }),
     );
     expect(r.refusals.map((x) => [x.rule, x.reason, x.pointers, x.message])).toEqual([
@@ -5365,7 +5365,7 @@ describe("the term named where the XSD fails first; ABNs and NZBNs as their digi
         "ibr-068",
         "invalid_value",
         ["/buyer/identifiers/0/value"],
-        "9429041234564 (ibt-046) isn't a valid NZBN",
+        "9429000000025 (ibt-046) isn't a valid NZBN",
       ],
     ]);
     // A legal NZBN that isn't one: ibr-068 under ibt-047.
@@ -5373,12 +5373,12 @@ describe("the term named where the XSD fails first; ABNs and NZBNs as their digi
       refused(
         doc("payment", (d) => {
           (d.buyer as Party).identifiers = [
-            { scheme: "NZ:NZBN", value: "9429041234564", legal: true },
+            { scheme: "NZ:NZBN", value: "9429000000025", legal: true },
           ];
         }),
       ).refusals.map((x) => [x.rule, x.message]),
     ).toEqual([
-      ["ibr-068", "9429041234564 (ibt-047) isn't a valid NZBN"],
+      ["ibr-068", "9429000000025 (ibt-047) isn't a valid NZBN"],
       // And the buyer is in AU, where the legal registration is the ABN.
       [
         "aligned-ibr-004-aunz",
@@ -5406,7 +5406,7 @@ describe("the term named where the XSD fails first; ABNs and NZBNs as their digi
         ];
         d.buyer = {
           name: "Totara Supplies Limited",
-          identifiers: [{ scheme: "NZ:NZBN", value: "9429041234563" }],
+          identifiers: [{ scheme: "NZ:NZBN", value: "9429000000024" }],
           address: { country: "NZ" },
         };
       }),

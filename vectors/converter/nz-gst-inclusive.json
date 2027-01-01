@@ -1,0 +1,139 @@
+{
+  "$comment": "Converter test vector for @nexustech/au-einvoice. CC0-1.0: no rights reserved. Every party, number and address is fictitious; the ABNs, NZBNs and GST numbers are valid check-digit examples.",
+  "license": "CC0-1.0",
+  "name": "nz-gst-inclusive",
+  "description": "A New Zealand GST-inclusive invoice: each line gives its GST-inclusive total and its GST at 15%, so its net is total − GST, and its unit price the net ÷ the quantity. The third line's GST is 3/23 of 10.00 rounded (1.30), so its net is 8.70.",
+  "covers": ["ibt-106", "ibt-131", "ibt-146"],
+  "document": {
+    "bookkee": "0.3",
+    "id": "019400a0-0000-7000-8000-000000000029",
+    "type": "invoice",
+    "currency": "NZD",
+    "number": "K-0502",
+    "issue_date": "2026-11-28",
+    "due_date": "2026-12-20",
+    "supplier": {
+      "name": "Example Plumbing NZ Limited",
+      "tax_id": {
+        "scheme": "NZ:GST",
+        "value": "49-091-850"
+      },
+      "identifiers": [
+        {
+          "scheme": "NZ:NZBN",
+          "value": "9429000000017"
+        }
+      ],
+      "address": {
+        "lines": ["10 Lambton Quay"],
+        "locality": "Wellington",
+        "postcode": "6011",
+        "country": "NZ"
+      }
+    },
+    "buyer": {
+      "name": "Example Supplies NZ Limited",
+      "tax_id": {
+        "scheme": "NZ:GST",
+        "value": "35-901-981"
+      },
+      "identifiers": [
+        {
+          "scheme": "NZ:NZBN",
+          "value": "9429000000024"
+        }
+      ],
+      "address": {
+        "lines": ["22 Queen St"],
+        "locality": "Auckland",
+        "postcode": "1010",
+        "country": "NZ"
+      }
+    },
+    "references": {
+      "purchase_order": "PO-5521"
+    },
+    "tax_codes": [
+      {
+        "id": "S15",
+        "category": "GST",
+        "rate": "standard",
+        "percent": "15"
+      }
+    ],
+    "lines": [
+      {
+        "id": "1",
+        "name": "Hot water service",
+        "description": "Hot water cylinder service",
+        "quantity": "1",
+        "unit": "each",
+        "unit_code": "EA",
+        "tax": {
+          "code": "S15",
+          "amount": "15.00"
+        },
+        "total": "115.00"
+      },
+      {
+        "id": "2",
+        "name": "Tap washers",
+        "description": "Tap washer kit",
+        "quantity": "2",
+        "unit": "each",
+        "unit_code": "EA",
+        "tax": {
+          "code": "S15",
+          "amount": "15.00"
+        },
+        "total": "115.00"
+      },
+      {
+        "id": "3",
+        "name": "Sealant",
+        "description": "Thread sealant tape",
+        "quantity": "2",
+        "unit": "each",
+        "unit_code": "EA",
+        "tax": {
+          "code": "S15",
+          "amount": "1.30"
+        },
+        "total": "10.00"
+      }
+    ],
+    "taxes": [
+      {
+        "code": "S15",
+        "base": "208.70",
+        "amount": "31.30"
+      }
+    ],
+    "totals": {
+      "net": "208.70",
+      "tax": "31.30",
+      "total": "240.00",
+      "due": "240.00"
+    }
+  },
+  "expect": {
+    "ok": true,
+    "derived": [
+      "ibt-131",
+      "ibt-131",
+      "ibt-131",
+      "ibt-146",
+      "ibt-146",
+      "ibt-146",
+      "ibt-106",
+      "ibt-034",
+      "ibt-049",
+      "ibt-030",
+      "ibt-047"
+    ],
+    "warnings": []
+  },
+  "options": {
+    "target": "pint-aunz@1.1.4"
+  }
+}

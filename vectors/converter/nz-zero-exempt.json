@@ -1,0 +1,153 @@
+{
+  "$comment": "Converter test vector for @nexustech/au-einvoice. CC0-1.0: no rights reserved. Every party, number and address is fictitious; the ABNs, NZBNs and GST numbers are valid check-digit examples.",
+  "license": "CC0-1.0",
+  "name": "nz-zero-exempt",
+  "description": "A New Zealand supplier's standard (15%), zero-rated (Z) and exempt (E) lines: one tax breakdown per category and rate.",
+  "covers": ["ibt-118", "ibt-119", "ibt-120"],
+  "document": {
+    "bookkee": "0.3",
+    "id": "019400a0-0000-7000-8000-00000000002b",
+    "type": "invoice",
+    "currency": "NZD",
+    "number": "K-0503",
+    "issue_date": "2026-11-28",
+    "due_date": "2026-12-20",
+    "supplier": {
+      "name": "Example Plumbing NZ Limited",
+      "tax_id": {
+        "scheme": "NZ:GST",
+        "value": "49-091-850"
+      },
+      "identifiers": [
+        {
+          "scheme": "NZ:NZBN",
+          "value": "9429000000017"
+        }
+      ],
+      "address": {
+        "lines": ["10 Lambton Quay"],
+        "locality": "Wellington",
+        "postcode": "6011",
+        "country": "NZ"
+      }
+    },
+    "buyer": {
+      "name": "Example Supplies NZ Limited",
+      "tax_id": {
+        "scheme": "NZ:GST",
+        "value": "35-901-981"
+      },
+      "identifiers": [
+        {
+          "scheme": "NZ:NZBN",
+          "value": "9429000000024"
+        }
+      ],
+      "address": {
+        "lines": ["22 Queen St"],
+        "locality": "Auckland",
+        "postcode": "1010",
+        "country": "NZ"
+      }
+    },
+    "references": {
+      "purchase_order": "PO-5521"
+    },
+    "tax_codes": [
+      {
+        "id": "S15",
+        "category": "GST",
+        "rate": "standard",
+        "percent": "15"
+      },
+      {
+        "id": "Z",
+        "category": "GST",
+        "rate": "free",
+        "percent": "0"
+      },
+      {
+        "id": "E",
+        "category": "GST",
+        "rate": "input_taxed",
+        "percent": "0"
+      }
+    ],
+    "lines": [
+      {
+        "id": "1",
+        "name": "Labour",
+        "description": "Plumbing labour",
+        "quantity": "2",
+        "unit": "hour",
+        "unit_code": "HUR",
+        "unit_price": "95.00",
+        "tax": {
+          "code": "S15",
+          "amount": "28.50"
+        },
+        "net": "190.00"
+      },
+      {
+        "id": "2",
+        "name": "Going-concern fittings",
+        "description": "Fittings sold with the business, zero-rated",
+        "quantity": "1",
+        "unit": "each",
+        "unit_code": "EA",
+        "unit_price": "500.00",
+        "tax": {
+          "code": "Z",
+          "amount": "0.00"
+        },
+        "net": "500.00"
+      },
+      {
+        "id": "3",
+        "name": "Residential rent",
+        "description": "Residential rent, exempt",
+        "quantity": "1",
+        "unit": "month",
+        "unit_code": "MON",
+        "unit_price": "1200.00",
+        "tax": {
+          "code": "E",
+          "amount": "0.00"
+        },
+        "net": "1200.00"
+      }
+    ],
+    "taxes": [
+      {
+        "code": "S15",
+        "base": "190.00",
+        "amount": "28.50"
+      },
+      {
+        "code": "Z",
+        "base": "500.00",
+        "amount": "0.00"
+      },
+      {
+        "code": "E",
+        "base": "1200.00",
+        "amount": "0.00"
+      }
+    ],
+    "totals": {
+      "lines": "1890.00",
+      "net": "1890.00",
+      "tax": "28.50",
+      "total": "1918.50",
+      "due": "1918.50"
+    }
+  },
+  "expect": {
+    "ok": true,
+    "derived": ["ibt-034", "ibt-049", "ibt-030", "ibt-047"],
+    "warnings": []
+  },
+  "options": {
+    "target": "pint-aunz@1.1.4"
+  }
+}

@@ -1,0 +1,106 @@
+{
+  "$comment": "Converter test vector for @nexustech/au-einvoice. CC0-1.0: no rights reserved. Every party, number and address is fictitious; the ABNs, NZBNs and GST numbers are valid check-digit examples.",
+  "license": "CC0-1.0",
+  "name": "refusal-nz-no-nzbn",
+  "description": "A New Zealand supplier with its GST number and a GLN electronic address but no NZBN: its legal registration (ibt-030) must be its NZBN, so it is refused under aligned-ibr-002-aunz.",
+  "covers": ["ibt-030"],
+  "document": {
+    "bookkee": "0.3",
+    "id": "019400a0-0000-7000-8000-00000000002e",
+    "type": "invoice",
+    "currency": "NZD",
+    "number": "K-0505",
+    "issue_date": "2026-11-28",
+    "due_date": "2026-12-20",
+    "supplier": {
+      "name": "Example Plumbing NZ Limited",
+      "tax_id": {
+        "scheme": "NZ:GST",
+        "value": "49-091-850"
+      },
+      "address": {
+        "lines": ["10 Lambton Quay"],
+        "locality": "Wellington",
+        "postcode": "6011",
+        "country": "NZ"
+      },
+      "endpoint": {
+        "scheme": "0088",
+        "value": "4012345000009"
+      }
+    },
+    "buyer": {
+      "name": "Example Supplies NZ Limited",
+      "tax_id": {
+        "scheme": "NZ:GST",
+        "value": "35-901-981"
+      },
+      "identifiers": [
+        {
+          "scheme": "NZ:NZBN",
+          "value": "9429000000024"
+        }
+      ],
+      "address": {
+        "lines": ["22 Queen St"],
+        "locality": "Auckland",
+        "postcode": "1010",
+        "country": "NZ"
+      }
+    },
+    "references": {
+      "purchase_order": "PO-5521"
+    },
+    "tax_codes": [
+      {
+        "id": "S15",
+        "category": "GST",
+        "rate": "standard",
+        "percent": "15"
+      }
+    ],
+    "lines": [
+      {
+        "id": "1",
+        "name": "Labour",
+        "description": "Plumbing labour",
+        "quantity": "1",
+        "unit": "hour",
+        "unit_code": "HUR",
+        "unit_price": "95.00",
+        "tax": {
+          "code": "S15",
+          "amount": "14.25"
+        },
+        "net": "95.00"
+      }
+    ],
+    "taxes": [
+      {
+        "code": "S15",
+        "base": "95.00",
+        "amount": "14.25"
+      }
+    ],
+    "totals": {
+      "lines": "95.00",
+      "net": "95.00",
+      "tax": "14.25",
+      "total": "109.25",
+      "due": "109.25"
+    }
+  },
+  "expect": {
+    "ok": false,
+    "refusals": [
+      {
+        "rule": "aligned-ibr-002-aunz",
+        "reason": "missing_term",
+        "kind": "structural"
+      }
+    ]
+  },
+  "options": {
+    "target": "pint-aunz@1.1.4"
+  }
+}

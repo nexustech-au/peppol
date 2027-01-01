@@ -292,7 +292,7 @@ describe("party identifiers", () => {
       at("payment", (d) => {
         d.buyer = {
           name: "Totara Supplies Limited",
-          endpoint: { scheme: "0088", value: "9429041234563" },
+          endpoint: { scheme: "0088", value: "9429000000024" },
           identifiers: [{ scheme: "DUNS", value: "123456789", legal: true }],
           address: { country: "NZ" },
         };
@@ -302,7 +302,7 @@ describe("party identifiers", () => {
     expect(
       at("nz-seller", (d) => {
         const s = d.supplier as Party;
-        s.endpoint = { scheme: "0088", value: "9429041234563" };
+        s.endpoint = { scheme: "0088", value: "9429000000024" };
         s.identifiers = [];
         delete s.tax_id;
       }),
