@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.1 (unreleased)
+
+- **A displaced payment reference is reported.** When a kept fragment gives a payment means its own payment id (`cbc:PaymentID`), that means writes it in place of the payment reference. If no written payment means then carries `payment.reference`, `toUbl` now warns `W_NOT_WRITTEN` at `/payment/reference`, naming each means and the kept fragment whose payment id was written instead. Before, the reference was left out with no warning. A reference written in at least one means is not reported, and BPAY alone keeps its existing warning. It is a warning only: nothing new is refused ([#53](https://github.com/nexustech-au/peppol/issues/53)).
+
 ## 0.3.0
 
 Changes since 0.2.1.

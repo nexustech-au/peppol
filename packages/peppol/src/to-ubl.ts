@@ -4280,20 +4280,46 @@ function convert(
     }
   });
   const means = writtenMeans;
-  // BPAY writes its CRN as the payment id: when every means written is
-  // BPAY, a payment reference has no place.
-  const reference = doc.payment?.reference;
-  if (
-    typeof reference === "string" &&
-    reference.trim() !== "" &&
-    means.length > 0 &&
-    means.every(({ m }) => m.wallet === undefined && isBpay(m))
-  )
-    warn(
-      "W_NOT_WRITTEN",
-      "Not written: BPAY carries the CRN as the payment id (A-NZ Guidance Note 02), so the payment reference has no place",
-      "/payment/reference",
+  // A kept first payment identifier on the k-th written means (not BPAY or a
+  // wallet) is that means' own, in the reference's place; one kept after it
+  // is beside the reference. Kept paths as placement reads them (a last step
+  // with no index is [1]), each to its first fragment's index.
+  const keptIds = new Map<string, number>();
+  (peppol?.unmapped ?? []).forEach((f, i) => {
+    if (typeof f?.path === "string" && !keptIds.has(keptPath(f.path)))
+      keptIds.set(keptPath(f.path), i);
+  });
+  const ownPaymentId = (k: number): number | undefined =>
+    keptIds.get(
+      `/${isCreditNote ? "CreditNote" : "Invoice"}/cac:PaymentMeans[${k + 1}]/cbc:PaymentID[1]`,
     );
+  // The payment reference is written as the payment id of each means that
+  // has no other: a wallet always takes it, BPAY writes its CRN instead, and
+  // a means with its own kept payment id writes that. With none taking it,
+  // the reference is reported as not written.
+  const reference = doc.payment?.reference;
+  if (typeof reference === "string" && reference.trim() !== "" && means.length > 0) {
+    const why = means.map(({ m, j }, k) => {
+      if (m.wallet !== undefined) return undefined;
+      if (isBpay(m)) return { bpay: true, text: `payment means ${j + 1} is BPAY` };
+      const i = ownPaymentId(k);
+      return i === undefined
+        ? undefined
+        : {
+            bpay: false,
+            text: `payment means ${j + 1} writes the payment id kept at /ext/org.peppol/unmapped/${i}`,
+          };
+    });
+    if (why.every((w) => w !== undefined)) {
+      const bpayNote = why.some((w) => w.bpay)
+        ? " (BPAY carries the CRN as the payment id, A-NZ Guidance Note 02)"
+        : "";
+      const detail = why.every((w) => w.bpay)
+        ? "Not written: BPAY carries the CRN as the payment id (A-NZ Guidance Note 02), so the payment reference has no place"
+        : `Not written: no payment means takes the payment reference as its payment id: ${why.map((w) => w.text).join("; ")}${bpayNote}`;
+      warn("W_NOT_WRITTEN", detail, "/payment/reference");
+    }
+  }
   // A payment reference (ibt-083) is written in a payment means: with none
   // given, it has nowhere to go.
   if (doc.payment?.reference !== undefined && (doc.payment.means ?? []).length === 0)
@@ -4412,8 +4438,6 @@ function convert(
   const money = (step: string, value: string | undefined, pointer: string) =>
     b.leaf(step, value, pointer, cur);
   const fragments = peppol?.unmapped ?? [];
-  // As placement reads them: a last step with no index is [1].
-  const fragmentPaths = new Set(fragments.map((f) => keptPath(f.path)));
 
   const taxCategory = (step: string, tax: IRow | undefined, pointer: string): Built => {
     const code = categoryCode(tax);
@@ -4719,10 +4743,8 @@ function convert(
         );
       }
       // A kept first payment identifier is this means' own, in the
-      // reference's place; one kept after it is beside the reference.
-      const hasOwnId = fragmentPaths.has(
-        `/${rootName}/cac:PaymentMeans[${k + 1}]/cbc:PaymentID[1]`,
-      );
+      // reference's place (reported above); one kept after it is beside the reference.
+      const hasOwnId = ownPaymentId(k) !== undefined;
       return b.group(
         "cac:PaymentMeans",
         [

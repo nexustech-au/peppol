@@ -4301,6 +4301,188 @@ describe("the rule that fires: renamed rules, row sums, blank strings and remove
       expect(notWritten(paid(reference, [bpay({ biller_code: "123456", crn: "99" })]))).toEqual([]);
   });
 
+  describe("a payment reference displaced by a kept payment id (#53)", () => {
+    const CBC = 'xmlns:cbc="urn:oasis:names:specification:ubl:schema:xsd:CommonBasicComponents-2"';
+    const kept = (k: number, id: string) => ({
+      path: `/Invoice/cac:PaymentMeans[${k}]/cbc:PaymentID`,
+      xml: `<cbc:PaymentID ${CBC}>${id}</cbc:PaymentID>`,
+    });
+    const bank = (id: string) => ({ code: "30", account: { id, branch: "062-000" } });
+    const paid = (
+      reference: string | undefined,
+      means: PaymentMeans[],
+      unmapped: { path: string; xml: string }[],
+    ) =>
+      ok(
+        doc("payment", (d) => {
+          d.payment = { terms: "7 days", means };
+          if (reference !== undefined) d.payment.reference = reference;
+          if (unmapped.length > 0) d.ext = { "org.peppol": { unmapped } };
+        }),
+      );
+    const notWritten = (r: ToUblResult) =>
+      r.report.warnings.filter((w) => w.code === "W_NOT_WRITTEN").map((w) => [w.pointer, w.detail]);
+    const paymentIds = (r: ToUblResult) =>
+      (r.xml.match(/<cac:PaymentMeans>[\s\S]*?<\/cac:PaymentMeans>/g) ?? []).map(
+        (m) => m.match(/<cbc:PaymentID>[^<]*<\/cbc:PaymentID>/g) ?? [],
+      );
+
+    test("one means with its own kept payment id: the reference is reported once", () => {
+      const r = paid("REF-53", [bank("12345678")], [kept(1, "OWN-1")]);
+      expect(notWritten(r)).toEqual([
+        [
+          "/payment/reference",
+          "Not written: no payment means takes the payment reference as its payment id: payment means 1 writes the payment id kept at /ext/org.peppol/unmapped/0",
+        ],
+      ]);
+      expect(paymentIds(r)).toEqual([["<cbc:PaymentID>OWN-1</cbc:PaymentID>"]]);
+      expect(r.xml).not.toContain("REF-53");
+    });
+
+    test("every means with its own kept payment id, or BPAY: each is named", () => {
+      const r = paid(
+        "REF-53",
+        [{ code: "BPAY", bpay: { biller_code: "123456", crn: "1004000017" } }, bank("12345678")],
+        [kept(2, "OWN-2")],
+      );
+      expect(notWritten(r)).toEqual([
+        [
+          "/payment/reference",
+          "Not written: no payment means takes the payment reference as its payment id: payment means 1 is BPAY; payment means 2 writes the payment id kept at /ext/org.peppol/unmapped/0 (BPAY carries the CRN as the payment id, A-NZ Guidance Note 02)",
+        ],
+      ]);
+      expect(paymentIds(r)).toEqual([
+        ["<cbc:PaymentID>1004000017</cbc:PaymentID>"],
+        ["<cbc:PaymentID>OWN-2</cbc:PaymentID>"],
+      ]);
+      expect(r.xml).not.toContain("REF-53");
+    });
+
+    test("a second means without its own payment id writes the reference: no warning", () => {
+      const r = paid("REF-53", [bank("12345678"), bank("87654321")], [kept(1, "OWN-1")]);
+      expect(notWritten(r)).toEqual([]);
+      expect(paymentIds(r)).toEqual([
+        ["<cbc:PaymentID>OWN-1</cbc:PaymentID>"],
+        ["<cbc:PaymentID>REF-53</cbc:PaymentID>"],
+      ]);
+    });
+
+    test("a credit note with its own kept payment id: the reference is reported once", () => {
+      const r = ok(
+        doc("credit-note-two-references", (d) => {
+          d.payment = { terms: "7 days", reference: "REF-53", means: [bank("12345678")] };
+          d.ext = {
+            "org.peppol": {
+              unmapped: [
+                { ...kept(1, "OWN-1"), path: "/CreditNote/cac:PaymentMeans[1]/cbc:PaymentID" },
+              ],
+            },
+          };
+        }),
+      );
+      expect(notWritten(r)).toEqual([
+        [
+          "/payment/reference",
+          "Not written: no payment means takes the payment reference as its payment id: payment means 1 writes the payment id kept at /ext/org.peppol/unmapped/0",
+        ],
+      ]);
+      expect(paymentIds(r)).toEqual([["<cbc:PaymentID>OWN-1</cbc:PaymentID>"]]);
+      expect(r.xml).not.toContain("REF-53");
+    });
+
+    test("a wallet beside a means with its own kept payment id writes the reference: no warning", () => {
+      const wallet = {
+        wallet: {
+          network: "ethereum",
+          token: "USDC",
+          address: "0x0000000000000000000000000000000000000001",
+        },
+      };
+      const r = paid("REF-53", [bank("12345678"), wallet], [kept(1, "OWN-1")]);
+      expect(notWritten(r)).toEqual([]);
+      expect(paymentIds(r)).toEqual([
+        ["<cbc:PaymentID>OWN-1</cbc:PaymentID>"],
+        ["<cbc:PaymentID>REF-53</cbc:PaymentID>"],
+      ]);
+    });
+
+    test("a wallet with its own kept payment id still writes the reference: refused, not reported", () => {
+      const r = refused(
+        doc("payment", (d) => {
+          d.payment = {
+            terms: "7 days",
+            reference: "REF-53",
+            means: [
+              {
+                wallet: {
+                  network: "ethereum",
+                  token: "USDC",
+                  address: "0x0000000000000000000000000000000000000001",
+                },
+              },
+            ],
+          };
+          d.ext = { "org.peppol": { unmapped: [kept(1, "OWN-1")] } };
+        }),
+      );
+      expect(r.refusals).toEqual([
+        {
+          rule: "aligned-ibrp-065",
+          reason: "invalid_value",
+          kind: "structural",
+          pointers: ["/ext/org.peppol/unmapped/0"],
+          message:
+            "The payment reference (ibt-083) occurs 2 times, a kept fragment among them; PINT A-NZ allows 1",
+        },
+      ]);
+      expect(r.warnings.filter((w) => w.code === "W_NOT_WRITTEN")).toEqual([]);
+    });
+
+    test("a payment id kept second, beside the reference, is refused, not reported as displacing it", () => {
+      const r = refused(
+        doc("payment", (d) => {
+          d.payment = { terms: "7 days", reference: "REF-53", means: [bank("12345678")] };
+          d.ext = {
+            "org.peppol": {
+              unmapped: [
+                { ...kept(1, "OWN-2"), path: "/Invoice/cac:PaymentMeans[1]/cbc:PaymentID[2]" },
+              ],
+            },
+          };
+        }),
+      );
+      expect(r.refusals).toEqual([
+        {
+          rule: "aligned-ibrp-065",
+          reason: "invalid_value",
+          kind: "structural",
+          pointers: ["/ext/org.peppol/unmapped/0"],
+          message:
+            "The payment reference (ibt-083) occurs 2 times, a kept fragment among them; PINT A-NZ allows 1",
+        },
+      ]);
+      expect(r.warnings.filter((w) => w.code === "W_NOT_WRITTEN")).toEqual([]);
+    });
+
+    test("BPAY alone keeps its own message", () => {
+      const r = paid("REF-53", [{ code: "BPAY", bpay: { biller_code: "123456", crn: "99" } }], []);
+      expect(notWritten(r)).toEqual([
+        [
+          "/payment/reference",
+          "Not written: BPAY carries the CRN as the payment id (A-NZ Guidance Note 02), so the payment reference has no place",
+        ],
+      ]);
+    });
+
+    test("no reference, or a blank one, is never reported", () => {
+      for (const reference of [undefined, "", "  "]) {
+        const r = paid(reference, [bank("12345678")], [kept(1, "OWN-1")]);
+        expect([reference, notWritten(r)]).toEqual([reference, []]);
+        expect(paymentIds(r)).toEqual([["<cbc:PaymentID>OWN-1</cbc:PaymentID>"]]);
+      }
+    });
+  });
+
   test("a wallet's fields with no UBL place are reported as not written", () => {
     const notWritten = (r: ToUblResult) =>
       r.report.warnings.filter((w) => w.code === "W_NOT_WRITTEN").map((w) => w.pointer);
