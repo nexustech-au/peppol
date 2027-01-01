@@ -13,6 +13,7 @@
 - **An empty extension wrapper is refused under the schema's reason.** An empty `ext:UBLExtensions`, `ext:UBLExtension` or `ext:ExtensionContent` is refused under `unmapped`, saying what the schema requires, where before it was refused under `ibr-079`. ([#50](https://github.com/nexustech-au/peppol/issues/50))
 - **An `xsi:type` is refused as a limit of the library.** It may be valid UBL, but its value is read against the received document's prefixes, which aren't kept: before, one in extension content was written with its prefix undeclared, and failed the schema. `toUbl` refuses it anywhere under `unmapped`, saying so, and `toJson` warns it. ([#50](https://github.com/nexustech-au/peppol/issues/50))
 - **Reserved namespaces aren't well-formed.** `parseXml`, and so `toJson`, throws `XML_NOT_WELL_FORMED` for a prefix or the default namespace bound to `http://www.w3.org/2000/xmlns/`, and for the default namespace bound to the xml namespace. Before, such a document was read, and `toUbl` wrote XML that isn't well-formed. ([#50](https://github.com/nexustech-au/peppol/issues/50))
+- `toJson` reads bytes that are valid UTF-8 whatever encoding their XML declaration names, as the validator does: ASCII declared as `ISO-8859-1`, say, is no longer refused. Bytes that aren't valid UTF-8 are still refused with `XML_NOT_WELL_FORMED` ([#39](https://github.com/nexustech-au/peppol/issues/39)).
 
 Australia and New Zealand treated alike (issue [#34](https://github.com/nexustech-au/peppol/issues/34), items 1 and 3 and the test vectors).
 
