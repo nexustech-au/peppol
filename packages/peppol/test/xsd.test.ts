@@ -2,7 +2,7 @@
 import { describe, expect, test } from "bun:test";
 import { keptSchemaFailures, schemaFailures } from "../src/kept-fragments";
 import { parseXml } from "../src/xml/parse";
-import { attributeProblems, elementType, lexicalHolds } from "../src/xsd";
+import { attributeProblems, elementType, lexicalHolds, schemaProblems } from "../src/xsd";
 
 const CBC = 'xmlns:cbc="urn:oasis:names:specification:ubl:schema:xsd:CommonBasicComponents-2"';
 const CAC = 'xmlns:cac="urn:oasis:names:specification:ubl:schema:xsd:CommonAggregateComponents-2"';
@@ -52,12 +52,37 @@ describe("schemaFailures", () => {
     );
     expect(schemaFailures({ path: `${amount}/@currencyID`, xml: "not an attribute" })).toEqual([]);
     // On an aggregate, or on the root, no attribute is declared.
-    expect(attributeProblems("cac:Party", "a", "1")).toEqual([
+    expect(attributeProblems("cac:Party", { ns: "", local: "a", value: "1" })).toEqual([
       "cac:Party/@a: not an attribute of cac:Party",
     ]);
+    // In the XML Schema instance namespace, as any element takes it.
+    const xsi = "http://www.w3.org/2001/XMLSchema-instance";
+    expect(
+      attributeProblems("Invoice", { ns: xsi, local: "schemaLocation", value: " a  b " }),
+    ).toEqual([]);
+    expect(
+      attributeProblems("cac:Party", { ns: xsi, local: "schemaLocation", value: "a" }),
+    ).toEqual([`cac:Party/@Q{${xsi}}schemaLocation: not pairs of a namespace and a location`]);
     // On an element UBL doesn't have, it is never placed.
-    expect(attributeProblems("cbc:Nope", "a", "1")).toEqual([]);
-    expect(attributeProblems("cac:Nope", "a", "1")).toEqual([]);
+    expect(attributeProblems("cbc:Nope", { ns: "", local: "a", value: "1" })).toEqual([]);
+    expect(attributeProblems("cac:Nope", { ns: "", local: "a", value: "1" })).toEqual([]);
+  });
+
+  test("a kept element's xsi attributes: a schemaLocation or noNamespaceSchemaLocation anywhere; nil or another, never; a type is the library's limit", () => {
+    const XSI = 'xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"';
+    const q = "Q{http://www.w3.org/2001/XMLSchema-instance}";
+    const party = (party: string, name: string) => ({
+      path: "/Invoice/cac:PayeeParty[1]",
+      xml: `<cac:PayeeParty ${CAC} ${CBC} ${XSI} ${party}><cac:PartyName><cbc:Name ${name}>Payee</cbc:Name></cac:PartyName></cac:PayeeParty>`,
+    });
+    expect(
+      schemaFailures(party('xsi:schemaLocation="a b"', 'xsi:noNamespaceSchemaLocation="n"')),
+    ).toEqual([]);
+    expect(schemaFailures(party('xsi:nil="true" a="1"', 'xsi:type="x" xsi:other="1"'))).toEqual([
+      `cac:PayeeParty/@${q}nil: no UBL element is nillable`,
+      "cac:PayeeParty/@a: not an attribute of PartyType",
+      `cac:PayeeParty/cac:PartyName/cbc:Name/@${q}other: not an attribute XML Schema defines`,
+    ]);
   });
 
   test("a kept element: its children, their order and number, its text and attributes", () => {
@@ -147,13 +172,39 @@ describe("schemaFailures", () => {
     expect(attachment("")).toEqual([
       "cac:AdditionalDocumentReference/cac:Attachment/cbc:EmbeddedDocumentBinaryObject/@mimeCode: required",
     ]);
-    // Extension content, and what is below an extension, aren't judged.
+    // The extension wrappers are judged; an element no schema declares, in extension content, isn't.
+    const EXT =
+      'xmlns:ext="urn:oasis:names:specification:ubl:schema:xsd:CommonExtensionComponents-2"';
     expect(
       schemaFailures({
         path: "/Invoice/ext:UBLExtensions[1]",
-        xml: '<ext:UBLExtensions xmlns:ext="urn:oasis:names:specification:ubl:schema:xsd:CommonExtensionComponents-2"><Z xmlns="urn:x" a="1"/></ext:UBLExtensions>',
+        xml: `<ext:UBLExtensions ${EXT}><Z xmlns="urn:x" a="1"/></ext:UBLExtensions>`,
+      }),
+    ).toEqual([
+      "ext:UBLExtensions/Q{urn:x}Z: not a child of UBLExtensionsType",
+      "ext:UBLExtensions/ext:UBLExtension: required",
+    ]);
+    expect(
+      schemaFailures({
+        path: "/Invoice/ext:UBLExtensions[1]",
+        xml: `<ext:UBLExtensions ${EXT}><ext:UBLExtension><ext:ExtensionContent><Z xmlns="urn:x" a="1"/></ext:ExtensionContent></ext:UBLExtension></ext:UBLExtensions>`,
       }),
     ).toEqual([]);
+    // An aggregate or extension element the schema doesn't declare, judged alone.
+    for (const [prefix, uri] of [
+      ["cac", "urn:oasis:names:specification:ubl:schema:xsd:CommonAggregateComponents-2"],
+      ["ext", "urn:oasis:names:specification:ubl:schema:xsd:CommonExtensionComponents-2"],
+    ])
+      expect(schemaProblems(parseXml(`<${prefix}:Nope xmlns:${prefix}="${uri}"/>`))).toEqual([
+        `${prefix}:Nope: not an element an Invoice or CreditNote holds`,
+      ]);
+    // An extension element the schema doesn't declare.
+    expect(
+      schemaFailures({
+        path: "/Invoice/ext:UBLExtensions[1]",
+        xml: `<ext:UBLExtensions ${EXT}><ext:UBLExtension><ext:Nope/><ext:ExtensionContent><Z xmlns="urn:x"/></ext:ExtensionContent></ext:UBLExtension></ext:UBLExtensions>`,
+      }),
+    ).toEqual(["ext:UBLExtensions/ext:UBLExtension/ext:Nope: not a child of UBLExtensionType"]);
   });
 
   test("keptSchemaFailures: the indexes of the kept fragments the schema refuses", () => {

@@ -55,7 +55,13 @@ import {
 import { PeppolXmlError } from "./errors";
 import { gstDecimals } from "./gst-decimals";
 import { categoryFailures } from "./kept-categories";
-import { elementMismatch, keptUnchecked, type ReachMemo, schemaFailures } from "./kept-fragments";
+import {
+  elementMismatch,
+  keptLimits,
+  keptUnchecked,
+  type ReachMemo,
+  schemaFailures,
+} from "./kept-fragments";
 import { currencyDecimals, pintCodeLists } from "./pint-code-lists";
 import { PUBLISHED_RULES } from "./published-rules";
 import { type ConversionReport, type DerivedTerm, newReport } from "./report";
@@ -1259,8 +1265,8 @@ export function toJson(xml: string | Uint8Array, options: ToJsonOptions = {}): T
   // A kept fragment that carries what the library doesn't check is refused by toUbl.
   const reach: ReachMemo = new Map();
   unmapped.forEach((fragment, index) => {
-    // One toUbl can't write as its path names it, such as an attribute in a
-    // namespace (xsi:schemaLocation on the root) or with a non-ASCII name.
+    // One toUbl can't write as its path names it, such as an attribute value
+    // that isn't well-formed.
     if (elementMismatch(fragment)) {
       report.warnings.push({
         code: "W_UNMAPPED_REFUSED",
@@ -1277,6 +1283,17 @@ export function toJson(xml: string | Uint8Array, options: ToJsonOptions = {}): T
         code: "W_UNMAPPED_REFUSED",
         rule: "unmapped",
         detail: `The kept fragment at ${fragment.path} isn't what the UBL 2.1 schema allows (${schema.join("; ")}): it is kept as received, and toUbl refuses it`,
+        pointer: `/ext/org.peppol/unmapped/${index}`,
+        path: fragment.path,
+      });
+      return;
+    }
+    const limits = keptLimits(fragment);
+    if (limits.length > 0) {
+      report.warnings.push({
+        code: "W_UNMAPPED_REFUSED",
+        rule: "unmapped",
+        detail: `The kept fragment at ${fragment.path} may be valid UBL, but toUbl can't write an xsi:type (${limits.join(", ")}): the prefixes its value is read against aren't kept. It is kept as received, and toUbl refuses it`,
         pointer: `/ext/org.peppol/unmapped/${index}`,
         path: fragment.path,
       });

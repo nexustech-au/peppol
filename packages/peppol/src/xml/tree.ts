@@ -8,6 +8,7 @@ export const NS = {
   cbc: "urn:oasis:names:specification:ubl:schema:xsd:CommonBasicComponents-2",
   ext: "urn:oasis:names:specification:ubl:schema:xsd:CommonExtensionComponents-2",
   xml: "http://www.w3.org/XML/1998/namespace",
+  xsi: "http://www.w3.org/2001/XMLSchema-instance",
 } as const;
 
 /** An attribute. `ns` is "" for an attribute with no prefix. */

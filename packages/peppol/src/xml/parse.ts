@@ -37,6 +37,9 @@ export const DEFAULT_XML_LIMITS: Readonly<Required<XmlLimits>> = {
   maxElements: 250_000,
 };
 
+/** The namespace XML reserves for namespace declarations: no prefix may be bound to it. */
+const XMLNS = "http://www.w3.org/2000/xmlns/";
+
 const PREDEFINED: Readonly<Record<string, string>> = {
   amp: "&",
   lt: "<",
@@ -51,6 +54,12 @@ const NAME_CHAR = `${NAME_START}\\-.0-9\\u00B7\\u0300-\\u036F\\u203F-\\u2040`;
 const NCNAME = `[${NAME_START}][${NAME_CHAR}]*`;
 /** An XML qualified name: an NCName, or two joined by one colon. */
 const NAME = new RegExp(`${NCNAME}(?::${NCNAME})?`, "y");
+const WHOLE_NCNAME = new RegExp(`^${NCNAME}$`);
+
+/** True when the string is an XML NCName: a name with no colon. */
+export function isNcName(name: string): boolean {
+  return WHOLE_NCNAME.test(name);
+}
 
 /** True when the text holds a character XML 1.0 does not allow. */
 export function hasForbiddenChar(text: string): boolean {
@@ -324,11 +333,14 @@ export function parseXml(input: string | Uint8Array, limits: XmlLimits = {}): Xm
 
     const scope = new Map(parent?.scope ?? rootScope);
     for (const { name, value } of raw) {
-      if (name === "xmlns") scope.set("", value);
-      else if (name.startsWith("xmlns:")) {
+      if (name === "xmlns") {
+        // The default namespace is never the xml or xmlns one (Namespaces in XML, 3).
+        if (value === NS.xml || value === XMLNS) fail(`Namespace ${value} is reserved`);
+        scope.set("", value);
+      } else if (name.startsWith("xmlns:")) {
         const prefix = name.slice(6);
         if (value === "") fail(`Namespace prefix ${prefix} can't be undeclared`);
-        if (prefix === "xmlns" || (prefix === "xml") !== (value === NS.xml)) {
+        if (prefix === "xmlns" || (prefix === "xml") !== (value === NS.xml) || value === XMLNS) {
           fail(`Namespace prefix ${prefix} is reserved`);
         }
         scope.set(prefix, value);

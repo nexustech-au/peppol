@@ -852,7 +852,7 @@ describe("toJson maps the document", () => {
     expect(toJson(back.xml).document.supplier).toEqual(document.supplier);
   });
 
-  test("an attribute toUbl can't write as its path names, such as xsi:schemaLocation, is warned of", () => {
+  test("an xsi:schemaLocation is kept unwarned; an attribute with a non-ASCII name is warned of as the schema refuses it", () => {
     const xml = edit(
       edit(
         INVOICE,
@@ -865,18 +865,22 @@ describe("toJson maps the document", () => {
     );
     const { document, report } = toJson(xml);
     const kept = document.ext?.["org.peppol"]?.unmapped ?? [];
-    expect(kept.map((u) => u.path)).toEqual([
-      "/Invoice/@Q{http://www.w3.org/2001/XMLSchema-instance}schemaLocation",
-      "/Invoice/cbc:ID[1]/@é",
+    expect(kept).toEqual([
+      {
+        path: "/Invoice/@Q{http://www.w3.org/2001/XMLSchema-instance}schemaLocation",
+        xml: 'Q{http://www.w3.org/2001/XMLSchema-instance}schemaLocation="urn:x x.xsd"',
+      },
+      { path: "/Invoice/cbc:ID[1]/@é", xml: 'é="1"' },
     ]);
-    expect(report.warnings.map((w) => [w.code, w.rule, w.pointer])).toEqual([
-      ["W_UNMAPPED_REFUSED", "unmapped", "/ext/org.peppol/unmapped/0"],
-      ["W_UNMAPPED_REFUSED", "unmapped", "/ext/org.peppol/unmapped/1"],
+    expect(report.warnings.map((w) => [w.code, w.rule, w.pointer, w.detail])).toEqual([
+      [
+        "W_UNMAPPED_REFUSED",
+        "unmapped",
+        "/ext/org.peppol/unmapped/1",
+        "The kept fragment at /Invoice/cbc:ID[1]/@é isn't what the UBL 2.1 schema allows (cbc:ID/@é: not an attribute of Identifier): it is kept as received, and toUbl refuses it",
+      ],
     ]);
-    expect(unmappedRefusals(document)).toEqual([
-      ["/ext/org.peppol/unmapped/0"],
-      ["/ext/org.peppol/unmapped/1"],
-    ]);
+    expect(unmappedRefusals(document)).toEqual([["/ext/org.peppol/unmapped/1"]]);
   });
 
   test("a blank schemeID counts as none, and is kept as received", () => {
