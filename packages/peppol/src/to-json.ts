@@ -478,24 +478,26 @@ export function toJson(xml: string | Uint8Array, options: ToJsonOptions = {}): T
     const paymentIdEl = r.one(pm, cbc("PaymentID"));
     const paymentId = textOf(paymentIdEl ?? pm).trim();
     // BPAY (A-NZ Guidance Note 02): code 30, the biller code as the account, branch BPAY, the CRN as PaymentID.
+    // PINT does not require the CRN, and toUbl leaves a missing or blank one out: an entry with
+    // a biller code is BPAY with or without it, and a missing or blank PaymentID is no CRN.
     const branchEl = r.one(r.one(account, cac("FinancialInstitutionBranch")), cbc("ID"));
+    const hasCrn = paymentIdEl !== undefined && paymentId !== "";
     if (
       code === "30" &&
       branchEl !== undefined &&
       textOf(branchEl).trim() === "BPAY" &&
       accountIdEl !== undefined &&
-      paymentIdEl !== undefined &&
-      paymentId !== "" &&
+      (hasCrn || textOf(accountIdEl).trim() !== "") &&
       r.one(account, cbc("Name")) === undefined
     ) {
       r.value(branchEl);
       const billerCode = r.value(accountIdEl) as string;
-      const crn = r.value(paymentIdEl) as string;
+      const crn = hasCrn ? r.value(paymentIdEl) : undefined;
       means.push(
         tidy<PaymentMeans>({
           code: "BPAY",
           text,
-          bpay: { biller_code: billerCode, crn },
+          bpay: crn === undefined ? { biller_code: billerCode } : { biller_code: billerCode, crn },
         }) as PaymentMeans,
       );
       return;

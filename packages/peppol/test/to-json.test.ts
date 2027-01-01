@@ -542,6 +542,228 @@ describe("toJson maps the document", () => {
     expect(named.document.payment?.means?.[2]?.code).toBe("30");
   });
 
+  describe("BPAY with no CRN (issue 38)", () => {
+    const payment = () =>
+      structuredClone(
+        JSON.parse(readFileSync(new URL("converter/payment.json", VECTORS), "utf8")).document,
+      );
+    const written = (d: Parameters<typeof toUbl>[0]) =>
+      (toUbl(d, { target: "pint-aunz@1.1.4" }) as ToUblResult).xml;
+    const bank = {
+      code: "30",
+      account: {
+        scheme: "AU:BSB",
+        branch: "062-000",
+        id: "12345678",
+        name: "Harbour Office Supplies",
+      },
+    };
+    const NO_CRN = INVOICE.replace("<cbc:PaymentID>1004000017</cbc:PaymentID>", "");
+    /** The nth PaymentMeans block, whitespace removed. */
+    const block = (xml: string, n: number) =>
+      xml.match(/<cac:PaymentMeans>[\s\S]*?<\/cac:PaymentMeans>/g)?.[n]?.replace(/\s+/g, "");
+    /** NO_CRN with the BPAY entry's code replaced. */
+    const bpayCode = (code: string) => {
+      const at = NO_CRN.lastIndexOf("<cbc:PaymentMeansCode>30</cbc:PaymentMeansCode>");
+      return `${NO_CRN.slice(0, at)}<cbc:PaymentMeansCode>${code}</cbc:PaymentMeansCode>${NO_CRN.slice(at + 47)}`;
+    };
+    const unmappedWarning = (path: string) => ({
+      code: "W_UNMAPPED_REFUSED",
+      rule: "unmapped",
+      detail: `The kept fragment at ${path} can fail PINT A-NZ rules the library doesn't evaluate there (aligned-ibrp-016, aligned-ibrp-018): it is kept as received, and toUbl refuses it`,
+      pointer: "/ext/org.peppol/unmapped/0",
+      path,
+    });
+
+    test("a BPAY entry with no crn is read back as BPAY with no crn, and writes the same UBL", () => {
+      const d = payment();
+      d.payment.means[2] = { code: "BPAY", bpay: { biller_code: "123456" } };
+      const xml = written(d);
+      const { document, report } = toJson(xml);
+      // Every means exactly: the BPAY entry has no crn key, and the others read as before.
+      expect(document.payment).toEqual({
+        terms: "30 days from invoice date",
+        reference: "INV-1004",
+        means: [
+          bank,
+          {
+            code: "30",
+            account: {
+              scheme: "AU:BSB",
+              branch: "082-001",
+              id: "87654321",
+              name: "Harbour Office Supplies",
+            },
+          },
+          { code: "BPAY", bpay: { biller_code: "123456" } },
+        ],
+      });
+      expect(Object.keys(document.payment?.means?.[2]?.bpay ?? {})).toEqual(["biller_code"]);
+      expect(report.warnings).toEqual([]);
+      expect(report.preserved_unmapped).toBe(0);
+      expect(written(document)).toBe(xml);
+    });
+
+    test("a blank crn is left out by toUbl and read back as no crn", () => {
+      const d = payment();
+      d.payment.means[2] = { code: "BPAY", bpay: { biller_code: "123456", crn: "  " } };
+      const xml = written(d);
+      const none = payment();
+      none.payment.means[2] = { code: "BPAY", bpay: { biller_code: "123456" } };
+      expect(xml).toBe(written(none));
+      const { document } = toJson(xml);
+      expect(document.payment?.means?.[2]).toEqual({
+        code: "BPAY",
+        bpay: { biller_code: "123456" },
+      });
+      expect(Object.keys(document.payment?.means?.[2]?.bpay ?? {})).toEqual(["biller_code"]);
+      expect(document.payment?.reference).toBe("INV-1004");
+    });
+
+    test("received UBL with code 30, branch BPAY, a biller code and no PaymentID is read as BPAY", () => {
+      expect(NO_CRN).not.toContain("1004000017");
+      const { document, report } = toJson(NO_CRN);
+      expect(document.payment?.means?.[2]).toEqual({
+        code: "BPAY",
+        bpay: { biller_code: "123456" },
+      });
+      expect(Object.keys(document.payment?.means?.[2]?.bpay ?? {})).toEqual(["biller_code"]);
+      expect(document.payment?.reference).toBe("INV-1004");
+      expect(report.warnings).toEqual([]);
+      expect(report.preserved_unmapped).toBe(0);
+      // Written back, the entry is as received: it does not gain the reference as a PaymentID.
+      const back = written(document);
+      expect(block(back, 2)).toBe(block(NO_CRN, 2));
+      expect(block(back, 2)).not.toContain("PaymentID");
+    });
+
+    test("a received blank PaymentID on BPAY is no crn, and is kept as received as before", () => {
+      const { document, report } = toJson(
+        INVOICE.replace(
+          "<cbc:PaymentID>1004000017</cbc:PaymentID>",
+          "<cbc:PaymentID> </cbc:PaymentID>",
+        ),
+      );
+      expect(document.payment?.means?.[2]).toEqual({
+        code: "BPAY",
+        bpay: { biller_code: "123456" },
+      });
+      expect(document.payment?.reference).toBe("INV-1004");
+      expect(report.warnings).toEqual([]);
+      // The blank element is not read, so it is kept, as it was when this read as an account.
+      expect(report.preserved_unmapped).toBe(1);
+    });
+
+    test("a named account at branch BPAY with no PaymentID stays a plain credit transfer", () => {
+      const { document, report } = toJson(
+        NO_CRN.replace(
+          "<cbc:ID>123456</cbc:ID>",
+          "<cbc:ID>123456</cbc:ID><cbc:Name>Example Biller</cbc:Name>",
+        ),
+      );
+      expect(document.payment?.means?.[2]).toEqual({
+        code: "30",
+        account: { branch: "BPAY", id: "123456", name: "Example Biller" },
+      });
+      expect(document.payment?.reference).toBe("INV-1004");
+      expect(report.warnings).toEqual([]);
+    });
+
+    test("a blank biller code with no PaymentID reads as code 30 alone, as before", () => {
+      const { document, report } = toJson(
+        NO_CRN.replace("<cbc:ID>123456</cbc:ID>", "<cbc:ID> </cbc:ID>"),
+      );
+      expect(document.payment?.means?.[2]).toEqual({ code: "30" });
+      expect(report.warnings).toEqual([
+        unmappedWarning("/Invoice/cac:PaymentMeans[3]/cac:PayeeFinancialAccount[1]"),
+      ]);
+    });
+
+    test("a blank biller code with a CRN reads as BPAY with only the crn, as before", () => {
+      const { document, report } = toJson(
+        INVOICE.replace("<cbc:ID>123456</cbc:ID>", "<cbc:ID> </cbc:ID>"),
+      );
+      expect(JSON.parse(JSON.stringify(document.payment?.means?.[2]))).toEqual({
+        code: "BPAY",
+        bpay: { crn: "1004000017" },
+      });
+      expect(report.warnings).toEqual([
+        unmappedWarning("/Invoice/cac:PaymentMeans[3]/cac:PayeeFinancialAccount[1]/cbc:ID[1]"),
+      ]);
+    });
+
+    test("code 31 or 58, or a lowercase bpay branch, with no PaymentID stays a plain account", () => {
+      for (const code of ["31", "58"]) {
+        const { document, report } = toJson(bpayCode(code));
+        expect(document.payment?.means?.[2]).toEqual({
+          code,
+          account: { branch: "BPAY", id: "123456" },
+        });
+        expect(report.warnings).toEqual([]);
+      }
+      const lower = toJson(NO_CRN.replace("<cbc:ID>BPAY</cbc:ID>", "<cbc:ID>bpay</cbc:ID>"));
+      expect(lower.document.payment?.means?.[2]).toEqual({
+        code: "30",
+        account: { branch: "bpay", id: "123456" },
+      });
+      expect(lower.report.warnings).toEqual([]);
+    });
+
+    test("a no-CRN BPAY entry with a channel code and instruction note keeps both, unchanged", () => {
+      const at = NO_CRN.lastIndexOf("<cbc:PaymentMeansCode>30</cbc:PaymentMeansCode>") + 47;
+      const xml = `${NO_CRN.slice(0, at)}<cbc:PaymentChannelCode>ZZ</cbc:PaymentChannelCode><cbc:InstructionNote>Quote the invoice number</cbc:InstructionNote>${NO_CRN.slice(at)}`;
+      const { document, report } = toJson(xml);
+      expect(document.payment?.means?.[2]).toEqual({
+        code: "BPAY",
+        bpay: { biller_code: "123456" },
+      });
+      expect(report.warnings).toEqual([]);
+      expect(report.preserved_unmapped).toBe(2);
+      expect(block(written(document), 2)).toBe(block(xml, 2));
+    });
+
+    test("a credit note with a no-CRN BPAY entry first round-trips, due date and all", () => {
+      const d = structuredClone(
+        JSON.parse(
+          readFileSync(new URL("converter/credit-note-two-references.json", VECTORS), "utf8"),
+        ).document,
+      );
+      d.due_date = "2027-01-12";
+      d.payment = {
+        terms: "7 days",
+        means: [{ code: "BPAY", bpay: { biller_code: "123456" } }, bank],
+      };
+      const xml = written(d);
+      // The due date is written in the first means, the BPAY one.
+      expect(block(xml, 0)).toBe(
+        "<cac:PaymentMeans><cbc:PaymentMeansCode>30</cbc:PaymentMeansCode><cbc:PaymentDueDate>2027-01-12</cbc:PaymentDueDate><cac:PayeeFinancialAccount><cbc:ID>123456</cbc:ID><cac:FinancialInstitutionBranch><cbc:ID>BPAY</cbc:ID></cac:FinancialInstitutionBranch></cac:PayeeFinancialAccount></cac:PaymentMeans>",
+      );
+      const { document, report } = toJson(xml);
+      expect(document.due_date).toBe("2027-01-12");
+      expect(document.payment).toEqual(d.payment);
+      expect(report.warnings).toEqual([]);
+      expect(report.preserved_unmapped).toBe(0);
+      expect(written(document)).toBe(xml);
+    });
+
+    test("BPAY with no PaymentID first: the reference is read from the next means' PaymentID", () => {
+      const d = payment();
+      d.payment.reference = "REF-77";
+      d.payment.means = [{ code: "BPAY", bpay: { biller_code: "123456" } }, bank];
+      const xml = written(d);
+      expect(xml.match(/<cbc:PaymentID>[^<]*<\/cbc:PaymentID>/g)).toEqual([
+        "<cbc:PaymentID>REF-77</cbc:PaymentID>",
+      ]);
+      const { document, report } = toJson(xml);
+      expect(document.payment).toEqual({
+        terms: "30 days from invoice date",
+        reference: "REF-77",
+        means: [{ code: "BPAY", bpay: { biller_code: "123456" } }, bank],
+      });
+      expect(report.warnings).toEqual([]);
+    });
+  });
+
   test("ZZZ with an account id is read as given: code, text and account, never a wallet", () => {
     const xml = edit(
       INVOICE,
