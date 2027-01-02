@@ -1120,13 +1120,14 @@ const address = (
   });
 const party = (
   group: string,
-  [name, taxId, ids, endpoint]: readonly string[],
+  [name, taxId, ids, endpoint, trading]: readonly string[],
   addr: Field,
   [contact, contactName, phone, email]: readonly string[],
 ) =>
   field(group, {
     fields: {
       name: filled(name as string),
+      trading_name: text(trading as string),
       // A tax id's scheme is required: one left out is refused at it.
       tax_id: field(taxId as string, {
         fields: { scheme: always(taxId as string), value: always(taxId as string) },
@@ -1244,13 +1245,13 @@ export const DOCUMENT_SHAPE: Field = field("type", {
     }),
     supplier: party(
       "ibg-04",
-      ["ibt-027", "ibt-031", "ibt-029", "ibt-034"],
+      ["ibt-027", "ibt-031", "ibt-029", "ibt-034", "ibt-028"],
       address("ibg-05", "ibt-035", "ibt-037", "ibt-038", "ibt-039", "ibt-040"),
       ["ibg-06", "ibt-041", "ibt-042", "ibt-043"],
     ),
     buyer: party(
       "ibg-07",
-      ["ibt-044", "ibt-048", "ibt-046", "ibt-049"],
+      ["ibt-044", "ibt-048", "ibt-046", "ibt-049", "ibt-045"],
       address("ibg-08", "ibt-050", "ibt-052", "ibt-053", "ibt-054", "ibt-055"),
       ["ibg-09", "ibt-056", "ibt-057", "ibt-058"],
     ),
