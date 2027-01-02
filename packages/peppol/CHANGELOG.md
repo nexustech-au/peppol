@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.3.1 (unreleased)
+## 0.4.0
 
 - **A displaced payment reference is reported.** When a kept fragment gives a payment means its own payment id (`cbc:PaymentID`), that means writes it in place of the payment reference. If no written payment means then carries `payment.reference`, `toUbl` now warns `W_NOT_WRITTEN` at `/payment/reference`, naming each means and the kept fragment whose payment id was written instead. Before, the reference was left out with no warning. A reference written in at least one means is not reported, and BPAY alone keeps its existing warning. It is a warning only: nothing new is refused ([#53](https://github.com/nexustech-au/peppol/issues/53)).
 - **A line's text is checked beside its other faults.** This covers a line's name, description and seller's item id (`sku`), and likewise its buyer's item id, barcode, country of origin, line id and order line reference. Their refusals are reported when the line's tax or figures are also bad, exactly as they are alone: a missing name or barcode scheme, a value of the wrong type, characters XML can't hold, and a barcode scheme or country not in its code list. Before, a bad tax hid them. One of these fields of the wrong type no longer hides the checks of its line's figures ([issue #52](https://github.com/nexustech-au/peppol/issues/52)).
