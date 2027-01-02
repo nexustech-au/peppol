@@ -167,18 +167,22 @@ const WALLET_WRITTEN = /^\/payment\/(means\/\d+\/(wallet\/.*|account\/id|text)|r
 const UPDATE_VECTORS = process.env.UPDATE_VECTORS === "1";
 
 describe("converter vectors (vectors/converter)", () => {
-  test("vectors/converter/out holds the UBL of exactly the vectors that pass", () => {
-    const stored = readdirSync(new URL("converter/out/", VECTORS))
-      .filter((f) => f.endsWith(".xml"))
-      .map((f) => f.slice(0, -".xml".length))
-      .sort();
-    expect(stored).toEqual(
-      vectors
-        .filter((v) => v.expect.ok)
-        .map((v) => v.name)
-        .sort(),
-    );
-  });
+  // Skipped while UPDATE_VECTORS=1 writes the files, as a new vector's isn't there yet.
+  test.skipIf(UPDATE_VECTORS)(
+    "vectors/converter/out holds the UBL of exactly the vectors that pass",
+    () => {
+      const stored = readdirSync(new URL("converter/out/", VECTORS))
+        .filter((f) => f.endsWith(".xml"))
+        .map((f) => f.slice(0, -".xml".length))
+        .sort();
+      expect(stored).toEqual(
+        vectors
+          .filter((v) => v.expect.ok)
+          .map((v) => v.name)
+          .sort(),
+      );
+    },
+  );
 
   test("there is a vector for each mapping group, each kind of refusal, and the named cases", () => {
     const names = vectors.map((v) => v.name);
