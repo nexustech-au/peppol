@@ -106,7 +106,8 @@ const PREFIX: Readonly<Record<string, string>> = {
   [NS.ext]: "ext",
 };
 
-function qname(el: XmlElement): string {
+/** An element's qualified name as the models name it: cac:, cbc: or ext:, else Q{uri}local. */
+export function qname(el: XmlElement): string {
   const prefix = own(PREFIX, el.ns);
   return prefix === undefined ? `Q{${el.ns}}${el.local}` : `${prefix}:${el.local}`;
 }

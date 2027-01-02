@@ -107,7 +107,7 @@ import {
   xmlTrim,
 } from "./xml/tree";
 import { isXmlSafe, writeXml } from "./xml/write";
-import { countProblems, elementType } from "./xsd";
+import { countProblems, elementType, qname } from "./xsd";
 
 /** Options for {@link toUbl}. */
 export interface ToUblOptions {
@@ -5082,14 +5082,15 @@ function convert(
   }
   for (const [index, { el, parent }] of placed) {
     const type = elementType(parent, parent === root);
-    const prefix = el.ns === NS.cac ? "cac" : el.ns === NS.cbc ? "cbc" : undefined;
-    if (type === undefined || prefix === undefined) continue;
+    if (type === undefined) continue;
     // The kept fragments counted with it.
     // Every placed element is among its parent's children, so counted there.
     const { count, group } = (
       counted.get(parent) as Map<string, { count: number; group: string[] }>
     ).get(named(el)) as { count: number; group: string[] };
-    const problems = countProblems(type, `${prefix}:${el.local}`, count);
+    // Named in any namespace, as the models name it: a root's ext:UBLExtensions
+    // is counted as its cac and cbc children are (#65); a name in no model has no count.
+    const problems = countProblems(type, qname(el), count);
     if (problems.length > 0)
       keptCounts.push({
         group,
