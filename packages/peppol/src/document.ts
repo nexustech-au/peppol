@@ -311,7 +311,8 @@ export interface PaymentMeans {
    * is given). BPAY is written as A-NZ
    * Guidance Note 02 shows: code 30, the biller code as the account, branch
    * `BPAY` and the CRN as the payment id. The biller code must be non-blank;
-   * a missing or blank CRN is left out (PINT does not require it).
+   * a missing or blank CRN is left out (PINT does not require it), and toJson
+   * reads such an entry back as BPAY with no `crn`.
    */
   code?: string;
   /** The payment means text (ibt-082). */
