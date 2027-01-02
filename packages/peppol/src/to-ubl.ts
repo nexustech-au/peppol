@@ -477,12 +477,18 @@ function cyclesIn(document: unknown): string[] {
 
 /**
  * Walk every string in the parts of the document that are written, in
- * document order. Iterative, with its own stack, so no depth the caller
+ * document order, for those `unsafe` finds (by default, a character XML can't
+ * hold). Iterative, with its own stack, so no depth the caller
  * gives can overflow the call stack; a pointer is built only for a string
  * reported. The document has no cycle (see cyclesIn): an object given at
  * two places, such as one address for two parties, is walked at each.
  */
-function unsafeStrings(value: unknown, pointer: string, out: string[]): void {
+function unsafeStrings(
+  value: unknown,
+  pointer: string,
+  out: string[],
+  unsafe: (text: string) => boolean = (text) => !isXmlSafe(text),
+): void {
   // Each node: its value, its parent's index and its key (-1 for the root).
   const values: unknown[] = [value];
   const parents: number[] = [-1];
@@ -497,7 +503,7 @@ function unsafeStrings(value: unknown, pointer: string, out: string[]): void {
     const node = stack.pop() as number;
     const v = values[node];
     if (typeof v === "string") {
-      if (!isXmlSafe(v)) out.push(pointerOf(node));
+      if (unsafe(v)) out.push(pointerOf(node));
       continue;
     }
     if (v === null || typeof v !== "object") continue;
@@ -534,11 +540,6 @@ let keptOnly = false;
 const onKeptOnly = (r: RefusalEntry) =>
   r.pointers.length > 0 && r.pointers.every((p) => p.startsWith("/ext/org.peppol/unmapped/"));
 
-/**
- * The findings on the kept fragments, as written beside the rest of the
- * document with the caller's fields refused at `refused` left out: refusing a
- * field never hides what the kept fragments fail.
- */
 /** The refusals of a kept element's count beside its siblings, each with the kept fragments counted (see toUbl). */
 const COUNT_REFUSALS = new WeakMap<RefusalEntry, readonly string[]>();
 
@@ -573,14 +574,42 @@ function copiedAlong(document: unknown, paths: readonly (readonly string[])[]): 
   return root;
 }
 
-function keptFindings(
+/** The ibr-079 refusals of values that are only XML whitespace, as writing finds them. */
+const BLANK_REFUSALS = new WeakSet<RefusalEntry>();
+
+/** The document written beside its refusals (see writtenBeside). */
+interface WrittenBeside {
+  /** The pointers of the caller's fields refused, left out. */
+  gone: string[];
+  /** The refusals writing it found, or the error it threw. */
+  result?: ToUblResult | Refusal;
+  error?: unknown;
+}
+
+/** The document written as far as it can be, refused or not: its findings, or the error it threw. */
+function writeAnyway(document: unknown, options: ToUblOptions): Omit<WrittenBeside, "gone"> {
+  keptOnly = true;
+  try {
+    return { result: toUbl(document as BookkeeDocument, options) };
+  } catch (error) {
+    return { error };
+  } finally {
+    keptOnly = false;
+  }
+}
+
+/**
+ * The document written as far as it can be, with the caller's fields refused
+ * at `refused` left out, for the kept fragments' findings: refusing a field
+ * never hides what they fail. Undefined when there is no kept fragment.
+ */
+function writtenBeside(
   document: BookkeeDocument,
   refused: readonly RefusalEntry[],
   options: ToUblOptions,
-): RefusalEntry[] {
-  // No kept fragment: nothing to find.
+): WrittenBeside | undefined {
   const fragments = document.ext?.["org.peppol"]?.unmapped;
-  if (!Array.isArray(fragments) || fragments.length === 0) return [];
+  if (!Array.isArray(fragments) || fragments.length === 0) return undefined;
   const gone = refused.flatMap((r) => r.pointers).filter((p) => !p.startsWith("/ext/"));
   const keysOf = (pointer: string) =>
     pointer
@@ -595,9 +624,24 @@ function keptFindings(
     if (typeof at === "object" && at !== null && !Array.isArray(at))
       delete (at as Record<string, unknown>)[keys.at(-1) as string];
   }
-  keptOnly = true;
-  try {
-    const result = toUbl(clean as unknown as BookkeeDocument, options);
+  return { gone, ...writeAnyway(clean, options) };
+}
+
+/**
+ * The findings on the kept fragments, as written beside the rest of the
+ * document with the caller's fields refused at `refused` left out: refusing a
+ * field never hides what the kept fragments fail.
+ */
+function keptFindings(
+  document: BookkeeDocument,
+  refused: readonly RefusalEntry[],
+  written: WrittenBeside | undefined,
+): RefusalEntry[] {
+  // No kept fragment: nothing to find.
+  const fragments = document.ext?.["org.peppol"]?.unmapped;
+  if (!Array.isArray(fragments) || fragments.length === 0 || written === undefined) return [];
+  const { gone, result, error } = written;
+  if (result !== undefined) {
     // A finding whose check reads a field left out could be the leaving out's:
     // it is dropped. A bad value may hide a refusal, never add one.
     const reads = (r: RefusalEntry) => {
@@ -608,22 +652,71 @@ function keptFindings(
     const named = new Set(refused.flatMap((r) => r.pointers));
     const twice = (r: RefusalEntry) => COUNT_REFUSALS.get(r)?.some((p) => named.has(p)) === true;
     return result.ok ? [] : result.refusals.filter((r) => onKeptOnly(r) && !reads(r) && !twice(r));
-  } catch (error) {
-    // A kept fragment already refused (one outside the types, say) is said.
-    if (refused.some((r) => r.pointers.some((p) => p.startsWith("/ext/")))) return [];
-    // Never lost unsaid: the kept fragments couldn't be read beside the rest.
-    return [
-      {
-        rule: "unmapped",
-        reason: "invalid_value",
-        kind: "structural",
-        pointers: fragments.map((_, i) => `/ext/org.peppol/unmapped/${i}`),
-        message: `The kept fragments couldn't be checked beside the fields refused (${error instanceof Error ? error.message : shown(error)}), so they are refused, not written unchecked`,
-      },
-    ];
-  } finally {
-    keptOnly = false;
   }
+  // A kept fragment already refused (one outside the types, say) is said.
+  if (refused.some((r) => r.pointers.some((p) => p.startsWith("/ext/")))) return [];
+  // Never lost unsaid: the kept fragments couldn't be read beside the rest.
+  return [
+    {
+      rule: "unmapped",
+      reason: "invalid_value",
+      kind: "structural",
+      pointers: fragments.map((_, i) => `/ext/org.peppol/unmapped/${i}`),
+      message: `The kept fragments couldn't be checked beside the fields refused (${error instanceof Error ? error.message : shown(error)}), so they are refused, not written unchecked`,
+    },
+  ];
+}
+
+/**
+ * A refused value that chooses what a payment means writes: its code, wallet
+ * or BPAY details (see blanksBeside). Its index is the means'.
+ */
+const MEANS_CHOOSER = /^\/payment\/means\/(\d+)\/(?:code|wallet|bpay)$/;
+/** A blank in a payment means: its index. */
+const IN_MEANS = /^\/payment\/means\/(\d+)\//;
+/** A refused value that chooses whether the customer account is the buyer's one identifier. */
+const ACCOUNT_CHOOSER = /^\/buyer(?:\/identifiers(?:\/|$)|$)/;
+
+/**
+ * The values that are only XML whitespace (ibr-079), as the document is
+ * written beside its refusals, each refused as it is alone. It is written as
+ * given, nothing left out: what is written, and so which blanks, is what the
+ * given values choose (a payment means' code, say), as it would be with the
+ * refused ones put right. A blank at or under a value refused is that value's
+ * own, refused under its rule: a refusal at a list, a sum or an item as a
+ * whole (ibr-co-10 at /lines, ibt-117 at /lines/0) is not about the values in
+ * it. A blank whose writing or rule a refused value chooses is hidden (a
+ * payment means' code, wallet or BPAY details, or the buyer's identifiers).
+ * None is found in a document that can't be written so.
+ */
+function blanksBeside(
+  document: BookkeeDocument,
+  refused: readonly RefusalEntry[],
+  options: ToUblOptions,
+): RefusalEntry[] {
+  const given: string[] = [];
+  unsafeStrings(document, "", given, (text) => XML_BLANK.test(text));
+  if (given.length === 0) return [];
+  const { result } = writeAnyway(document, options);
+  if (result === undefined || result.ok) return [];
+  const pointers = refused.flatMap((r) => r.pointers);
+  const whole =
+    /^\/(lines|taxes|allowances_charges|totals)(\/\d+)?$|^\/lines\/\d+\/allowances_charges(\/\d+)?$/;
+  const at = pointerSet(pointers.filter((p) => !whole.test(p)));
+  // Values that choose what is written, or the rule a blank fails: a refused
+  // one hides the blanks it chooses for. What a payment means writes (BPAY
+  // writes no account, say), and the rule its blank account id fails
+  // (ibr-079, or aligned-ibrp-016 for a credit transfer), are its code's,
+  // wallet's and BPAY details'. Whether the customer account is written as
+  // the buyer's one identifier, or refused beside another (ibr-sr-16), is the
+  // buyer's identifiers'.
+  const means = new Set(pointers.flatMap((p) => MEANS_CHOOSER.exec(p)?.[1] ?? []));
+  const account = pointers.some((p) => ACCOUNT_CHOOSER.test(p));
+  const chosen = (p: string) =>
+    means.has(IN_MEANS.exec(p)?.[1] ?? "") || (account && p === "/references/customer_account");
+  return result.refusals.filter(
+    (r) => BLANK_REFUSALS.has(r) && !r.pointers.some((p) => at.atOrUnder(p) || chosen(p)),
+  );
 }
 
 /** Options Bookkee 0.3 removed: each is refused if given. */
@@ -771,10 +864,11 @@ function unknownAt(document: unknown, pointer: string): string[] {
  */
 function knockOn(document: unknown, bad: readonly string[]): (refusal: RefusalEntry) => boolean {
   const tokens = bad.flatMap((pointer) => unknownAt(document, pointer));
-  // A line's own text, ids and origin: no check of its figures or tax reads
+  // A line's own text, ids, origin, unit code and extensions, and an
+  // allowance's or charge's reason: no check of its figures or tax reads
   // them, and their own checks read nothing else.
   const text =
-    /^\/lines\/\d+\/(id|name|description|sku|buyer_item_id|barcode|origin_country|order_line_ref)(\/|$)/;
+    /^\/lines\/\d+\/(id|name|description|sku|buyer_item_id|barcode|origin_country|order_line_ref|unit_code|ext)(\/|$)|^\/(lines\/\d+\/)?allowances_charges\/\d+\/reason$/;
   // An item with a bad figure, tax or entry is the bad one's: its own checks
   // are out too. Its price, quantity, base, text or allowance percent are its own.
   const items = bad.flatMap((b) => {
@@ -4413,12 +4507,15 @@ function convert(
         keptAlwaysWritten(doc, path, isCreditNote ? "CreditNote" : "Invoice"),
     ),
   );
+  // What the bad values leave unknown: a check that reads it is out.
+  let follows: ((refusal: RefusalEntry) => boolean) | undefined;
   if (!secondPass) {
     const sources = refusals.filter(isSource);
     if (sources.length > 0) {
-      const follows = knockOn(doc, badValues(sources.flatMap((r) => r.pointers)));
+      const isKnockOn = knockOn(doc, badValues(sources.flatMap((r) => r.pointers)));
+      follows = isKnockOn;
       let kept = 0;
-      for (const r of refusals) if (isSource(r) || !follows(r)) refusals[kept++] = r;
+      for (const r of refusals) if (isSource(r) || !isKnockOn(r)) refusals[kept++] = r;
       refusals.length = kept;
     }
   }
@@ -4436,7 +4533,13 @@ function convert(
     // the validator then runs no schematron.
     // A kept fragment the schema refuses, before writing or after, leaves no
     // kept rule to name, on any fragment; the schema's own findings stay.
-    const found = keptFindings(document, refusals, options);
+    // The document is written beside the refusals for what only writing
+    // finds: its kept fragments' findings, and its values that are only XML
+    // whitespace (ibr-079), each as it is alone, unless a bad value hides it.
+    const found = keptFindings(document, refusals, writtenBeside(document, refusals, options));
+    const blanks = blanksBeside(document, refusals, options).filter(
+      (r) => follows === undefined || !follows(r),
+    );
     const schemaFails = keptSchemaFailed.size > 0 || found.some((r) => r.rule === "unmapped");
     const kept = schemaFails ? found.filter((r) => r.rule === "unmapped") : found;
     // Each refusal at the code its items and rows read, once.
@@ -4445,6 +4548,7 @@ function convert(
     for (const r of [
       ...refusals.filter((r) => !(schemaFails && onKeptOnly(r) && r.rule !== "unmapped")),
       ...kept,
+      ...blanks,
     ]) {
       const pointers = atOwnKey.has(r) ? r.pointers : [...new Set(r.pointers.map(external))];
       // A refusal with no pointer (a removed option) is told apart by its message.
@@ -5052,30 +5156,32 @@ function convert(
   // A kept fragment that fails the schema is named alone among the kept refusals.
   const keptSchema = placedNotGst.filter((r) => r.rule === "unmapped");
   if (keptSchema.length > 0) placedNotGst.splice(0, placedNotGst.length, ...keptSchema);
-  if (keptOnly)
-    return { ok: false, code: "PEPPOL_RULES_FAILED", target, refusals: placedNotGst, warnings: [] };
-  if (placedNotGst.length > 0) {
-    return {
-      ok: false,
-      code: "PEPPOL_RULES_FAILED",
-      target,
-      refusals: placedNotGst,
-      warnings: externalWarnings(),
-    };
-  }
   // A value that is only XML whitespace, written, is an empty element (ibr-079).
-  if (b.blanks.length > 0) {
+  const blanks = [...new Set(b.blanks)].map((at) => {
+    const refusal: RefusalEntry = {
+      rule: "ibr-079",
+      reason: "invalid_value",
+      kind: "structural",
+      pointers: [external(at)],
+      message: `The value at ${external(at)} is only spaces: it would be an empty element`,
+    };
+    BLANK_REFUSALS.add(refusal);
+    return refusal;
+  });
+  if (keptOnly)
     return {
       ok: false,
       code: "PEPPOL_RULES_FAILED",
       target,
-      refusals: [...new Set(b.blanks)].map((at) => ({
-        rule: "ibr-079",
-        reason: "invalid_value" as const,
-        kind: "structural" as const,
-        pointers: [external(at)],
-        message: `The value at ${external(at)} is only spaces: it would be an empty element`,
-      })),
+      refusals: [...placedNotGst, ...blanks],
+      warnings: [],
+    };
+  if (placedNotGst.length > 0 || blanks.length > 0) {
+    return {
+      ok: false,
+      code: "PEPPOL_RULES_FAILED",
+      target,
+      refusals: [...placedNotGst, ...blanks],
       warnings: externalWarnings(),
     };
   }
