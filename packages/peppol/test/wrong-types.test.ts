@@ -122,6 +122,7 @@ const DOCUMENT: Spec = obj("type", {
   type: oneOf("ibt-003", "invoice", "credit_note", "debit_note", "other"),
   type_code: S("ibt-003"),
   currency: S("ibt-005"),
+  tax_currency: obj("ibt-006", { code: S("ibt-006"), amount: D }),
   number: S("ibt-001"),
   issue_date: S("ibt-002"),
   due_date: S("ibt-009"),
@@ -397,6 +398,7 @@ function base(): Doc {
   const d = vectorDocument("payment");
   d.id = "019400a0-0000-7000-8000-000000000000";
   d.period = { start: "2026-11-01", end: "2026-11-30" };
+  d.tax_currency = { code: "USD", amount: "1.00" };
   fullParty(d.supplier, "51824753556");
   fullParty(d.buyer, "99000000032");
   d.references = {
@@ -554,7 +556,7 @@ const CASES = FIELDS.flatMap(({ pointer, kind, rule }) =>
 
 test("the table has every field and wrong type", () => {
   // Update with the table: a field left out of it shows here.
-  expect({ fields: FIELDS.length, cases: CASES.length }).toEqual({ fields: 249, cases: 1252 });
+  expect({ fields: FIELDS.length, cases: CASES.length }).toEqual({ fields: 252, cases: 1267 });
 });
 
 describe("a wrong-typed value is refused at its pointer, under its rule", () => {

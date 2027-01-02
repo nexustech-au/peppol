@@ -30,10 +30,19 @@ function at(root: XmlElement, path: string): { el: XmlElement; parent: XmlElemen
   return { el, parent };
 }
 
-function rules(xml: string, kept: string[], target: (typeof TARGETS)[number]): string[] {
+function rules(
+  xml: string,
+  kept: string[],
+  target: (typeof TARGETS)[number],
+  fields: string[] = [],
+): string[] {
   const root = parseXml(xml);
   const placed = kept.map((path, index) => ({ index, path, ...at(root, path) }));
-  return [...new Set(keptChecks(root, placed, target).map((f: KeptFinding) => f.rule))].sort();
+  // The document's own tax currency code, written beside the kept fragments.
+  const written = new Map(fields.map((path) => [at(root, path).el, "/tax_currency/code"]));
+  return [
+    ...new Set(keptChecks(root, placed, target, written).map((f: KeptFinding) => f.rule)),
+  ].sort();
 }
 
 describe("kept fragments are checked as PINT A-NZ tests them", () => {
@@ -44,7 +53,7 @@ describe("kept fragments are checked as PINT A-NZ tests them", () => {
           ...kase.expect[target].filter((r) => !kase.hidden?.includes(r)),
           ...(kase.limit?.[target] ?? []),
         ];
-        expect(rules(kase.xml, kase.kept, target)).toEqual(shown.sort());
+        expect(rules(kase.xml, kase.kept, target, kase.fields)).toEqual(shown.sort());
       });
 
   test("each finding points at the kept fragments it is on", () => {

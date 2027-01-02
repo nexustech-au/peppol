@@ -83,7 +83,7 @@ const decimalsOf = (text: string) =>
  */
 export const KEPT_READS: Readonly<Record<string, RegExp>> = (() => {
   const currency = /^\/currency$/;
-  const taxTotals = /^\/(currency|totals\/tax|taxes)(\/|$)/;
+  const taxTotals = /^\/(currency|tax_currency|totals\/tax|taxes)(\/|$)/;
   const references = /^\/(type|references)(\/|$)/;
   const rows = /^\/(taxes|tax_codes|lines|allowances_charges)(\/|$)/;
   return {
@@ -281,11 +281,111 @@ function isBase64(value: string): boolean {
   );
 }
 
-/** The rules kept fragments fail in the written document `root`. */
+/** A tax currency rule the root fails, at the elements it reads there. */
+export interface TaxCurrencyFailure {
+  rule: string;
+  els: readonly XmlElement[];
+  message: string;
+}
+
+/**
+ * The tax currency rules the root's tax currency code and tax totals fail,
+ * read as the validator reads them at `target`: a tax total in the tax
+ * currency (ibr-053, the code as printed), one tax total with no breakdown
+ * exactly when there is a tax currency (aligned-ibrp-022), the same sign as
+ * the document currency's (ibr-084), and at 1.1.4 one tax total in each
+ * currency (ibr-sr-65, ibr-sr-66), each code normalized. Each failure names
+ * the code and the tax totals it reads.
+ */
+export function taxCurrencyFailures(root: XmlElement, target: Target): TaxCurrencyFailure[] {
+  const v114 = target !== "pint-aunz@1.1.3";
+  const out: TaxCurrencyFailure[] = [];
+  const docCurrency = normalizeSpace(cbc(root, "DocumentCurrencyCode").map(textOf)[0] ?? "");
+  const codes = cbc(root, "TaxCurrencyCode");
+  const totals = cac(root, "TaxTotal");
+  // A tax total's own amount, at any depth (a line's counts); not a breakdown row's.
+  const taxCurrencies = new Set(
+    subtree(root)
+      .filter((el) => el.ns === NS.cac && el.local === "TaxTotal")
+      .flatMap((t) => cbc(t, "TaxAmount"))
+      .map((a) => attrOf(a, "currencyID")),
+  );
+  // Each code's totals are named with the first such code, once: a later one
+  // adds only itself.
+  let no053 = true;
+  for (const code of codes) {
+    const text = textOf(code);
+    if (taxCurrencies.has(text)) continue;
+    out.push({
+      rule: "ibr-053",
+      els: no053 ? [code, ...totals] : [code],
+      message: `No tax total is in the tax currency, "${text}"`,
+    });
+    no053 = false;
+  }
+  const amountOnly = totals.filter((t) => cac(t, "TaxSubtotal").length === 0);
+  if (amountOnly.length !== (codes.length > 0 ? 1 : 0))
+    out.push({
+      rule: "aligned-ibrp-022",
+      els: [...amountOnly, ...codes],
+      message:
+        codes.length > 0
+          ? "A tax currency needs exactly one tax total in it, with no breakdown"
+          : "A tax total with no breakdown is for a tax currency, and the document has none",
+    });
+  const totalsIn = (currency: string) =>
+    totals.filter((t) => cbc(t, "TaxAmount").some((a) => attrOf(a, "currencyID") === currency));
+  const amountsIn = (currency: string) =>
+    totals
+      .flatMap((t) => cbc(t, "TaxAmount"))
+      .filter((a) => attrOf(a, "currencyID") === currency)
+      .map((a) => numberOf(textOf(a)));
+  const first = codes[0];
+  if (first !== undefined) {
+    const tax = normalizeSpace(textOf(first));
+    const inTax = totalsIn(tax);
+    if (v114 && inTax.length > 1)
+      out.push({
+        rule: "ibr-sr-66",
+        els: inTax,
+        message: "More than one tax total is in the tax currency",
+      });
+    const a = amountsIn(tax);
+    const b = amountsIn(docCurrency);
+    const signs =
+      (a.some((n) => n <= 0) && b.some((n) => n <= 0)) ||
+      (a.some((n) => n >= 0) && b.some((n) => n >= 0));
+    if (!signs)
+      out.push({
+        rule: "ibr-084",
+        els: [first, ...totals],
+        message:
+          "The tax total in the tax currency and the one in the document's currency don't have the same sign",
+      });
+  }
+  const inDoc = totalsIn(docCurrency);
+  if (v114 && inDoc.length !== 1)
+    out.push({
+      rule: "ibr-sr-65",
+      els: inDoc,
+      message: "More than one tax total is in the document's currency",
+    });
+  return out;
+}
+
+/**
+ * The rules kept fragments fail in the written document `root`. `fields`
+ * names the written elements of the document's own fields a finding may
+ * name beside a kept fragment: the tax currency code and its tax total.
+ * `taxTotalKept` says a tax total is given among the kept fragments, placed
+ * or not: the tax currency's rules are then read here, not on the fields alone.
+ */
 export function keptChecks(
   root: XmlElement,
   placed: readonly PlacedKept[],
   target: Target,
+  fields: ReadonlyMap<XmlElement, string> = new Map(),
+  taxTotalKept = false,
 ): KeptFinding[] {
   const lists = pintCodeLists(target);
   const v114 = target !== "pint-aunz@1.1.3";
@@ -300,21 +400,25 @@ export function keptChecks(
     els: readonly XmlElement[] | number,
     message: string,
   ) => {
-    const indexes =
+    const named =
       typeof els === "number"
-        ? [els]
+        ? [`/ext/org.peppol/unmapped/${els}`]
         : els.flatMap((el) => {
             const i = indexOf.get(el);
-            return i === undefined ? [] : [i];
+            const field = fields.get(el);
+            return i !== undefined
+              ? [`/ext/org.peppol/unmapped/${i}`]
+              : field === undefined
+                ? []
+                : [field];
           });
-    if (indexes.length === 0) return;
+    if (named.length === 0) return;
     // Schema failures share the rule `unmapped`: each is told apart by its message.
     const key = rule === "unmapped" ? `unmapped ${message}` : rule;
     const entry = found.get(key) ?? { rule, reason, pointers: [], message };
     const seen = pointersOf.get(entry) ?? new Set<string>();
     pointersOf.set(entry, seen);
-    for (const i of indexes) {
-      const pointer = `/ext/org.peppol/unmapped/${i}`;
+    for (const pointer of named) {
       if (!seen.has(pointer)) {
         seen.add(pointer);
         entry.pointers.push(pointer);
@@ -546,17 +650,14 @@ export function keptChecks(
       );
   }
 
-  if (kept("tax-total").length > 0 || kept("tax-currency").length > 0) {
+  // The tax currency rules, read on the root's tax currency code (the JSON's
+  // tax_currency, written) and tax totals, where a tax total is kept, at the
+  // A kept tax currency code: toJson reads the first into tax_currency, and
+  // keeps one only when it is a second, which the schema refuses, or blank,
+  // which isn't on the currency list (ibr-cl-05). Any other is given there.
+  const keptCodes = kept("tax-currency").map((p) => p.el);
+  if (keptCodes.length > 0) {
     const codes = cbc(root, "TaxCurrencyCode");
-    const totals = cac(root, "TaxTotal");
-    // A tax total's own amount, at any depth (a line's counts); not a breakdown row's.
-    const taxAmounts = subtree(root)
-      .filter((el) => el.ns === NS.cac && el.local === "TaxTotal")
-      .flatMap((t) => cbc(t, "TaxAmount"));
-    const taxCurrencies = new Set(taxAmounts.map((a) => attrOf(a, "currencyID")));
-    const rootAmounts = totals.flatMap((t) => cbc(t, "TaxAmount"));
-    const keptCodes = codes.filter((c) => indexOf.has(c));
-    const keptTotals = totals.filter((t) => indexOf.has(t));
     if (codes.length > 1)
       fail(
         "unmapped",
@@ -564,8 +665,7 @@ export function keptChecks(
         keptCodes,
         "A kept tax currency code is a second one: the UBL schema allows one",
       );
-    let no053 = true;
-    for (const code of codes) {
+    for (const code of keptCodes) {
       const text = textOf(code);
       if (!onList(lists.currency, text))
         fail(
@@ -574,80 +674,30 @@ export function keptChecks(
           [code],
           `The kept tax currency, "${text}", isn't an ISO 4217 code`,
         );
-      if (normalizeSpace(text) === normalizeSpace(docCurrencyText ?? ""))
+      else if (codes.length === 1)
         fail(
-          "ibr-077",
+          "unmapped",
           "invalid_value",
           [code],
-          `The kept tax currency, "${text}", is the document's currency`,
-        );
-      // The kept totals are named with the first such code, once: a later
-      // one adds only itself, as they're named already.
-      if (!taxCurrencies.has(text)) {
-        fail(
-          "ibr-053",
-          "invalid_value",
-          no053 ? [code, ...keptTotals] : [code],
-          `No tax total is in the kept tax currency, "${text}"`,
-        );
-        no053 = false;
-      }
-    }
-    const amountOnly = totals.filter((t) => cac(t, "TaxSubtotal").length === 0);
-    if (amountOnly.length !== (codes.length > 0 ? 1 : 0))
-      fail(
-        "aligned-ibrp-022",
-        "invalid_value",
-        [...amountOnly, ...keptCodes],
-        codes.length > 0
-          ? "A tax currency needs exactly one tax total in it, with no breakdown"
-          : "A tax total with no breakdown is for a tax currency, and the document has none",
-      );
-    const inCurrency = (currency: string) =>
-      rootAmounts.filter((a) => attrOf(a, "currencyID") === currency);
-    const first = codes[0];
-    if (first !== undefined) {
-      const tax = normalizeSpace(textOf(first));
-      if (v114) {
-        const inTax = totals.filter((t) =>
-          cbc(t, "TaxAmount").some((a) => attrOf(a, "currencyID") === tax),
-        );
-        if (inTax.length > 1)
-          fail(
-            "ibr-sr-66",
-            "invalid_value",
-            inTax,
-            "More than one tax total is in the tax currency",
-          );
-      }
-      const a = inCurrency(tax).map((el) => numberOf(textOf(el)));
-      const b = inCurrency(normalizeSpace(docCurrencyText ?? "")).map((el) => numberOf(textOf(el)));
-      const signs =
-        (a.some((n) => n <= 0) && b.some((n) => n <= 0)) ||
-        (a.some((n) => n >= 0) && b.some((n) => n >= 0));
-      if (!signs)
-        fail(
-          "ibr-084",
-          "invalid_value",
-          [first, ...keptTotals],
-          "The tax total in the tax currency and the one in the document's currency don't have the same sign",
-        );
-    }
-    if (v114) {
-      const inDoc = totals.filter((t) =>
-        cbc(t, "TaxAmount").some(
-          (a) => attrOf(a, "currencyID") === normalizeSpace(docCurrencyText ?? ""),
-        ),
-      );
-      if (inDoc.length !== 1)
-        fail(
-          "ibr-sr-65",
-          "invalid_value",
-          inDoc,
-          "More than one tax total is in the document's currency",
+          "A kept tax currency code is the document's tax currency: give it in tax_currency",
         );
     }
   }
+
+  // The tax currency rules, read on the root's tax currency code (the JSON's
+  // tax_currency, written) and tax totals, where a tax total or code is kept,
+  // at the root or on a line (ibr-053 reads a line's too). A tax total given
+  // but not placed leaves the fields to be read here alone.
+  if (
+    taxTotalKept ||
+    keptCodes.length > 0 ||
+    kept("tax-total").length > 0 ||
+    kept("line-tax-total").length > 0
+  )
+    for (const f of taxCurrencyFailures(root, target)) {
+      const els = f.els.filter((el) => indexOf.has(el) || fields.has(el));
+      fail(f.rule, "invalid_value", els, f.message);
+    }
 
   // A period's description code, the document's or a line's (aligned-ibrp-cl-02 reads both).
   for (const p of kept("period-code")) {

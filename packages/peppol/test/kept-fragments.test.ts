@@ -46,6 +46,7 @@ describe("kept fragments", () => {
   test("the places checked leave nothing unchecked, at either target", () => {
     const cases: [string, string][] = [
       ["/Invoice/cbc:TaxCurrencyCode[1]", el("cbc:TaxCurrencyCode", "NZD")],
+      ["/Invoice/cbc:TaxCurrencyCode[2]", el("cbc:TaxCurrencyCode", "NZD")],
       ["/Invoice/cac:InvoicePeriod[1]/cbc:DescriptionCode[1]", el("cbc:DescriptionCode", "432")],
       [
         "/CreditNote/cac:CreditNoteLine[2]/cac:Item[1]/cac:CommodityClassification[1]",
