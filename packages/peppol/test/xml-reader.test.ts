@@ -1,7 +1,7 @@
 /**
  * The XML reader as the package exports it, and the encoding declaration: a
- * string is read as given, whatever it declares, and bytes declaring an
- * encoding other than UTF-8 are refused.
+ * string is read as given, and bytes as UTF-8, whatever it declares. Bytes
+ * that aren't valid UTF-8 are refused.
  */
 import { describe, expect, test } from "bun:test";
 import {
@@ -95,24 +95,56 @@ describe("text input with an encoding declaration", () => {
     expect(toJson(declared("UTF-16", "'")).document.number).toBe("INV-1");
   });
 
-  for (const encoding of ["ISO-8859-1", "UTF-16", "windows-1252", "US-ASCII", "utf-16le"]) {
-    test(`bytes declaring ${encoding} are refused by toJson and parseXml`, () => {
-      expect(codeOf(() => toJson(bytes(declared(encoding))))).toBe("XML_NOT_WELL_FORMED");
-      expect(codeOf(() => parseXml(bytes(declared(encoding))))).toBe("XML_NOT_WELL_FORMED");
+  for (const encoding of [
+    "UTF-8",
+    "utf-8",
+    "UTF8",
+    "utf8",
+    "ISO-8859-1",
+    "windows-1252",
+    "US-ASCII",
+    "UTF-16",
+    "utf-16le",
+    "foo",
+  ]) {
+    test(`ASCII bytes declaring ${encoding} are read as UTF-8 by toJson and parseXml`, () => {
+      expect(toJson(bytes(declared(encoding))).document.number).toBe("INV-1");
+      expect(parseXml(bytes(declared(encoding)))).toEqual(parseXml(INVOICE));
     });
   }
 
-  test("the error for bytes names the declared encoding", () => {
-    expect(() => toJson(bytes(declared("ISO-8859-1")))).toThrow(
-      "XML declares encoding ISO-8859-1; only UTF-8 is read",
-    );
+  const note = (text: string) =>
+    INVOICE.replace("</Invoice>", `<cbc:Note>${text}</cbc:Note></Invoice>`);
+
+  test("UTF-8 bytes declaring ISO-8859-1 are read as UTF-8: an é is an é", () => {
+    const xml = bytes(`<?xml version="1.0" encoding="ISO-8859-1"?>${note("Café £5 ✓")}`);
+    expect(Buffer.from(xml).includes(Buffer.from([0x43, 0x61, 0x66, 0xc3, 0xa9]))).toBe(true);
+    expect(toJson(xml).document.notes).toEqual(["Café £5 ✓"]);
   });
 
-  for (const encoding of ["UTF-8", "utf-8", "UTF8", "utf8"]) {
-    test(`bytes declaring ${encoding} are read`, () => {
-      expect(toJson(bytes(declared(encoding))).document.number).toBe("INV-1");
-    });
-  }
+  test("UTF-8 bytes with a byte order mark declaring ISO-8859-1 are read, the mark dropped", () => {
+    const xml = bytes(`\ufeff<?xml version="1.0" encoding="ISO-8859-1"?>${note("Café")}`);
+    expect([...xml.slice(0, 3)]).toEqual([0xef, 0xbb, 0xbf]);
+    expect(toJson(xml).document.notes).toEqual(["Café"]);
+  });
+
+  test("ISO-8859-1 bytes with an é, declared as ISO-8859-1, are refused: they aren't UTF-8", () => {
+    const text = `<?xml version="1.0" encoding="ISO-8859-1"?>${note("Café")}`;
+    const latin1 = Uint8Array.from(text, (c) => c.charCodeAt(0));
+    expect(latin1.includes(0xe9)).toBe(true);
+    expect(codeOf(() => toJson(latin1))).toBe("XML_NOT_WELL_FORMED");
+    expect(codeOf(() => parseXml(latin1))).toBe("XML_NOT_WELL_FORMED");
+    expect(() => toJson(latin1)).toThrow("XML bytes are not UTF-8");
+  });
+
+  test("UTF-16 bytes declaring UTF-16 are refused: they aren't UTF-8", () => {
+    const text = `<?xml version="1.0" encoding="UTF-16"?>${INVOICE}`;
+    const utf16 = new Uint8Array(2 + text.length * 2);
+    utf16.set([0xff, 0xfe]);
+    for (let i = 0; i < text.length; i++) utf16[2 + 2 * i] = text.charCodeAt(i);
+    expect(codeOf(() => toJson(utf16))).toBe("XML_NOT_WELL_FORMED");
+    expect(() => parseXml(utf16)).toThrow("XML bytes are not UTF-8");
+  });
 
   test("a declaration with no encoding, or no declaration, is read", () => {
     expect(toJson(`<?xml version="1.0"?>${INVOICE}`).document.number).toBe("INV-1");

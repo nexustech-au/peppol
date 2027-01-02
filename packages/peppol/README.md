@@ -342,7 +342,7 @@ if (result.ok) {
 
 `toJson` takes a string or UTF-8 bytes. It reads 1.1.3 and 1.1.4 the same way. It records the target in the report, and warns under that version's rules where 1.1.3 and 1.1.4 differ (`W_CURRENCY`, `W_AMOUNT_TRIMMED`, `W_ARITH_TOTAL`, `W_LINE_GST`): 1.1.4 unless `target` names 1.1.3. Pass `id`, the UUIDv7 Bookkee chose for the record, to set the document's id: an id that isn't a UUIDv7 is a `RangeError`. `toJson` invents no id, so with none the document has none, and `toUbl` refuses it at `/id` until one is given. `isUuidv7` tests one. Any document currency is read, as stated.
 
-Bytes are read as UTF-8, so bytes whose XML declaration names another encoding are refused with `XML_NOT_WELL_FORMED`. A string has no bytes, so its declared encoding doesn't apply: it is read as given, whatever the declaration says.
+Bytes are read as UTF-8, whatever encoding the XML declaration names, as the validator reads them: ASCII declared as `ISO-8859-1` is read, and so is UTF-8 with an `é` declared as `ISO-8859-1`, as an `é`. Bytes that aren't valid UTF-8, such as an `é` stored as ISO-8859-1 or a UTF-16 file, are refused with `XML_NOT_WELL_FORMED`. A string has no bytes, so its declared encoding doesn't apply: it is read as given, whatever the declaration says.
 
 It writes a 0.3 document:
 

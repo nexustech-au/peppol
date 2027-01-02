@@ -164,12 +164,12 @@ describe("parseXml refuses hostile and broken input", () => {
     );
   });
 
-  test("bytes that aren't UTF-8, or declare another encoding, are refused", () => {
+  test("bytes that aren't UTF-8 are refused; UTF-8 bytes declaring another encoding are read", () => {
     expect(
       code(() => parseXml(new Uint8Array([0x3c, 0x61, 0x3e, 0xff, 0x3c, 0x2f, 0x61, 0x3e]))),
     ).toBe("XML_NOT_WELL_FORMED");
     const latin = new TextEncoder().encode('<?xml version="1.0" encoding="ISO-8859-1"?><a/>');
-    expect(code(() => parseXml(latin))).toBe("XML_NOT_WELL_FORMED");
+    expect(parseXml(latin).local).toBe("a");
   });
 });
 
