@@ -10,6 +10,7 @@
 import { describe, expect, setDefaultTimeout, test } from "bun:test";
 import type { BookkeeDocument } from "../src/document";
 import { type RefusalEntry as Refusal, toUbl } from "../src/to-ubl";
+import { bestMs, growth } from "./helpers";
 
 // Tens of thousands of conversions: seconds, more on a loaded machine.
 setDefaultTimeout(300_000);
@@ -393,7 +394,7 @@ const POSITIONS: Position[] = [
     badFrom: (o) =>
       [
         ...["id", "description", "sku", "buyer_item_id", "order_line_ref"].flatMap((key) =>
-          [5, null, "a\u0001b"].map((value) => ({ [key]: value })),
+          [5, null, "a\u0001b", " "].map((value) => ({ [key]: value })),
         ),
         ...(
           [
@@ -422,6 +423,34 @@ const POSITIONS: Position[] = [
         order_line_ref: "1",
       },
     ],
+  },
+  // The line's unit code, extensions and a charge's reason.
+  {
+    at: "/lines/0",
+    bad: [],
+    badFrom: (o) =>
+      [
+        ...[5, null, "XXX", "a\u0001b", " "].map((unit_code) => ({ unit_code })),
+        ...[5, null, { "org.peppol": {} }].map((ext) => ({ ext })),
+        ...[5, null, "a\u0001b", " "].map((reason) => ({
+          allowances_charges: [{ kind: "charge", amount: "0.00", reason }],
+        })),
+        { allowances_charges: [{ kind: "charge", amount: "0.00" }] },
+      ].map((fields) => ({ ...(o as object), ...fields })),
+    good: (o) => [
+      o,
+      {
+        ...(o as object),
+        unit_code: "EA",
+        ext: { "com.example": { note: "x" } },
+        allowances_charges: [{ kind: "charge", amount: "0.00", reason: "Fee" }],
+      },
+    ],
+  },
+  {
+    at: "/allowances_charges/0/reason",
+    bad: [5, null, "a\u0001b", " "],
+    good: (o) => [o, "Other"],
   },
   { at: "/taxes/0/code", bad: [5, null, "X", ""], good: (o) => [o, "Z"] },
   { at: "/taxes/1/code", bad: [5, null, "X", ""], good: (o) => [o, "Z"] },
@@ -701,4 +730,538 @@ describe("a line's text is its own: no bad tax or figure hides its checks, and a
       ).toEqual([own, ...figures]);
     }
   });
+});
+
+describe("a value that is only spaces is refused beside the other refusals, as it is alone", () => {
+  const refusalsAfter = (...changes: ((d: Doc) => void)[]): readonly Refusal[] => {
+    const d = base();
+    for (const change of changes) change(d);
+    return refusalsOf(d);
+  };
+  const ibr079 = (at: string): Refusal => ({
+    rule: "ibr-079",
+    reason: "invalid_value",
+    kind: "structural",
+    pointers: [at],
+    message: `The value at ${at} is only spaces: it would be an empty element`,
+  });
+  const entry = (rule: string, reason: Refusal["reason"], at: string, message: string) =>
+    ({ rule, reason, kind: "structural", pointers: [at], message }) as Refusal;
+  const noNumber = (d: Doc) => delete d.number;
+  const ibt001 = entry(
+    "ibt-001",
+    "missing_term",
+    "/number",
+    "The invoice number (ibt-001) is missing and can't be derived",
+  );
+  const lineTax = (d: Doc) => (d.lines[0].tax.code = "X");
+  const ibt151 = entry(
+    "ibt-151",
+    "invalid_value",
+    "/lines/0/tax/code",
+    "Line 1's tax code X is not in tax_codes",
+  );
+  const gstAbc = (d: Doc) => (d.lines[0].tax.amount = "abc");
+  const notDecimal = entry(
+    "decimal",
+    "not_a_decimal",
+    "/lines/0/tax/amount",
+    "abc is not a decimal in the JSON form: an optional minus, digits with no leading zero, and an optional fraction",
+  );
+  const charge = (reason: string) => (d: Doc) =>
+    (d.lines[0].allowances_charges = [{ kind: "charge", amount: "0.00", reason }]);
+  // Each place a blank is written: a line's text, a charge's reason, the
+  // header, a party, the payment, and notes joined into one.
+  const blanks: [string, (d: Doc) => void, (d: Doc) => void][] = [
+    ["/lines/0/description", (d) => (d.lines[0].description = " "), () => {}],
+    ["/lines/0/sku", (d) => (d.lines[0].sku = "\t"), () => {}],
+    ["/lines/0/allowances_charges/0/reason", charge(" "), () => {}],
+    ["/allowances_charges/0/reason", (d) => (d.allowances_charges[0].reason = " "), () => {}],
+    ["/references/contract", (d) => (d.references.contract = " "), () => {}],
+    ["/supplier/address/locality", (d) => (d.supplier.address.locality = " "), () => {}],
+    ["/buyer/contact/name", (d) => (d.buyer.contact = { name: " " }), () => {}],
+    [
+      "/payment/means/0/account/name",
+      (d) => (d.payment = { means: [{ code: "30", account: { id: "123456", name: " " } }] }),
+      () => {},
+    ],
+    ["/notes", (d) => (d.notes = [" ", "\n"]), () => {}],
+  ];
+  const filled: Record<string, (d: Doc) => void> = {
+    "/lines/0/description": (d) => (d.lines[0].description = "A description"),
+    "/lines/0/sku": (d) => (d.lines[0].sku = "SKU-1"),
+    "/lines/0/allowances_charges/0/reason": charge("Fee"),
+    "/allowances_charges/0/reason": (d) => (d.allowances_charges[0].reason = "Other"),
+    "/references/contract": (d) => (d.references.contract = "C-1"),
+    "/supplier/address/locality": (d) => (d.supplier.address.locality = "Ultimo"),
+    "/buyer/contact/name": (d) => (d.buyer.contact = { name: "Accounts" }),
+    "/payment/means/0/account/name": (d) =>
+      (d.payment = { means: [{ code: "30", account: { id: "123456", name: "Supplier" } }] }),
+    "/notes": (d) => (d.notes = [" ", "A note"]),
+  };
+
+  test("alone, each is ibr-079 at its value, once, and a value given is no refusal", () => {
+    for (const [at, blank] of blanks) {
+      expect([at, refusalsAfter(blank)]).toEqual([at, [ibr079(at)]]);
+      expect([at, refusalsAfter(filled[at] as (d: Doc) => void)]).toEqual([at, []]);
+    }
+  });
+
+  test("beside a missing invoice number, each is reported as it is alone", () => {
+    expect(refusalsAfter(noNumber)).toEqual([ibt001]);
+    for (const [at, blank] of blanks)
+      expect([at, refusalsAfter(blank, noNumber)]).toEqual([at, [ibt001, ibr079(at)]]);
+    // A value given adds nothing beside it.
+    for (const [at, fill] of Object.entries(filled))
+      expect([at, refusalsAfter(fill, noNumber)]).toEqual([at, [ibt001]]);
+  });
+
+  test("beside a bad tax or a GST that isn't a decimal, each is reported as it is alone", () => {
+    for (const [at, blank] of blanks) {
+      expect([at, refusalsAfter(blank, lineTax)]).toEqual([at, [ibt151, ibr079(at)]]);
+      expect([at, refusalsAfter(blank, gstAbc)]).toEqual([at, [notDecimal, ibr079(at)]]);
+    }
+  });
+
+  test("two blanks and a missing number: each blank once, after the refusals found before writing", () => {
+    expect(
+      refusalsAfter(
+        (d) => (d.lines[0].description = " "),
+        (d) => (d.lines[2].description = " "),
+        (d) => (d.supplier.address.locality = " "),
+        noNumber,
+      ),
+    ).toEqual([
+      ibt001,
+      ibr079("/supplier/address/locality"),
+      ibr079("/lines/0/description"),
+      ibr079("/lines/2/description"),
+    ]);
+  });
+
+  test("a blank refused under its own rule is refused under that rule alone, beside others too", () => {
+    const blankUnit = (d: Doc) => (d.lines[0].unit_code = " ");
+    const ibrCl23 = entry(
+      "ibr-cl-23",
+      "invalid_value",
+      "/lines/0/unit_code",
+      `The unit code " " isn't on PINT A-NZ's list`,
+    );
+    expect(refusalsAfter(blankUnit)).toEqual([ibrCl23]);
+    expect(refusalsAfter(blankUnit, noNumber)).toEqual([ibt001, ibrCl23]);
+    // A blank item name is a missing one (ibr-025), not an empty element.
+    const ibr025 = entry(
+      "ibr-025",
+      "missing_term",
+      "/lines/0/name",
+      "Line 1's item name (ibt-153) is missing and can't be derived",
+    );
+    expect(refusalsAfter((d) => (d.lines[0].name = " "))).toEqual([ibr025]);
+    expect(refusalsAfter((d) => (d.lines[0].name = " "), noNumber)).toEqual([ibt001, ibr025]);
+  });
+
+  test("a blank is reported beside what a kept fragment fails", () => {
+    const NS =
+      'xmlns:cac="urn:oasis:names:specification:ubl:schema:xsd:CommonAggregateComponents-2" ' +
+      'xmlns:cbc="urn:oasis:names:specification:ubl:schema:xsd:CommonBasicComponents-2"';
+    const kept = (d: Doc) =>
+      (d.ext = {
+        "org.peppol": {
+          unmapped: [
+            {
+              path: "/Invoice/cac:AdditionalDocumentReference",
+              xml: `<cac:AdditionalDocumentReference ${NS}><cbc:ID> </cbc:ID></cac:AdditionalDocumentReference>`,
+            },
+          ],
+        },
+      });
+    const keptRefusals = [
+      entry(
+        "ibr-079",
+        "invalid_value",
+        "/ext/org.peppol/unmapped/0",
+        "A kept fragment holds an empty ID: PINT A-NZ refuses an empty element",
+      ),
+      entry(
+        "ibr-052",
+        "missing_term",
+        "/ext/org.peppol/unmapped/0",
+        "A kept additional document reference has no ID",
+      ),
+    ];
+    const blank = (d: Doc) => (d.lines[0].description = " ");
+    expect(refusalsAfter(kept)).toEqual(keptRefusals);
+    expect(refusalsAfter(kept, blank)).toEqual([...keptRefusals, ibr079("/lines/0/description")]);
+    // The kept fragments' findings, then the blanks, with other refusals or not.
+    expect(refusalsAfter(kept, blank, noNumber)).toEqual([
+      ibt001,
+      ...keptRefusals,
+      ibr079("/lines/0/description"),
+    ]);
+  });
+
+  test("a blank a bad value hides as it hides other checks is not reported", () => {
+    const blankStart = (d: Doc) => (d.lines[0].period = { start: "  " });
+    expect(refusalsAfter(blankStart)).toEqual([
+      entry(
+        "ibt-134",
+        "invalid_value",
+        "/lines/0/period/start",
+        `"  " (ibt-134) isn't a date the UBL schema reads: give YYYY-MM-DD`,
+      ),
+    ]);
+    // With the line's tax code missing, its other checks are the code's.
+    expect(refusalsAfter(blankStart, (d) => delete d.lines[0].tax.code)).toEqual([
+      entry(
+        "aligned-ibrp-050-aunz",
+        "missing_term",
+        "/lines/0/tax/code",
+        "The value at /lines/0/tax/code, which the document types require, (ibt-151) is missing and can't be derived",
+      ),
+    ]);
+  });
+
+  test("a blank refused under its own rules is not refused as an empty element too", () => {
+    const blankCurrency = (d: Doc) => (d.currency = "  ");
+    const currency = ["ibr-cl-04", "ibr-cl-03"].map((rule) =>
+      entry(rule, "invalid_value", "/currency", `The currency "  " isn't on PINT A-NZ's list`),
+    );
+    expect(refusalsAfter(blankCurrency)).toEqual(currency);
+    expect(refusalsAfter(blankCurrency, noNumber)).toEqual([ibt001, ...currency]);
+    expect(refusalsAfter(blankCurrency, lineTax)).toEqual([ibt151, ...currency]);
+  });
+
+  test("a refusal of a sum or a list hides none of the blanks in it", () => {
+    const netOff = (d: Doc) => (d.lines[0].net = "999.99");
+    const sums: Refusal[] = [
+      {
+        rule: "ibt-152",
+        reason: "arithmetic",
+        kind: "invoice_invalid",
+        pointers: ["/lines/0/tax/amount"],
+        message: "Line 1's GST is 10.00; its net 999.99 × 10% is 100.00, more than 0.01 away",
+      },
+      {
+        rule: "ibr-co-10",
+        reason: "arithmetic",
+        kind: "invoice_invalid",
+        pointers: ["/totals/lines", "/lines"],
+        message: "/totals/lines is 300.00; the formula gives 1199.99",
+      },
+      {
+        rule: "aligned-ibrp-s-08-aunz",
+        reason: "arithmetic",
+        kind: "invoice_invalid",
+        pointers: ["/taxes/0/base", "/lines"],
+        message: "/taxes/0/base is 290.00; the formula gives 1189.99",
+      },
+    ];
+    const blanks = [
+      (d: Doc) => (d.lines[2].description = "  "),
+      (d: Doc) => (d.lines[0].sku = "  "),
+    ];
+    expect(refusalsAfter(netOff)).toEqual(sums);
+    expect(refusalsAfter(netOff, ...blanks)).toEqual([
+      ...sums,
+      ibr079("/lines/0/sku"),
+      ibr079("/lines/2/description"),
+    ]);
+  });
+
+  test("a blank is reported beside another blank value refused, and a sales order beside a bad tax", () => {
+    const account = (id: string) => (d: Doc) =>
+      (d.payment = { means: [{ code: "30", account: { id, branch: "  " } }] });
+    const branch = ibr079("/payment/means/0/account/branch");
+    expect(refusalsAfter(account("123456"))).toEqual([branch]);
+    expect(refusalsAfter(account(" "))).toEqual([
+      entry(
+        "aligned-ibrp-016",
+        "missing_term",
+        "/payment/means/0/account/id",
+        "The payment account identifier (ibt-084) is missing and can't be derived",
+      ),
+      branch,
+    ]);
+    const salesOrder = (d: Doc) => {
+      d.references.purchase_order = "PO-1";
+      d.references.sales_order = "  ";
+    };
+    expect(refusalsAfter(salesOrder)).toEqual([ibr079("/references/sales_order")]);
+    expect(refusalsAfter(salesOrder, lineTax)).toEqual([ibt151, ibr079("/references/sales_order")]);
+  });
+
+  test("a blank that a refused value chooses the writing of is hidden: it would add a refusal", () => {
+    // A payment means' code chooses what it writes: BPAY writes its biller
+    // code and no account, a credit transfer (30) its account, and refuses a
+    // blank account id under aligned-ibrp-016.
+    const means = (code: string, rest: object) => (d: Doc) =>
+      (d.payment = { means: [{ code, ...rest }] });
+    const bpay = { bpay: { biller_code: " " } };
+    const account = { account: { id: "123456", name: " " } };
+    const offList = (code: string) =>
+      entry(
+        "ibr-cl-16",
+        "invalid_value",
+        "/payment/means/0/code",
+        `Payment means code ${code} isn't on PINT A-NZ's list`,
+      );
+    expect(refusalsAfter(means("XX", bpay))).toEqual([offList("XX")]);
+    expect(refusalsAfter(means("BPAY ", bpay))).toEqual([offList("BPAY ")]);
+    expect(refusalsAfter(means("XX", account))).toEqual([offList("XX")]);
+    expect(refusalsAfter(means("BPAY ", account))).toEqual([offList("BPAY ")]);
+    // No code on the list gives an empty element for the biller code, and BPAY no account name.
+    expect(refusalsAfter(means("30", bpay))).toEqual([
+      entry(
+        "aligned-ibrp-018",
+        "missing_term",
+        "/payment/means/0/account/id",
+        "The payment account identifier (ibt-084) is missing and can't be derived",
+      ),
+    ]);
+    expect(refusalsAfter(means("Z01", bpay))).toEqual([]);
+    expect(refusalsAfter(means("BPAY", bpay))).toEqual([
+      entry(
+        "aligned-ibrp-016",
+        "missing_term",
+        "/payment/means/0/bpay/biller_code",
+        "The BPAY biller code (ibt-084) is missing and can't be derived",
+      ),
+    ]);
+    expect(refusalsAfter(means("BPAY", { ...account, bpay: { biller_code: "12345" } }))).toEqual(
+      [],
+    );
+    // The buyer's identifiers choose whether the customer account is its one
+    // identifier or a second one (ibr-sr-16).
+    const ids = (d: Doc) => {
+      d.buyer.identifiers = [{ scheme: "seller_assigned", value: "CUST-1" }];
+      d.references.customer_account = "  ";
+    };
+    expect(refusalsAfter(ids)).toEqual([
+      {
+        rule: "ibr-sr-16",
+        reason: "invalid_value",
+        kind: "structural",
+        pointers: ["/buyer/identifiers/0", "/references/customer_account"],
+        message: "The buyer would have 2 identifiers (ibt-046): PINT A-NZ allows one",
+      },
+    ]);
+    // A wallet or BPAY details outside the types are read as absent: the
+    // means would take the account's branch, which a good one doesn't.
+    const typed = (at: string) =>
+      entry("ibg-16", "invalid_value", at, `The value at ${at} isn't one the document types allow`);
+    for (const wallet of [5, null, []])
+      expect(
+        refusalsAfter(means("ZZZ", { account: { id: "123456", name: "  " }, wallet })),
+      ).toEqual([typed("/payment/means/0/wallet")]);
+    expect(
+      refusalsAfter(
+        (d) => (d.payment = { means: [{ account: { id: "123456", name: "  " }, wallet: 5 }] }),
+      ),
+    ).toEqual([typed("/payment/means/0/wallet")]);
+    expect(
+      refusalsAfter(
+        (d) => (d.payment = { means: [{ account: { id: "123", name: "  " }, bpay: 5 }] }),
+      ),
+    ).toEqual([typed("/payment/means/0/bpay")]);
+    // A buyer outside the types has no identifiers to count the account with.
+    expect(
+      refusalsAfter((d) => {
+        d.references.customer_account = "  ";
+        d.buyer = 5;
+      }),
+    ).toEqual([
+      entry(
+        "ibg-07",
+        "invalid_value",
+        "/buyer",
+        "The value at /buyer isn't one the document types allow",
+      ),
+    ]);
+    expect(refusalsAfter(ids, (d) => (d.buyer.identifiers[0].scheme = "999.99"))).toEqual([
+      entry(
+        "ibr-cl-10",
+        "invalid_value",
+        "/buyer/identifiers/0/scheme",
+        `The identifier scheme "999.99" has no ISO 6523 code PINT A-NZ takes there`,
+      ),
+    ]);
+  });
+});
+
+describe("a line's unit code and extensions, and an allowance's or charge's reason, are their own", () => {
+  const refusalsAfter = (...changes: ((d: Doc) => void)[]): readonly Refusal[] => {
+    const d = base();
+    for (const change of changes) change(d);
+    return refusalsOf(d);
+  };
+  const entry = (rule: string, reason: Refusal["reason"], at: string, message: string) =>
+    ({ rule, reason, kind: "structural", pointers: [at], message }) as Refusal;
+  const C = "a\u0001b";
+  const xmlChar = (at: string) =>
+    entry("xml-char", "invalid_value", at, "The value has a character XML can't hold");
+  const typed = (rule: string, at: string) =>
+    entry(rule, "invalid_value", at, `The value at ${at} isn't one the document types allow`);
+  const charge = (ac: object) => (d: Doc) =>
+    (d.lines[0].allowances_charges = [{ kind: "charge", amount: "0.00", ...ac }]);
+  // Each bad tax of line 0, of the document allowance, and its own refusal.
+  const lineTaxes: [(d: Doc) => void, Refusal][] = [
+    [
+      (d) => (d.lines[0].tax.code = "X"),
+      entry(
+        "ibt-151",
+        "invalid_value",
+        "/lines/0/tax/code",
+        "Line 1's tax code X is not in tax_codes",
+      ),
+    ],
+    [(d) => (d.lines[0].tax = 5), typed("ibt-151", "/lines/0/tax")],
+  ];
+  const acTaxes: [(d: Doc) => void, Refusal][] = [
+    [
+      (d) => (d.allowances_charges[0].tax.code = "X"),
+      entry(
+        "ibt-095",
+        "invalid_value",
+        "/allowances_charges/0/tax/code",
+        "Document allowance 1's tax code X is not in tax_codes",
+      ),
+    ],
+    [(d) => (d.allowances_charges[0].tax = 5), typed("ibt-095", "/allowances_charges/0/tax")],
+  ];
+  const line = "/lines/0";
+  const lineReason = "/lines/0/allowances_charges/0/reason";
+  const acReason = "/allowances_charges/0/reason";
+  // Each field's faults, refused alone, and the taxes that once hid them.
+  const fields: [(d: Doc) => void, Refusal, [(d: Doc) => void, Refusal][]][] = [
+    [(d) => (d.lines[0].unit_code = C), xmlChar(`${line}/unit_code`), lineTaxes],
+    [
+      (d) => (d.lines[0].unit_code = "XXX"),
+      entry(
+        "ibr-cl-23",
+        "invalid_value",
+        `${line}/unit_code`,
+        `The unit code "XXX" isn't on PINT A-NZ's list`,
+      ),
+      lineTaxes,
+    ],
+    [
+      (d) => (d.lines[0].ext = { "org.peppol": {} }),
+      entry(
+        "unmapped",
+        "invalid_value",
+        `${line}/ext/org.peppol`,
+        "Line 1's org.peppol holds nothing: kept fragments are the document's",
+      ),
+      lineTaxes,
+    ],
+    [charge({ reason: C }), xmlChar(lineReason), lineTaxes],
+    [
+      charge({}),
+      entry(
+        "ibr-044",
+        "missing_term",
+        lineReason,
+        "The charge's reason (ibt-144) or reason code is missing",
+      ),
+      lineTaxes,
+    ],
+    [(d) => (d.allowances_charges[0].reason = C), xmlChar(acReason), acTaxes],
+    [
+      (d) => delete d.allowances_charges[0].reason,
+      entry(
+        "ibr-033",
+        "missing_term",
+        acReason,
+        "The allowance's reason (ibt-097) or reason code is missing",
+      ),
+      acTaxes,
+    ],
+  ];
+
+  test("each alone: its own refusal, or the tax's, with nothing else", () => {
+    for (const [field, refusal] of fields) expect(refusalsAfter(field)).toEqual([refusal]);
+    for (const [tax, refusal] of [...lineTaxes, ...acTaxes])
+      expect(refusalsAfter(tax)).toEqual([refusal]);
+  });
+
+  test("each is reported beside a bad tax of its line or allowance, as it is alone", () => {
+    for (const [field, refusal, taxes] of fields)
+      for (const [tax, own] of taxes)
+        expect([refusal.pointers, refusalsAfter(field, tax)]).toEqual([
+          refusal.pointers,
+          [own, refusal],
+        ]);
+  });
+
+  test("a charge's reason given, a unit code on the list and the caller's own extensions are no refusal", () => {
+    expect(
+      refusalsAfter(
+        charge({ reason: "Fee" }),
+        (d) => (d.lines[0].unit_code = "EA"),
+        (d) => (d.lines[0].ext = { "com.example": { note: "x" } }),
+      ),
+    ).toEqual([]);
+  });
+
+  test("a line's extensions of the wrong type hide none of its line's figure checks", () => {
+    const gstOff = (d: Doc) => (d.lines[0].tax.amount = "11.00");
+    const figures: Refusal[] = [
+      {
+        rule: "ibt-152",
+        reason: "arithmetic",
+        kind: "invoice_invalid",
+        pointers: ["/lines/0/tax/amount"],
+        message: "Line 1's GST is 11.00; its net 100.00 × 10% is 10.00, more than 0.01 away",
+      },
+      {
+        rule: "ibt-117",
+        reason: "arithmetic",
+        kind: "invoice_invalid",
+        pointers: ["/taxes/0/amount", "/lines/0", "/lines/1", "/lines/2", "/allowances_charges/0"],
+        message:
+          "Tax breakdown 1's GST is 29.00; the GST of the items at 10%, less allowances and plus charges, sums to 30.00, more than 0.01 an item away (4 items)",
+      },
+    ];
+    const ext5 = (d: Doc) => (d.lines[0].ext = 5);
+    expect(refusalsAfter(gstOff)).toEqual(figures);
+    expect(refusalsAfter(ext5)).toEqual([typed("type", "/lines/0/ext")]);
+    expect(refusalsAfter(ext5, gstOff)).toEqual([typed("type", "/lines/0/ext"), ...figures]);
+  });
+});
+
+test("blanks beside refused payment means codes are sorted out in linear time", () => {
+  // n means with a code off the list and a blank account name, each hidden,
+  // and n lines with a blank description, each reported.
+  const made = new Map<number, Doc>();
+  const docOf = (n: number): Doc => {
+    let d = made.get(n);
+    if (d === undefined) {
+      d = base();
+      d.payment = {
+        terms: "30 days",
+        means: Array.from({ length: n }, () => ({ code: "XX", account: { id: "1", name: " " } })),
+      };
+      d.lines.push(
+        ...Array.from({ length: n }, () => ({
+          name: "Item",
+          description: " ",
+          quantity: "1",
+          net: "0.00",
+          tax: { code: "S10", amount: "0.00" },
+        })),
+      );
+      made.set(n, d);
+    }
+    return d;
+  };
+  const blanksAt = (n: number) => {
+    const result = toUbl(docOf(n) as BookkeeDocument, { target: "pint-aunz@1.1.4" });
+    return result.ok ? -1 : result.refusals.filter((r) => r.rule === "ibr-079").length;
+  };
+  expect(blanksAt(3)).toBe(3);
+  // Eight times the size: about 9 times as long here, where one pattern a
+  // refused code, tried on every blank, took about 50 times (6.6 s at 12,000).
+  expect(growth(blanksAt, 1500)).toBeLessThan(24);
+  // About 0.5 s here: the headroom is for a loaded machine.
+  expect(bestMs(() => blanksAt(12_000))).toBeLessThan(3000);
 });
