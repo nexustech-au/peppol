@@ -7,7 +7,7 @@
  * well-formed value in its place. A bad value may hide refusals: those that
  * read what it leaves unknown.
  */
-import { expect, setDefaultTimeout, test } from "bun:test";
+import { describe, expect, setDefaultTimeout, test } from "bun:test";
 import type { BookkeeDocument } from "../src/document";
 import { type RefusalEntry as Refusal, toUbl } from "../src/to-ubl";
 
@@ -385,6 +385,44 @@ const POSITIONS: Position[] = [
     good: (o) => [o, { code: "Z", amount: "0.00" }],
   },
   { at: "/lines/0/tax/code", bad: [5, null, "X", ""], good: (o) => [o, "Z"] },
+  { at: "/lines/0/name", bad: [5, null, "", " "], good: (o) => [o, "Other"] },
+  // The line's other text, ids and origin, which the line doesn't give.
+  {
+    at: "/lines/0",
+    bad: [],
+    badFrom: (o) =>
+      [
+        ...["id", "description", "sku", "buyer_item_id", "order_line_ref"].flatMap((key) =>
+          [5, null, "a\u0001b"].map((value) => ({ [key]: value })),
+        ),
+        ...(
+          [
+            5,
+            null,
+            "x",
+            { value: "123" },
+            { scheme: "GTIN", value: "123" },
+            { scheme: 5, value: "123" },
+            { scheme: "0160", value: 5 },
+            { scheme: "0160", value: "a\u0001b" },
+          ] as unknown[]
+        ).map((barcode) => ({ barcode })),
+        ...["XX", "au", 5, null].map((origin_country) => ({ origin_country })),
+      ].map((fields) => ({ ...(o as object), ...fields })),
+    good: (o) => [
+      o,
+      {
+        ...(o as object),
+        id: "L1",
+        description: "A description",
+        sku: "SKU-1",
+        buyer_item_id: "B-1",
+        barcode: { scheme: "0160", value: "123" },
+        origin_country: "AU",
+        order_line_ref: "1",
+      },
+    ],
+  },
   { at: "/taxes/0/code", bad: [5, null, "X", ""], good: (o) => [o, "Z"] },
   { at: "/taxes/1/code", bad: [5, null, "X", ""], good: (o) => [o, "Z"] },
   {
@@ -503,4 +541,164 @@ test("a bad value adds no refusal, beside any independent fault, in every shape 
   twoZ(zDoc);
   expect(refusalsOf(zDoc)).toEqual([]);
   expect(wrong).toEqual([]);
+});
+
+describe("a line's text is its own: no bad tax or figure hides its checks, and a bad one hides none", () => {
+  type Row = [string, string, readonly string[]];
+  const listOf = (change: (d: Doc) => void): Row[] => {
+    const d = base();
+    change(d);
+    return refusalsOf(d).map((r) => [r.rule, r.reason, r.pointers]);
+  };
+  const noName = (d: Doc) => delete d.lines[0].name;
+  const ctrlName = (d: Doc) => (d.lines[0].name = "a\u0001b");
+  const ibr025: Row = ["ibr-025", "missing_term", ["/lines/0/name"]];
+  const xmlChar: Row = ["xml-char", "invalid_value", ["/lines/0/name"]];
+  // Each bad tax on line 0, and its own refusal.
+  const taxes = {
+    code: [(d) => (d.lines[0].tax.code = "X"), ["ibt-151", "invalid_value", ["/lines/0/tax/code"]]],
+    tax5: [(d) => (d.lines[0].tax = 5), ["ibt-151", "invalid_value", ["/lines/0/tax"]]],
+    noCode: [
+      (d) => delete d.lines[0].tax.code,
+      ["aligned-ibrp-050-aunz", "missing_term", ["/lines/0/tax/code"]],
+    ],
+    gstAbc: [
+      (d) => (d.lines[0].tax.amount = "abc"),
+      ["decimal", "not_a_decimal", ["/lines/0/tax/amount"]],
+    ],
+    vat: [
+      (d) => (d.tax_codes[0].category = "VAT"),
+      ["tax_codes", "invalid_value", ["/tax_codes/0/category"]],
+    ],
+  } satisfies Record<string, [(d: Doc) => void, Row]>;
+  type Tax = keyof typeof taxes;
+  const both = (name: (d: Doc) => void, tax: Tax) =>
+    listOf((d) => {
+      name(d);
+      taxes[tax][0](d);
+    });
+  const own = (tax: Tax) => taxes[tax][1];
+
+  test("each alone: the name's refusal, or the tax's, with nothing else", () => {
+    expect(listOf(noName)).toEqual([ibr025]);
+    expect(listOf(ctrlName)).toEqual([xmlChar]);
+    for (const [tax, refusal] of Object.values(taxes)) expect(listOf(tax)).toEqual([refusal]);
+  });
+
+  test("a missing or unwritable name is reported beside a bad tax, as it is alone", () => {
+    expect(both(noName, "code")).toEqual([own("code"), ibr025]);
+    expect(both(noName, "tax5")).toEqual([own("tax5"), ibr025]);
+    expect(both(noName, "noCode")).toEqual([own("noCode"), ibr025]);
+    expect(both(noName, "gstAbc")).toEqual([own("gstAbc"), ibr025]);
+    expect(both(noName, "vat")).toEqual([own("vat"), ibr025]);
+    expect(both(ctrlName, "code")).toEqual([own("code"), xmlChar]);
+    expect(both(ctrlName, "tax5")).toEqual([own("tax5"), xmlChar]);
+    expect(both(ctrlName, "noCode")).toEqual([own("noCode"), xmlChar]);
+    // The XML characters are scanned before the decimals are read.
+    expect(both(ctrlName, "gstAbc")).toEqual([xmlChar, own("gstAbc")]);
+    expect(both(ctrlName, "vat")).toEqual([own("vat"), xmlChar]);
+  });
+
+  test("each other text, id or origin of a line is reported beside a bad tax, as it is alone", () => {
+    const C = "a\u0001b";
+    const at = (key: string) => `/lines/0/${key}`;
+    const fields: [(l: Doc) => void, Row][] = [
+      [(l) => (l.description = C), ["xml-char", "invalid_value", [at("description")]]],
+      [(l) => (l.sku = C), ["xml-char", "invalid_value", [at("sku")]]],
+      [(l) => (l.buyer_item_id = C), ["xml-char", "invalid_value", [at("buyer_item_id")]]],
+      [
+        (l) => (l.barcode = { scheme: "0160", value: C }),
+        ["xml-char", "invalid_value", [at("barcode/value")]],
+      ],
+      [(l) => (l.barcode = { value: "123" }), ["ibr-064", "missing_term", [at("barcode/scheme")]]],
+      [
+        (l) => (l.barcode = { scheme: "GTIN", value: "123" }),
+        ["ibr-cl-21", "invalid_value", [at("barcode/scheme")]],
+      ],
+      [(l) => (l.origin_country = "XX"), ["ibr-cl-15", "invalid_value", [at("origin_country")]]],
+      [(l) => (l.order_line_ref = C), ["xml-char", "invalid_value", [at("order_line_ref")]]],
+      [(l) => (l.id = C), ["xml-char", "invalid_value", [at("id")]]],
+    ];
+    for (const [change, refusal] of fields) {
+      const field = (d: Doc) => change(d.lines[0]);
+      expect(listOf(field)).toEqual([refusal]);
+      for (const tax of Object.keys(taxes) as Tax[])
+        expect([tax, both(field, tax)]).toEqual([
+          tax,
+          // The XML characters are scanned before the decimals are read.
+          refusal[0] === "xml-char" && tax === "gstAbc" ? [refusal, own(tax)] : [own(tax), refusal],
+        ]);
+    }
+  });
+
+  test("a bad tax still hides its line's price check, beside the name's", () => {
+    const priceOff = (d: Doc) => (d.lines[0].unit_price = "90.00");
+    const ibrp053: Row = [
+      "aligned-ibrp-053",
+      "arithmetic",
+      ["/lines/0/net", "/lines/0/quantity", "/lines/0/unit_price"],
+    ];
+    expect(listOf(priceOff)).toEqual([ibrp053]);
+    expect(
+      listOf((d) => {
+        noName(d);
+        priceOff(d);
+      }),
+    ).toEqual([ibr025, ibrp053]);
+    expect(
+      listOf((d) => {
+        noName(d);
+        priceOff(d);
+        d.lines[0].tax.code = "X";
+      }),
+    ).toEqual([["ibt-151", "invalid_value", ["/lines/0/tax/code"]], ibr025]);
+  });
+
+  test("a line's allowances and charges aren't its text: a bad list is still the line's, and hides its net", () => {
+    const listOf5 = (d: Doc) => (d.lines[0].allowances_charges = 5);
+    const noNet = (d: Doc) => delete d.lines[0].net;
+    const ibg27: Row = ["ibg-27", "invalid_value", ["/lines/0/allowances_charges"]];
+    expect(listOf(listOf5)).toEqual([ibg27]);
+    expect(listOf(noNet)).toEqual([
+      ["ibt-131", "missing_term", ["/lines/0/net", "/lines/0/total"]],
+    ]);
+    expect(
+      listOf((d) => {
+        listOf5(d);
+        noNet(d);
+      }),
+    ).toEqual([ibg27]);
+  });
+
+  test("a line's text, id, barcode or origin of the wrong type hides none of its line's figure checks", () => {
+    const gstOff = (d: Doc) => (d.lines[0].tax.amount = "11.00");
+    const figures: Row[] = [
+      ["ibt-152", "arithmetic", ["/lines/0/tax/amount"]],
+      [
+        "ibt-117",
+        "arithmetic",
+        ["/taxes/0/amount", "/lines/0", "/lines/1", "/lines/2", "/allowances_charges/0"],
+      ],
+    ];
+    expect(listOf(gstOff)).toEqual(figures);
+    for (const [key, rule] of [
+      ["name", "ibt-153"],
+      ["description", "ibt-154"],
+      ["sku", "ibt-155"],
+      ["buyer_item_id", "ibt-156"],
+      ["barcode", "ibt-157"],
+      ["id", "ibt-126"],
+      ["origin_country", "ibt-159"],
+      ["order_line_ref", "ibt-132"],
+    ] as const) {
+      const own: Row = [rule, "invalid_value", [`/lines/0/${key}`]];
+      expect(listOf((d) => (d.lines[0][key] = 5))).toEqual([own]);
+      expect(
+        listOf((d) => {
+          gstOff(d);
+          d.lines[0][key] = 5;
+        }),
+      ).toEqual([own, ...figures]);
+    }
+  });
 });
