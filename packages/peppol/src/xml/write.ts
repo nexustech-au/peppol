@@ -63,7 +63,8 @@ function assignPrefixes(root: XmlElement): Map<string, string> {
   let next = 1;
   const visit = (ns: string) => {
     if (ns === "" || ns === NS.xml || prefixes.has(ns)) return;
-    const known = KNOWN_PREFIXES.get(ns);
+    // xsi is never a generated prefix (ns1, ns2, ...) nor a UBL one, so it can't clash.
+    const known = ns === NS.xsi ? "xsi" : KNOWN_PREFIXES.get(ns);
     prefixes.set(ns, known ?? `ns${next++}`);
   };
   const walk = (el: XmlElement) => {

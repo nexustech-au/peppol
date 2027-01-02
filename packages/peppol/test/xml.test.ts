@@ -143,10 +143,25 @@ describe("parseXml refuses hostile and broken input", () => {
     ["undeclaring a prefix", '<a xmlns:p=""/>'],
     ["rebinding xml", '<a xmlns:xml="urn:x"/>'],
     ["binding xmlns", '<a xmlns:xmlns="urn:x"/>'],
+    [
+      "binding another prefix to the xml namespace",
+      '<a xmlns:p="http://www.w3.org/XML/1998/namespace"/>',
+    ],
     ["unbound element prefix", "<p:a/>"],
     ["unbound attribute prefix", '<a p:x="1"/>'],
   ])("%s", (_name, xml) => {
     expect(code(() => parseXml(xml))).toBe("XML_NOT_WELL_FORMED");
+  });
+
+  test("xml bound to its own namespace is accepted, on the root and inside, and written with no declaration", () => {
+    const XML = "http://www.w3.org/XML/1998/namespace";
+    const root = parseXml(
+      `<a xmlns="urn:x" xmlns:xml="${XML}" xml:lang="en"><b xmlns:xml="${XML}" xml:lang="fr"/></a>`,
+    );
+    expect(root.attrs).toEqual([{ ns: XML, local: "lang", value: "en" }]);
+    expect(writeXml(root, { indent: null, declaration: false })).toBe(
+      '<ns1:a xmlns:ns1="urn:x" xml:lang="en"><ns1:b xml:lang="fr"/></ns1:a>',
+    );
   });
 
   test("bytes that aren't UTF-8, or declare another encoding, are refused", () => {

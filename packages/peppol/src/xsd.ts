@@ -19,6 +19,44 @@ const own = <T>(table: Readonly<Record<string, T>>, key: string): T | undefined 
 /** XML whitespace collapsed away at the ends, as XML Schema does before reading these types. */
 const collapse = xmlTrim;
 
+/** An attribute's name as a kept path names it: name, xml:name or Q{uri}name. */
+function attributeName(a: { ns: string; local: string }): string {
+  return a.ns === "" ? a.local : a.ns === NS.xml ? `xml:${a.local}` : `Q{${a.ns}}${a.local}`;
+}
+
+/**
+ * What the schema refuses in an attribute in the XML Schema instance
+ * namespace, which XML Schema allows on any element: undefined for a
+ * schemaLocation of namespace and location pairs, or a
+ * noNamespaceSchemaLocation, which are hints a validator may ignore, and for
+ * an xsi:type, which the schema allows (toUbl refuses it as a limit of its
+ * own: see keptLimits). No UBL element is nillable, so xsi:nil always fails.
+ */
+function xsiProblem(local: string, value: string): string | undefined {
+  if (local === "noNamespaceSchemaLocation" || local === "type") return undefined;
+  if (local === "schemaLocation") return schemaLocationProblem(value);
+  if (local === "nil") return "no UBL element is nillable";
+  return "not an attribute XML Schema defines";
+}
+
+/** What is wrong with an xsi:schemaLocation: undefined for pairs of a namespace and a location. */
+function schemaLocationProblem(value: string): string | undefined {
+  const tokens = value.split(/[ \t\n\r]+/).filter((t) => t !== "");
+  return tokens.length % 2 === 0 ? undefined : "not pairs of a namespace and a location";
+}
+
+/** The problem with an attribute in the XML Schema instance namespace, as a path and what is wrong; none for one in another. */
+function xsiProblems(
+  attrs: readonly { ns: string; local: string; value: string }[],
+  at: string,
+): string[] {
+  return attrs.flatMap((a) => {
+    if (a.ns !== NS.xsi) return [];
+    const problem = xsiProblem(a.local, a.value);
+    return problem === undefined ? [] : [`${at}/@${attributeName(a)}: ${problem}`];
+  });
+}
+
 const DAYS = [31, 29, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
 const ZONE = "(?:Z|[+-](?:(?:0\\d|1[0-3]):[0-5]\\d|14:00))";
 const DATE = "(-?(?:[1-9]\\d{3,}|0(?!000)\\d{3}))-(0[1-9]|1[0-2])-(0[1-9]|[12]\\d|3[01])";
@@ -73,9 +111,94 @@ function qname(el: XmlElement): string {
   return prefix === undefined ? `Q{${el.ns}}${el.local}` : `${prefix}:${el.local}`;
 }
 
+/** The extension wrappers' types, by local name; ExtensionContent is judged on its own. */
+const EXT_TYPES: Readonly<Record<string, string>> = {
+  UBLExtensions: "UBLExtensionsType",
+  UBLExtension: "UBLExtensionType",
+};
+
+/** The extension wrappers' children, as UBL-CommonExtensionComponents-2.1.xsd has them. */
+const EXT_MODELS: Readonly<Record<string, string>> = {
+  UBLExtensionsType: "ext:UBLExtension+",
+  UBLExtensionType:
+    "cbc:ID? cbc:Name? ext:ExtensionAgencyID? ext:ExtensionAgencyName? ext:ExtensionVersionID? ext:ExtensionAgencyURI? ext:ExtensionURI? ext:ExtensionReasonCode? ext:ExtensionReason? ext:ExtensionContent",
+};
+
+/** The basic data type of each basic extension element (each extends the udt type). */
+const EXT_LEAF_KINDS: Readonly<Record<string, BasicKind>> = {
+  ExtensionAgencyID: "Identifier",
+  ExtensionAgencyName: "Text",
+  ExtensionVersionID: "Identifier",
+  ExtensionAgencyURI: "Identifier",
+  ExtensionURI: "Identifier",
+  ExtensionReasonCode: "Code",
+  ExtensionReason: "Text",
+};
+
+/** True for an element the UBL schemas declare, which a lax wildcard validates. */
+function isDeclared(el: XmlElement): boolean {
+  if (el.ns === NS.cbc) return basicKind(el.local) !== undefined;
+  if (el.ns === NS.cac) return aggregateType(qname(el)) !== undefined;
+  return (
+    el.ns === NS.ext &&
+    (own(EXT_TYPES, el.local) !== undefined ||
+      own(EXT_LEAF_KINDS, el.local) !== undefined ||
+      el.local === "ExtensionContent")
+  );
+}
+
+/**
+ * What the schema refuses in an ExtensionContent: an attribute (it takes
+ * none but xsi's), text, or other than one element, in a namespace other
+ * than the extension one and than no namespace; and in that element's
+ * subtree, as the schema's
+ * lax wildcard reads it, a UBL element the schema refuses, or an
+ * xsi:schemaLocation that isn't pairs. Anything else there is left unjudged,
+ * as the validator leaves an element it has no declaration for. (Elements
+ * of the signature schemas it imports are not judged.)
+ */
+function extensionContentProblems(el: XmlElement, at: string): string[] {
+  const problems = undeclaredAttributes(el, at, "ExtensionContentType");
+  for (const c of el.children) {
+    if (c.kind === "text" && collapse(c.value) !== "") problems.push(`${at}: holds text`);
+  }
+  const apexes = el.children.filter((c): c is XmlElement => c.kind === "element");
+  if (apexes.length !== 1) problems.push(`${at}: holds ${apexes.length} elements, not one`);
+  for (const apex of apexes) {
+    const path = `${at}/${qname(apex)}`;
+    // The wildcard is ##other: neither the extension namespace nor no namespace.
+    if (apex.ns === NS.ext) problems.push(`${path}: in the extension namespace`);
+    else if (apex.ns === "") problems.push(`${path}: in no namespace`);
+    else problems.push(...laxProblems(apex, path));
+  }
+  return problems;
+}
+
+/** What the schema refuses in an element under a lax wildcard: see extensionContentProblems. */
+function laxProblems(el: XmlElement, at: string): string[] {
+  if (isDeclared(el)) return schemaProblems(el, at);
+  const problems: string[] = [];
+  for (const a of el.attrs) {
+    if (a.ns !== NS.xsi || a.local !== "schemaLocation") continue;
+    const problem = schemaLocationProblem(a.value);
+    if (problem !== undefined) problems.push(`${at}/@${attributeName(a)}: ${problem}`);
+  }
+  for (const c of el.children)
+    if (c.kind === "element") problems.push(...laxProblems(c, `${at}/${qname(c)}`));
+  return problems;
+}
+
+/** The problems with the attributes of an element that takes none but xsi's. */
+function undeclaredAttributes(el: XmlElement, at: string, type: string): string[] {
+  const problems = xsiProblems(el.attrs, at);
+  for (const a of el.attrs)
+    if (a.ns !== NS.xsi) problems.push(`${at}/@${attributeName(a)}: not an attribute of ${type}`);
+  return problems;
+}
+
 /** A type's children by name, with their least and greatest number. */
 function modelOf(type: string): Map<string, [number, number]> | undefined {
-  const model = own(UBL_MODELS, type);
+  const model = own(UBL_MODELS, type) ?? own(EXT_MODELS, type);
   if (model === undefined) return undefined;
   const out = new Map<string, [number, number]>();
   for (const entry of model.split(" ")) {
@@ -143,18 +266,22 @@ export function aggregateType(name: string): string | undefined {
  * attribute it doesn't take, a value not of its type. How often the element
  * itself occurs beside its siblings needs the document, so isn't judged.
  * Neither is the content of a time or a binary object, which the library
- * checks under its own term (see kept-fragments.ts), nor extension content
- * or elements in no UBL namespace.
+ * checks under its own term (see kept-fragments.ts), nor elements in no UBL
+ * namespace. Extension content is judged as the schema's lax wildcard judges
+ * it (see extensionContentProblems).
  */
 export function schemaProblems(el: XmlElement, at = qname(el)): string[] {
-  if (el.ns === NS.ext) return [];
   if (el.ns === NS.cbc) return basicProblems(el, at);
-  if (el.ns !== NS.cac) return [];
-  const type = aggregateType(qname(el));
+  if (el.ns === NS.ext) {
+    const leaf = own(EXT_LEAF_KINDS, el.local);
+    if (leaf !== undefined) return basicProblems(el, at, leaf);
+    if (el.local === "ExtensionContent") return extensionContentProblems(el, at);
+  } else if (el.ns !== NS.cac) return [];
+  const type = el.ns === NS.ext ? own(EXT_TYPES, el.local) : aggregateType(qname(el));
   const model = type === undefined ? undefined : modelOf(type);
-  if (model === undefined) return [`${at}: not an element an Invoice or CreditNote holds`];
-  const problems: string[] = [];
-  for (const a of el.attrs) problems.push(`${at}/@${a.local}: not an attribute of ${type}`);
+  if (type === undefined || model === undefined)
+    return [`${at}: not an element an Invoice or CreditNote holds`];
+  const problems = undeclaredAttributes(el, at, type);
   for (const c of el.children) {
     if (c.kind === "text" && collapse(c.value) !== "") problems.push(`${at}: holds text`);
   }
@@ -179,8 +306,7 @@ export function schemaProblems(el: XmlElement, at = qname(el)): string[] {
   return problems;
 }
 
-function basicProblems(el: XmlElement, at: string): string[] {
-  const kind = basicKind(el.local);
+function basicProblems(el: XmlElement, at: string, kind = basicKind(el.local)): string[] {
   if (kind === undefined) return [`${at}: not an element an Invoice or CreditNote holds`];
   const { content, attributes } = UBL_KIND_DEFINITIONS[kind];
   const problems: string[] = [];
@@ -188,11 +314,11 @@ function basicProblems(el: XmlElement, at: string): string[] {
   else if (!OWN_TERM_KINDS.has(kind) && !lexicalHolds(content, textOf(el)))
     problems.push(`${at}: not a ${content}`);
   const known = new Map(attributes.map(([name, type, required]) => [name, { type, required }]));
+  problems.push(...xsiProblems(el.attrs, at));
   for (const a of el.attrs) {
+    if (a.ns === NS.xsi) continue;
     const def = a.ns === "" ? known.get(a.local) : undefined;
-    const name =
-      a.ns === "" ? a.local : a.ns === NS.xml ? `xml:${a.local}` : `Q{${a.ns}}${a.local}`;
-    if (def === undefined) problems.push(`${at}/@${name}: not an attribute of ${kind}`);
+    if (def === undefined) problems.push(`${at}/@${attributeName(a)}: not an attribute of ${kind}`);
     else if (!lexicalHolds(def.type, a.value))
       problems.push(`${at}/@${a.local}: not a ${def.type}`);
   }
@@ -206,16 +332,23 @@ function basicProblems(el: XmlElement, at: string): string[] {
 
 /**
  * What the schema refuses in a kept attribute: one the element doesn't take,
- * or a value not of its type. `owner` is the element's qualified name.
+ * or a value not of its type. `owner` is the element's qualified name. One
+ * in the XML Schema instance namespace is judged as any element takes it.
  */
-export function attributeProblems(owner: string, name: string, value: string): string[] {
-  const at = `${owner}/@${name}`;
+export function attributeProblems(
+  owner: string,
+  attribute: { ns: string; local: string; value: string },
+): string[] {
+  const { ns, local, value } = attribute;
+  const at = `${owner}/@${attributeName(attribute)}`;
   // An element UBL doesn't have is never there to hold it: placing it warns.
   if (owner.startsWith("cbc:") && basicKind(owner.slice(4)) === undefined) return [];
   if (owner.startsWith("cac:") && aggregateType(owner) === undefined) return [];
+  if (ns === NS.xsi) return xsiProblems([attribute], owner);
   const kind = owner.startsWith("cbc:") ? basicKind(owner.slice(4)) : undefined;
   if (kind === undefined) return [`${at}: not an attribute of ${owner}`];
-  const def = UBL_KIND_DEFINITIONS[kind].attributes.find(([n]) => n === name);
+  const def =
+    ns === "" ? UBL_KIND_DEFINITIONS[kind].attributes.find(([n]) => n === local) : undefined;
   if (def === undefined) return [`${at}: not an attribute of ${kind}`];
   return lexicalHolds(def[1], value) ? [] : [`${at}: not a ${def[1]}`];
 }

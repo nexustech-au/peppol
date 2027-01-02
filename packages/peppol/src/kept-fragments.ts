@@ -21,7 +21,7 @@ import { keptEvaluated } from "./kept-rules";
 import { valueRulesAt } from "./kept-values";
 import { PUBLISHED_RULES } from "./published-rules";
 import { DEFAULT_TARGET, type Target } from "./targets";
-import { decode, parseXml } from "./xml/parse";
+import { decode, isNcName, parseXml } from "./xml/parse";
 import { childrenNamed, NS, stepName, textOf, type XmlElement, xmlTrim } from "./xml/tree";
 import { attributeProblems, childProblems, parentType, schemaProblems } from "./xsd";
 
@@ -873,32 +873,53 @@ export function keptUnchecked(
   return uncheckedRules(fragment, target, keptEvaluated(at), memo);
 }
 
+/** The namespace XML reserves for namespace declarations. */
+const XMLNS = "http://www.w3.org/2000/xmlns/";
+
 /**
- * A kept attribute fragment's name and value, read once for the checks and
- * for writing it: undefined unless the path ends in an attribute and its xml
- * is exactly one well-formed attribute, its name an NCName with no prefix and
- * the one the path names; "xml-char" for one whose value refers to a
- * character XML doesn't allow, such as &#0; or &#x110000;.
+ * A kept attribute's name, as toJson writes it in a path and its xml: an
+ * NCName in no namespace, xml:name in the xml namespace, or Q{uri}name in
+ * another. Undefined for anything else.
+ */
+function attributeName(name: string): { ns: string; local: string } | undefined {
+  if (isNcName(name)) return { ns: "", local: name };
+  if (name.startsWith("xml:")) {
+    const local = name.slice(4);
+    return isNcName(local) ? { ns: NS.xml, local } : undefined;
+  }
+  // A namespace may hold a }: an NCName never does, so the last one ends it.
+  const m = /^Q\{(.+)\}([^}]*)$/.exec(name);
+  // No attribute is in the namespace of namespace declarations.
+  return m !== null && isNcName(m[2] as string) && m[1] !== XMLNS
+    ? { ns: m[1] as string, local: m[2] as string }
+    : undefined;
+}
+
+/**
+ * A kept attribute fragment's namespace, local name and value, read once for
+ * the checks and for writing it: undefined unless the path ends in an
+ * attribute and its xml is exactly one well-formed attribute, named as the
+ * path names it (see attributeName); "xml-char" for one whose value refers
+ * to a character XML doesn't allow, such as &#0; or &#x110000;.
  */
 export function keptAttribute(
   fragment: KeptFragment,
-): { name: string; value: string } | "xml-char" | undefined {
+): { ns: string; local: string; value: string } | "xml-char" | undefined {
   if (typeof fragment?.path !== "string" || typeof fragment.xml !== "string") return undefined;
   const at = fragment.path.lastIndexOf("/@");
   if (at === -1) return undefined;
-  const m = /^[ \t\n\r]*([^\s=]+)[ \t\n\r]*=[ \t\n\r]*(?:"([^"]*)"|'([^']*)')[ \t\n\r]*$/.exec(
-    fragment.xml,
-  );
+  const name = fragment.path.slice(at + 2);
+  const parsed = attributeName(name);
+  if (parsed === undefined) return undefined;
+  const xml = fragment.xml.replace(/^[ \t\n\r]*/, "");
+  if (!xml.startsWith(name)) return undefined;
+  const m = /^[ \t\n\r]*=[ \t\n\r]*(?:"([^"]*)"|'([^']*)')[ \t\n\r]*$/.exec(xml.slice(name.length));
   if (m === null) return undefined;
-  const name = m[1] as string;
-  if (!/^[A-Za-z_][A-Za-z0-9._-]*$/.test(name) || name !== fragment.path.slice(at + 2)) {
-    return undefined;
-  }
-  const raw = (m[2] ?? m[3]) as string;
+  const raw = (m[1] ?? m[2]) as string;
   // A < or a reference other than the five predefined or a character one isn't well-formed.
   if (/<|&(?!(?:lt|gt|amp|quot|apos|#[0-9]+|#x[0-9A-Fa-f]+);)/.test(raw)) return undefined;
   try {
-    return { name, value: decode(raw) };
+    return { ...parsed, value: decode(raw) };
   } catch (error) {
     if (!(error instanceof PeppolXmlError)) throw error;
     return "xml-char"; // Only a character reference is left to fail.
@@ -920,7 +941,7 @@ export function schemaFailures(fragment: KeptFragment): string[] {
   if (at !== -1) {
     const attribute = keptAttribute(fragment);
     if (typeof attribute !== "object") return [];
-    return attributeProblems(lastStep(fragment.path.slice(0, at)), attribute.name, attribute.value);
+    return attributeProblems(lastStep(fragment.path.slice(0, at)), attribute);
   }
   const el = elementOf(fragment);
   if (el === undefined) return [];
@@ -928,6 +949,40 @@ export function schemaFailures(fragment: KeptFragment): string[] {
   const type = parentType(steps.slice(0, -1));
   const name = steps.at(-1) as string;
   return [...(type === undefined ? [] : childProblems(type, name)), ...schemaProblems(el)];
+}
+
+/**
+ * Where a kept fragment holds an xsi:type, which the schema allows but toUbl
+ * doesn't write: its value is a qualified name read against the received
+ * document's prefixes, which aren't kept, so it could name another type, or
+ * none, once written. Each as a path; empty for none, and for a fragment
+ * that isn't what its path names, or isn't well-formed.
+ */
+export function keptLimits(fragment: KeptFragment): string[] {
+  if (elementMismatch(fragment)) return [];
+  const isType = (a: { ns: string; local: string }) => a.ns === NS.xsi && a.local === "type";
+  const at = typeof fragment?.path === "string" ? fragment.path.lastIndexOf("/@") : -1;
+  if (at !== -1) {
+    const attribute = keptAttribute(fragment);
+    return typeof attribute === "object" && isType(attribute) ? [fragment.path] : [];
+  }
+  const el = elementOf(fragment);
+  if (el === undefined) return [];
+  const rootNs = rootOf(fragment.path) === "CreditNote" ? NS.creditNote : NS.invoice;
+  const found: string[] = [];
+  const walk = (e: XmlElement, path: string) => {
+    if (e.attrs.some(isType)) found.push(`${path}/@Q{${NS.xsi}}type`);
+    const seen = new Map<string, number>();
+    for (const c of e.children) {
+      if (c.kind !== "element") continue;
+      const name = stepName(c, rootNs);
+      const n = (seen.get(name) ?? 0) + 1;
+      seen.set(name, n);
+      walk(c, `${path}/${name}[${n}]`);
+    }
+  };
+  walk(el, fragment.path);
+  return found;
 }
 
 /** A path's steps, each a qualified name with no index; a Q{…} name may hold a /. */

@@ -73,6 +73,7 @@ import { keptExistsFindings } from "./kept-exists";
 import {
   elementMismatch,
   keptAttribute,
+  keptLimits,
   keptPath,
   keptUnchecked,
   type ReachMemo,
@@ -2069,6 +2070,18 @@ function convert(
         "invalid_value",
         [pointer],
         `The kept fragment at ${fragment.path} isn't what the UBL 2.1 schema allows: ${schema.join("; ")}`,
+      );
+      return;
+    }
+    // One the schema allows, but the library can't write as received.
+    const limits = keptLimits(fragment);
+    if (limits.length > 0) {
+      keptRefused.add(i);
+      refuse(
+        "unmapped",
+        "invalid_value",
+        [pointer],
+        `The kept fragment at ${fragment.path} may be valid UBL, but toUbl can't write an xsi:type (${limits.join(", ")}): the prefixes its value is read against aren't kept`,
       );
       return;
     }
@@ -5573,10 +5586,8 @@ function placeFragments(
         );
         return;
       }
-      // In no namespace, named as the path names it; the serializer escapes the value.
-      const ns = "";
-      const local = fragment.path.slice(at + 2);
-      const { value } = attribute;
+      // Named as the path names it (the writer declares an xsi prefix); the serializer escapes the value.
+      const { ns, local, value } = attribute;
       target.attrs = [
         ...target.attrs.filter((a) => !(a.ns === ns && a.local === local)),
         { ns, local, value },
