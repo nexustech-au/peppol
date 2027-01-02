@@ -29,6 +29,8 @@ cargo test && cargo clippy --all-targets
 
 Run tests from the repository root: coverage there leaves out the test helpers.
 
+The round-trip tests compare each converter vector's UBL, byte for byte, with the file stored in `vectors/converter/out/`, and fail on a difference or a missing file. After a change to the output that you mean, rewrite them with `UPDATE_VECTORS=1 bun test packages/peppol/test/roundtrip.test.ts`, and review the diff.
+
 ## Release
 
 Publish a GitHub release whose tag names the package and its version. The `Publish` workflow runs every check, then publishes only that package through trusted publishing:

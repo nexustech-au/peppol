@@ -392,10 +392,17 @@ export function toJson(xml: string | Uint8Array, options: ToJsonOptions = {}): T
     warn("W_CUSTOMIZATION", `CustomizationID ${ext.customizationId} is not PINT A-NZ billing`);
   }
 
-  const notes = r
-    .all(root, cbc("Note"))
-    .map((n) => r.value(n))
-    .filter((n) => n !== undefined);
+  const noteEls = r.all(root, cbc("Note"));
+  const notes = noteEls.map((n) => r.value(n)).filter((n) => n !== undefined);
+  // ibr-sr-51, at both targets: one note (ibt-022) at most, counted as the
+  // validator counts them, a blank one too. Every note with text is still read as given.
+  if (noteEls.length > 1)
+    warn(
+      "W_NOTE",
+      `[ibr-sr-51] ${noteEls.length} notes (ibt-022) are in the document: PINT A-NZ takes one at most. Each note with text is read into notes as given`,
+      "/notes",
+      "ibr-sr-51",
+    );
   const currency = r.code(root, cbc("DocumentCurrencyCode"));
   // Amounts: a currencyID equal to the document currency (`own`; the tax
   // currency for its tax total) is mapped; another is kept.

@@ -3,6 +3,7 @@
 ## 0.4.1 (unreleased)
 
 - **A trading name of the wrong type is refused, not thrown.** `toUbl` threw a `TypeError` when `supplier.trading_name` or `buyer.trading_name` wasn't a string, such as a number or `null`. It now refuses it at `/supplier/trading_name` (`ibt-028`) or `/buyer/trading_name` (`ibt-045`) under `invalid_value`, as it does any other text field of the wrong type ([#76](https://github.com/nexustech-au/peppol/issues/76)).
+- **Two notes are warned.** PINT A-NZ takes one note (ibt-022) at most, under `ibr-sr-51`, at 1.1.3 and 1.1.4. `toJson` now warns `W_NOTE` under that rule at `/notes` when a received invoice or credit note has more than one `cbc:Note` at its root, counting a blank one too, as the validator does. It still reads every note with text into `notes` as given, and `toUbl` still writes them joined into one note. Before, such a document was read with no warning ([#71](https://github.com/nexustech-au/peppol/issues/71)).
 
 ## 0.4.0
 
