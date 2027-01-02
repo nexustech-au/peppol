@@ -1262,6 +1262,8 @@ test("blanks beside refused payment means codes are sorted out in linear time", 
   // Eight times the size: about 9 times as long here, where one pattern a
   // refused code, tried on every blank, took about 50 times (6.6 s at 12,000).
   expect(growth(blanksAt, 1500)).toBeLessThan(24);
-  // About 0.5 s here: the headroom is for a loaded machine.
-  expect(bestMs(() => blanksAt(12_000))).toBeLessThan(3000);
+  // About 0.5 s on an idle 12-core machine and 2.2 s on an idle 4-core one;
+  // the growth limit above is what the quadratic code fails. This limit only
+  // catches a hang, with room for a 4-core machine under heavy load.
+  expect(bestMs(() => blanksAt(12_000))).toBeLessThan(40_000);
 });
