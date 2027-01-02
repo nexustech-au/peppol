@@ -5,7 +5,7 @@
  *
  */
 import { describe, expect, test } from "bun:test";
-import { readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import type { BookkeeDocument } from "../src/document";
 import { type ToUblOptions, toUbl } from "../src/to-ubl";
 import { parseXml } from "../src/xml/parse";
@@ -163,7 +163,27 @@ const NOT_IN_UBL = [
  */
 const WALLET_WRITTEN = /^\/payment\/(means\/\d+\/(wallet\/.*|account\/id|text)|reference)$/;
 
+/** Set, UPDATE_VECTORS=1 rewrites each vector's stored UBL in place of comparing it. */
+const UPDATE_VECTORS = process.env.UPDATE_VECTORS === "1";
+
 describe("converter vectors (vectors/converter)", () => {
+  // Skipped while UPDATE_VECTORS=1 writes the files, as a new vector's isn't there yet.
+  test.skipIf(UPDATE_VECTORS)(
+    "vectors/converter/out holds the UBL of exactly the vectors that pass",
+    () => {
+      const stored = readdirSync(new URL("converter/out/", VECTORS))
+        .filter((f) => f.endsWith(".xml"))
+        .map((f) => f.slice(0, -".xml".length))
+        .sort();
+      expect(stored).toEqual(
+        vectors
+          .filter((v) => v.expect.ok)
+          .map((v) => v.name)
+          .sort(),
+      );
+    },
+  );
+
   test("there is a vector for each mapping group, each kind of refusal, and the named cases", () => {
     const names = vectors.map((v) => v.name);
     for (const name of [
@@ -218,8 +238,15 @@ describe("converter vectors (vectors/converter)", () => {
     expect(result.validationOnly).toBe(vector.expect.validationOnly ?? false);
     expect(result.ignorable).toEqual(vector.expect.ignorable ?? []);
 
-    // The output is the vector's published UBL (fictitious data only).
-    writeFileSync(new URL(`converter/out/${vector.name}.xml`, VECTORS), result.xml);
+    // The output is the vector's published UBL (fictitious data only), byte for
+    // byte. With UPDATE_VECTORS=1 it is written there instead.
+    const stored = new URL(`converter/out/${vector.name}.xml`, VECTORS);
+    if (UPDATE_VECTORS) writeFileSync(stored, result.xml);
+    else if (!existsSync(stored))
+      throw new Error(
+        `vectors/converter/out/${vector.name}.xml is missing: run the tests with UPDATE_VECTORS=1 to write it`,
+      );
+    else expect(result.xml).toBe(readFileSync(stored, "utf8"));
 
     // Every EndpointID has a schemeID.
     const root = parseXml(result.xml);
