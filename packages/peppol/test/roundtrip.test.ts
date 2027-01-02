@@ -187,6 +187,8 @@ describe("converter vectors (vectors/converter)", () => {
       "nz-zero-exempt",
       "nz-out-of-scope-only",
       "nz-bank-account",
+      "tax-currency-au-usd",
+      "nz-tax-currency-usd",
       "refusal-nz-no-nzbn",
       "special-characters",
       "refusal-invoice-invalid",

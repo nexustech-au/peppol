@@ -392,6 +392,28 @@ export interface PeppolExtension {
   unmapped?: UnmappedFragment[];
 }
 
+/**
+ * The tax accounting currency (ibt-006) and the document's tax total in it
+ * (ibt-111), for an invoice whose currency isn't the one its tax is accounted
+ * in: a USD invoice with AU GST gives its AUD tax total here. Written as the
+ * root's TaxCurrencyCode and a tax total in it with no breakdown. Nothing is
+ * converted: the caller gives the amount in the tax currency.
+ */
+export interface TaxCurrency {
+  /**
+   * An ISO 4217 code (ibr-cl-05), not the document's currency (ibr-077). A
+   * tax is accounted in the currency of the country that levies it: AU GST
+   * in AUD, NZ GST in NZD. Another is written, and warned (W_TAX_CURRENCY).
+   */
+  code: string;
+  /**
+   * The tax total in the tax currency, with its currency's decimals
+   * (aligned-ibrp-005, ibr-124), and of the same sign as `totals.tax`
+   * (ibr-084). Required with a code (ibr-053, aligned-ibrp-022).
+   */
+  amount: DecimalString;
+}
+
 /** A Bookkee JSON document. */
 export interface BookkeeDocument {
   /** The schema version: "0.3". Any other is refused. */
@@ -407,6 +429,8 @@ export interface BookkeeDocument {
   /** The UNCL1001 type code (ibt-003), for `type` "other" only. */
   type_code?: string;
   currency?: string;
+  /** The tax accounting currency and the tax total in it, when the tax isn't accounted in `currency`. */
+  tax_currency?: TaxCurrency;
   /** The invoice number (ibt-001). */
   number: string;
   issue_date?: IsoDate;

@@ -67,7 +67,7 @@ import {
   type RateGroup,
   resolveItem,
 } from "./items";
-import { KEPT_READS, keptChecks } from "./kept-checks";
+import { KEPT_READS, keptChecks, taxCurrencyFailures } from "./kept-checks";
 import { keptCountFindings } from "./kept-counts";
 import { keptExistsFindings } from "./kept-exists";
 import {
@@ -80,6 +80,7 @@ import {
   schemaFailures,
   secondStandardRate,
 } from "./kept-fragments";
+import { keptPlace } from "./kept-rules";
 import { keptValueFindings } from "./kept-values";
 import { isNzbnEndpoint, SCHEME_ABN, SCHEME_GLN } from "./participant";
 import { currencyDecimals, pintCodeLists } from "./pint-code-lists";
@@ -93,6 +94,7 @@ import {
 import { icdFor, identifierRule } from "./schemes";
 import { shown } from "./shown";
 import { CUSTOMIZATION_ID, DEFAULT_TARGET, isTarget, PROFILE_ID, type Target } from "./targets";
+import { carriesNoGst, taxCurrencyWarning } from "./tax-currency";
 import { UBL_AGGREGATE_TYPES, UBL_MODELS } from "./ubl-schema";
 import { isUuidv7 } from "./uuid";
 import { parseXml } from "./xml/parse";
@@ -272,9 +274,11 @@ class Builder {
     value: string | undefined,
     pointer?: string,
     attrs: Record<string, string | undefined> = {},
+    /** False where PINT A-NZ doesn't fail the element empty (ibr-079). */
+    blankFails = true,
   ): Built {
     if (value === undefined || value === "") return undefined;
-    if (XML_BLANK.test(value)) this.blanks.push(pointer ?? step);
+    if (blankFails && XML_BLANK.test(value)) this.blanks.push(pointer ?? step);
     const { ns, local } = this.resolve(step);
     const list: XmlAttribute[] = Object.entries(attrs)
       .filter((e): e is [string, string] => e[1] !== undefined && e[1] !== "")
@@ -540,6 +544,30 @@ let keptOnly = false;
 const onKeptOnly = (r: RefusalEntry) =>
   r.pointers.length > 0 && r.pointers.every((p) => p.startsWith("/ext/org.peppol/unmapped/"));
 
+/**
+ * The kept fragments' findings that name the document's tax currency beside
+ * them (kept-checks.ts reads the two together): about the kept fragments,
+ * as onKeptOnly's are.
+ */
+const BESIDE_FIELDS = new WeakSet<RefusalEntry>();
+
+/**
+ * Whether a tax total, at the root or on a line, is given among the kept
+ * fragments. The tax currency's rules are then read on the written document,
+ * with the kept fragments placed (kept-checks.ts), whether or not it is placed.
+ */
+function keptTaxTotalGiven(document: Pick<BookkeeDocument, "ext">, rootName: string): boolean {
+  return (document.ext?.["org.peppol"]?.unmapped ?? []).some(
+    (f) =>
+      typeof f?.path === "string" &&
+      f.path.startsWith(`/${rootName}/`) &&
+      ["tax-total", "line-tax-total"].includes(keptPlace(f.path) ?? ""),
+  );
+}
+
+/** A refusal about the kept fragments: on them only, or beside the fields. */
+const ofKept = (r: RefusalEntry) => onKeptOnly(r) || BESIDE_FIELDS.has(r);
+
 /** The refusals of a kept element's count beside its siblings, each with the kept fragments counted (see toUbl). */
 const COUNT_REFUSALS = new WeakMap<RefusalEntry, readonly string[]>();
 
@@ -651,7 +679,7 @@ function keptFindings(
     // A count refusal of a fragment refused already isn't said twice.
     const named = new Set(refused.flatMap((r) => r.pointers));
     const twice = (r: RefusalEntry) => COUNT_REFUSALS.get(r)?.some((p) => named.has(p)) === true;
-    return result.ok ? [] : result.refusals.filter((r) => onKeptOnly(r) && !reads(r) && !twice(r));
+    return result.ok ? [] : result.refusals.filter((r) => ofKept(r) && !reads(r) && !twice(r));
   }
   // A kept fragment already refused (one outside the types, say) is said.
   if (refused.some((r) => r.pointers.some((p) => p.startsWith("/ext/")))) return [];
@@ -1205,6 +1233,9 @@ export const DOCUMENT_SHAPE: Field = field("type", {
     type: field("ibt-003", { oneOf: ["invoice", "credit_note", "debit_note", "other"] }),
     type_code: text("ibt-003"),
     currency: text("ibt-005"),
+    tax_currency: field("ibt-006", {
+      fields: { code: text("ibt-006"), amount: figure("ibt-111") },
+    }),
     number: filled("ibt-001"),
     issue_date: filled("ibt-002"),
     due_date: filled("ibt-009"),
@@ -2082,6 +2113,17 @@ function convert(
       "/preceding",
     );
   }
+  // A tax currency that isn't the seller country's GST currency, or none with
+  // an invoice in another currency: written as given, and warned. One that
+  // carries no GST, every category out of scope, isn't.
+  const taxCurrencyWarned = taxCurrencyWarning(
+    doc.supplier?.address?.country,
+    doc.currency,
+    doc.tax_currency?.code,
+    carriesNoGst(given),
+  );
+  if (taxCurrencyWarned !== undefined)
+    warn("W_TAX_CURRENCY", taxCurrencyWarned.detail, taxCurrencyWarned.pointer);
 
   const unsafe: string[] = [];
   // Only what is written: not the codes' names, the narration or the bookkeeping.
@@ -3751,6 +3793,127 @@ function convert(
       "/period/tax_point_code",
       "The tax point date code",
     );
+    // The tax currency (ibt-006) and its tax total (ibt-111), written as
+    // given: each rule PINT A-NZ tests them under, read as the validator
+    // reads the document written. Nothing is converted or derived.
+    {
+      const code = given.tax_currency?.code;
+      const amount = given.tax_currency?.amount;
+      const amountOk = typeof amount === "string" && isDecimalString(amount);
+      if (amount !== undefined && !amountOk)
+        refuse(
+          "decimal",
+          "not_a_decimal",
+          ["/tax_currency/amount"],
+          `${shown(amount)} is not a decimal in the JSON form: an optional minus, digits with no leading zero, and an optional fraction`,
+        );
+      // A tax total with no breakdown is for a tax currency: with none, it
+      // can't be written in one (aligned-ibrp-022).
+      if (code === undefined && amount !== undefined && !refusedAt("/tax_currency/code"))
+        refuse(
+          "aligned-ibrp-022",
+          "missing_term",
+          ["/tax_currency/code"],
+          "The tax currency (ibt-006) is missing: the tax total in it (ibt-111) has no currency",
+        );
+      if (typeof code === "string") {
+        // Its code, and the tax total's currencyID, which is the code.
+        check(
+          lists.currency,
+          code,
+          amountOk ? ["ibr-cl-05", "ibr-cl-03"] : ["ibr-cl-05"],
+          "/tax_currency/code",
+          "The tax currency",
+        );
+        const spaced = (v: string) => xmlTrim(v.replace(/[ \t\r\n]+/g, " "));
+        if (
+          typeof doc.currency === "string" &&
+          !refusedAt("/currency") &&
+          spaced(code) === spaced(doc.currency)
+        )
+          refuse(
+            "ibr-077",
+            "invalid_value",
+            ["/tax_currency/code"],
+            `The tax currency ${JSON.stringify(code)} is the document's currency: give one only when the tax is accounted in another`,
+          );
+      }
+      if (amountOk) {
+        const allowed = currencyDecimals(typeof code === "string" ? code : undefined, target);
+        if (scaleOf(amount) > allowed) {
+          refuse(
+            "aligned-ibrp-005",
+            "too_many_decimals",
+            ["/tax_currency/amount"],
+            `${amount} has more than ${allowed} decimals; amounts are never rounded`,
+          );
+          // ibr-124 too, as for the tax total: not on a credit note at 1.1.3.
+          if (!isCreditNote || target !== "pint-aunz@1.1.3")
+            refuse(
+              "ibr-124",
+              "too_many_decimals",
+              ["/tax_currency/amount"],
+              `The tax total in the tax currency, ${amount}, has more than ${allowed} decimals`,
+            );
+        }
+      }
+      // The rules that read the tax totals too, on the document as written:
+      // its own tax total and this one. A kept tax total, at the root or on a
+      // line, is read beside them with the kept fragments (kept-checks.ts). A
+      // bad currency, tax total or amount hides them.
+      const keptTotal = keptTaxTotalGiven(given, isCreditNote ? "CreditNote" : "Invoice");
+      const tax = doc.totals?.tax;
+      if (
+        typeof code === "string" &&
+        (amount === undefined || amountOk) &&
+        !keptTotal &&
+        typeof doc.currency === "string" &&
+        !refusedAt("/currency") &&
+        typeof tax === "string" &&
+        isDecimalString(tax)
+      ) {
+        const leaf = (local: string, value: string, currencyID?: string): XmlElement => ({
+          kind: "element",
+          ns: NS.cbc,
+          local,
+          attrs:
+            currencyID === undefined ? [] : [{ ns: "", local: "currencyID", value: currencyID }],
+          children: [{ kind: "text", value }],
+        });
+        const group = (local: string, children: XmlElement[]): XmlElement => ({
+          kind: "element",
+          ns: NS.cac,
+          local,
+          attrs: [],
+          children,
+        });
+        const codeEl = leaf("TaxCurrencyCode", code);
+        const own = group("TaxTotal", [
+          leaf("TaxAmount", tax, doc.currency),
+          group("TaxSubtotal", []),
+        ]);
+        const inTax =
+          amount === undefined ? undefined : group("TaxTotal", [leaf("TaxAmount", amount, code)]);
+        const written: XmlElement = {
+          kind: "element",
+          ns: isCreditNote ? NS.creditNote : NS.invoice,
+          local: isCreditNote ? "CreditNote" : "Invoice",
+          attrs: [],
+          children: [
+            leaf("DocumentCurrencyCode", doc.currency),
+            codeEl,
+            own,
+            ...(inTax === undefined ? [] : [inTax]),
+          ],
+        };
+        const named = new Map<XmlElement, string>([[codeEl, "/tax_currency/code"]]);
+        if (inTax !== undefined) named.set(inTax, "/tax_currency/amount");
+        for (const f of taxCurrencyFailures(written, target)) {
+          const pointers = [...new Set(f.els.flatMap((el) => named.get(el) ?? []))];
+          if (pointers.length > 0) refuse(f.rule, "invalid_value", pointers, f.message);
+        }
+      }
+    }
     // xs:date, as the schema reads it: XML whitespace aside, a year (four
     // digits, not 0000, or more with no leading zero, and an optional minus),
     // a month and a day that exist, and an optional time zone.
@@ -4767,6 +4930,29 @@ function convert(
     );
   }
 
+  // The tax currency and its tax total, as given: an empty code isn't
+  // failed at 1.1.3 (ibr-079, observed), and a total needs its currency.
+  const taxCurrencyCode = doc.tax_currency?.code;
+  const taxCurrencyAmount = doc.tax_currency?.amount;
+  const taxCurrencyCodeEl = b.leaf(
+    "cbc:TaxCurrencyCode",
+    typeof taxCurrencyCode === "string" ? taxCurrencyCode : undefined,
+    "/tax_currency/code",
+    {},
+    target !== "pint-aunz@1.1.3",
+  );
+  const taxCurrencyTotalEl =
+    typeof taxCurrencyCode !== "string" || typeof taxCurrencyAmount !== "string"
+      ? undefined
+      : b.group(
+          "cac:TaxTotal",
+          [
+            b.leaf("cbc:TaxAmount", taxCurrencyAmount, "/tax_currency/amount", {
+              currencyID: taxCurrencyCode,
+            }),
+          ],
+          "/tax_currency",
+        );
   const children: Built[] = [
     b.leaf("cbc:CustomizationID", CUSTOMIZATION_ID),
     b.leaf("cbc:ProfileID", PROFILE_ID),
@@ -4782,6 +4968,7 @@ function convert(
       : b.leaf(isCreditNote ? "cbc:CreditNoteTypeCode" : "cbc:InvoiceTypeCode", typeCode, "/type"),
     noteXml(),
     b.leaf("cbc:DocumentCurrencyCode", currency, "/currency"),
+    taxCurrencyCodeEl,
     b.leaf("cbc:BuyerReference", buyerReference, "/references/buyer_reference"),
     b.group("cac:InvoicePeriod", [
       b.leaf("cbc:StartDate", doc.period?.start, "/period/start"),
@@ -4922,6 +5109,8 @@ function convert(
         );
       }),
     ]),
+    // After the document currency's: 1.1.3 reads the first tax total as the document's tax (ibr-co-15).
+    taxCurrencyTotalEl,
     b.group("cac:LegalMonetaryTotal", [
       money("cbc:LineExtensionAmount", t.lines, "/totals/lines"),
       money("cbc:TaxExclusiveAmount", t.net, "/totals/net"),
@@ -5126,7 +5315,18 @@ function convert(
         parent,
       })),
       target,
-    ).map((f) => ({ ...f, kind: "structural" as const })),
+      new Map(
+        [
+          [taxCurrencyCodeEl, "/tax_currency/code"],
+          [taxCurrencyTotalEl, "/tax_currency/amount"],
+        ].filter((e): e is [XmlElement, string] => e[0] !== undefined),
+      ),
+      keptTaxTotalGiven(doc, rootName),
+    ).map((f) => {
+      const refusal: RefusalEntry = { ...f, kind: "structural" };
+      if (!onKeptOnly(refusal)) BESIDE_FIELDS.add(refusal);
+      return refusal;
+    }),
   );
   // One refused already for what it holds (another tax scheme, say, kept beside
   // the GST one written), or counted with one refused, is named for that, not

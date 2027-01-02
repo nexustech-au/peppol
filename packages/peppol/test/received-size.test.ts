@@ -102,7 +102,7 @@ describe("a received document is read and written in time linear in its size", (
     expect(bestMs(() => toJson(xml.get(64_000) as string))).toBeLessThan(160_000);
   }, 600_000);
 
-  test("kept tax currency codes beside tax totals: each code's currency looked up, its finding named once", () => {
+  test("tax currency codes past the first, kept beside tax totals: read and refused in linear time", () => {
     const docs = readAt([250, 2000], (n) =>
       beforeTotals(
         MULTI.replace(
@@ -115,7 +115,8 @@ describe("a received document is read and written in time linear in its size", (
         ),
       ),
     );
-    expect(docs.get(2000)?.ext?.["org.peppol"]?.unmapped).toHaveLength(4000);
+    // The first code is read into tax_currency: the others and the totals are kept.
+    expect(docs.get(2000)?.ext?.["org.peppol"]?.unmapped).toHaveLength(3999);
     const run = (n: number) => toUbl(docs.get(n) as BookkeeDocument);
     // 250 in about 20 ms, about 0.1 s on a busy 4-core machine: held under 1.5 s.
     expect(bestMs(() => run(250))).toBeLessThan(1500);
@@ -125,7 +126,7 @@ describe("a received document is read and written in time linear in its size", (
     expect(bestMs(() => run(2000))).toBeLessThan(12_000);
   }, 120_000);
 
-  test("kept tax currency codes beside one kept total of many amounts: each code's currency looked up, not searched for", () => {
+  test("tax currency codes past the first, kept beside one kept total of many amounts: refused in linear time", () => {
     // One kept total, so the amounts cost little each but the search's:
     // n codes and 4n amounts.
     const docs = readAt([1000, 8000], (n) =>
@@ -139,9 +140,19 @@ describe("a received document is read and written in time linear in its size", (
     );
     const run = (n: number) => toUbl(docs.get(n) as BookkeeDocument);
     const refused = run(1000);
-    // Refused for the schema (the second codes, the second amounts), which the
-    // kept checks report over their own: they're all read first.
-    expect(refused.ok ? [] : refused.refusals.map((r) => r.rule)).toEqual(["unmapped", "unmapped"]);
+    // The first code is tax_currency's. Refused for the schema: the kept
+    // codes after it, together (it allows one), and the kept total's second
+    // amounts.
+    expect(
+      refused.ok ? [] : refused.refusals.map((r) => [r.rule, r.pointers.length, r.message]),
+    ).toEqual([
+      [
+        "unmapped",
+        1,
+        "The kept fragment at /Invoice/cac:TaxTotal[2] isn't what the UBL 2.1 schema allows: cac:TaxTotal/cbc:TaxAmount: at most 1",
+      ],
+      ["unmapped", 999, "A kept tax currency code is a second one: the UBL schema allows one"],
+    ]);
     // 8 times the codes and amounts: about 8 times the time; searching the
     // amounts at each code, about 45.
     expect(growth(run, 1000)).toBeLessThan(18);

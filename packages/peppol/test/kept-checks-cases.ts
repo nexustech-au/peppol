@@ -31,6 +31,12 @@ export interface KeptCase {
   xml: string;
   /** The kept elements' paths, each as toJson keeps it. */
   kept: string[];
+  /**
+   * The paths of elements written from the document's own fields, which a
+   * kept check reads beside the kept ones: the tax currency code, the
+   * JSON's tax_currency.code.
+   */
+  fields?: string[];
   /** The rules each target fails the kept elements under. */
   expect: Record<Target, string[]>;
   /** Of those, the ones keptChecks leaves to another check: a finding left out, never one added. */
@@ -115,7 +121,11 @@ const withDiscounts = (...ds: string[]) => ({
 
 const taxTotal = (amount: string, currency = "NZD") =>
   `<cac:TaxTotal><cbc:TaxAmount${currency === "" ? "" : ` currencyID="${currency}"`}>${amount}</cbc:TaxAmount></cac:TaxTotal>`;
-/** A tax currency code (or none) and amount-only tax totals, all kept. */
+/**
+ * A tax currency code (or none) and amount-only tax totals, kept. The first
+ * code is the document's own (tax_currency.code); an empty one, which the
+ * JSON can't give, and a second are kept.
+ */
 function withTaxCurrency(codes: string[], totals: string[]) {
   let xml = INVOICE;
   xml = before(
@@ -127,9 +137,12 @@ function withTaxCurrency(codes: string[], totals: string[]) {
   return {
     xml,
     kept: [
-      ...codes.map((_, i) => `/Invoice/cbc:TaxCurrencyCode[${i + 1}]`),
+      ...codes.flatMap((code, i) =>
+        i === 0 && code !== "" ? [] : [`/Invoice/cbc:TaxCurrencyCode[${i + 1}]`],
+      ),
       ...totals.map((_, i) => `/Invoice/cac:TaxTotal[${i + 2}]`),
     ],
+    fields: codes[0] === undefined || codes[0] === "" ? [] : ["/Invoice/cbc:TaxCurrencyCode[1]"],
   };
 }
 
@@ -153,7 +166,7 @@ const period = (codes: string[], taxPoint = false) => {
 
 const c = (
   name: string,
-  doc: { xml: string; kept: string[] },
+  doc: { xml: string; kept: string[]; fields?: string[] },
   expect: Record<Target, string[]>,
   hidden?: string[],
   limit?: KeptCase["limit"],
@@ -161,6 +174,7 @@ const c = (
   name,
   xml: doc.xml,
   kept: doc.kept,
+  ...(doc.fields === undefined ? {} : { fields: doc.fields }),
   expect,
   ...(hidden === undefined ? {} : { hidden }),
   ...(limit === undefined ? {} : { limit }),
@@ -366,21 +380,23 @@ const withPrepaid = (paid: boolean) => {
     kept: ["/Invoice/cac:PrepaidPayment[1]"],
   };
 };
-/** INVOICE in tax currency NZD (kept), with a tax total kept on line 1 in `currency`. */
+/** INVOICE in tax currency NZD (tax_currency.code), with a tax total kept on line 1 in `currency`. */
 const withLineTotal = (currency: string | undefined, rows = "") => {
   const code = INVOICE.replace(
     /(<cbc:DocumentCurrencyCode>[^<]*<\/cbc:DocumentCurrencyCode>)/,
     "$1<cbc:TaxCurrencyCode>NZD</cbc:TaxCurrencyCode>",
   );
+  const fields = ["/Invoice/cbc:TaxCurrencyCode[1]"];
   return currency === undefined
-    ? { xml: code, kept: ["/Invoice/cbc:TaxCurrencyCode[1]"] }
+    ? { xml: code, kept: [], fields }
     : {
         xml: before(
           code,
           "<cac:Item>",
           `<cac:TaxTotal><cbc:TaxAmount currencyID="${currency}">1.00</cbc:TaxAmount>${rows}</cac:TaxTotal>`,
         ),
-        kept: ["/Invoice/cbc:TaxCurrencyCode[1]", "/Invoice/cac:InvoiceLine[1]/cac:TaxTotal[1]"],
+        kept: ["/Invoice/cac:InvoiceLine[1]/cac:TaxTotal[1]"],
+        fields,
       };
 };
 const TOTAL_CASES: KeptCase[] = [
@@ -390,6 +406,8 @@ const TOTAL_CASES: KeptCase[] = [
     "a tax currency with no tax total in it",
     withLineTotal(undefined),
     both(["ibr-053", "ibr-084", "aligned-ibrp-022"]),
+    // With nothing kept, toUbl's own checks of tax_currency.
+    ["ibr-053", "ibr-084", "aligned-ibrp-022"],
   ),
   c(
     "a credit note's second tax total that isn't its breakdown's sum, refused at 1.1.3 as the library's limit",
@@ -1167,16 +1185,22 @@ export const CASES: KeptCase[] = [
     "a tax currency with no total",
     withTaxCurrency(["NZD"], []),
     both(["aligned-ibrp-022", "ibr-053", "ibr-084"]),
+    // With nothing kept, toUbl's own checks of tax_currency.
+    ["aligned-ibrp-022", "ibr-053", "ibr-084"],
   ),
   c(
     "a tax currency that is the document's",
     withTaxCurrency(["AUD"], [taxTotal("30.00")]),
     both(["ibr-077"]),
+    // The code alone: toUbl's own check of tax_currency.code.
+    ["ibr-077"],
   ),
   c(
     "a tax currency off the list",
     withTaxCurrency(["ZZZ"], [taxTotal("30.00", "ZZZ")]),
     both(["ibr-cl-03", "ibr-cl-05"]),
+    // The code alone: toUbl's own check of tax_currency.code.
+    ["ibr-cl-05"],
   ),
   c(
     "a tax currency with a space",
@@ -1186,11 +1210,13 @@ export const CASES: KeptCase[] = [
   c(
     "an empty tax currency",
     withTaxCurrency([""], [taxTotal("30.00")]),
+    // toJson keeps an empty code: checked against the list (ibr-cl-05).
     by(["ibr-053", "ibr-084", "ibr-cl-05"], ["ibr-053", "ibr-079", "ibr-084", "ibr-cl-05"]),
   ),
   c(
     "two tax currencies (the schema refuses it)",
     withTaxCurrency(["NZD", "NZD"], [taxTotal("30.00")]),
+    // The kept second code is refused beside the first: the schema allows one.
     both(["unmapped"]),
   ),
   c(

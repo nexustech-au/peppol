@@ -81,16 +81,18 @@ const IDENTIFIERS = [
   "ibr-116",
 ];
 
-/** The tax currency's rules, read on the root's tax currency code and tax totals. */
-const TAX_CURRENCY = [
-  "ibr-cl-05",
-  "ibr-077",
-  "ibr-053",
-  "aligned-ibrp-022",
-  "ibr-sr-66",
-  "ibr-084",
-  "ibr-sr-65",
-];
+/**
+ * The tax currency's rules that read the root's tax totals, a kept one
+ * among them, beside the tax currency code (the JSON's tax_currency).
+ */
+const TAX_CURRENCY = ["ibr-053", "aligned-ibrp-022", "ibr-sr-66", "ibr-084", "ibr-sr-65"];
+
+/**
+ * A kept tax currency code's: its list, and the rules above. It is refused
+ * under `unmapped` when it is a second one, or one on the list (which is
+ * given in tax_currency), so the rules that compare it aren't reached.
+ */
+const TAX_CURRENCY_CODE = ["ibr-cl-05", "ibr-077", ...TAX_CURRENCY];
 
 /**
  * Rules evaluated on every kept fragment: an empty element, an exemption
@@ -126,7 +128,7 @@ const BY_PLACE: Readonly<Record<KeptPlace, readonly string[]>> = {
     "aligned-ibrp-o-13-aunz",
     "aligned-ibrp-o-14-aunz",
   ],
-  "tax-currency": TAX_CURRENCY,
+  "tax-currency": TAX_CURRENCY_CODE,
   "base-quantity": ["ibr-087", "ibr-088", "aligned-ibrp-053"],
   "period-code": ["aligned-ibrp-cl-02", "ibr-sr-49", "aligned-ibrp-006"],
   classification: ["ibr-065", "ibr-cl-13"],

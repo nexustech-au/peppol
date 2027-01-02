@@ -49,6 +49,7 @@ import {
   type References,
   type TaxBreakdown,
   type TaxCode,
+  type TaxCurrency,
   type Totals,
   type UnmappedFragment,
 } from "./document";
@@ -68,6 +69,7 @@ import { type ConversionReport, type DerivedTerm, newReport } from "./report";
 import { bookkeeScheme, identifierRule } from "./schemes";
 import { shown } from "./shown";
 import { CUSTOMIZATION_ID, DEFAULT_TARGET, isTarget, type Target } from "./targets";
+import { carriesNoGst, taxCurrencyWarning } from "./tax-currency";
 import { isUuidv7 } from "./uuid";
 import { parseXml, type XmlLimits } from "./xml/parse";
 import { NS, stepName, textOf, type XmlElement, xmlTrim } from "./xml/tree";
@@ -286,6 +288,28 @@ function tidy<T extends object>(value: T): T | undefined {
   return Object.keys(out).length === 0 ? undefined : (out as T);
 }
 
+/**
+ * True for a tax total that holds its tax amount alone, in one of
+ * `currencies` as printed: no attribute, no other child, and no attribute on
+ * the amount but its currencyID. The JSON's tax currency total holds nothing
+ * more.
+ */
+function amountAloneIn(total: XmlElement, currencies: readonly string[]): boolean {
+  const children = total.children.filter((c): c is XmlElement => c.kind === "element");
+  const amount = children[0];
+  return (
+    total.attrs.length === 0 &&
+    children.length === 1 &&
+    amount !== undefined &&
+    amount.ns === NS.cbc &&
+    amount.local === "TaxAmount" &&
+    amount.attrs.length === 1 &&
+    amount.attrs[0]?.ns === "" &&
+    amount.attrs[0]?.local === "currencyID" &&
+    currencies.includes(amount.attrs[0]?.value as string)
+  );
+}
+
 function accountScheme(branch: string | undefined, id: string): string | undefined {
   if (branch !== undefined && /^\d{3}-?\d{3}$/.test(branch)) return "AU:BSB";
   if (branch?.startsWith("NPP-")) return "AU:PAYID";
@@ -373,16 +397,21 @@ export function toJson(xml: string | Uint8Array, options: ToJsonOptions = {}): T
     .map((n) => r.value(n))
     .filter((n) => n !== undefined);
   const currency = r.code(root, cbc("DocumentCurrencyCode"));
-  // Amounts: a currencyID equal to the document currency is mapped; another is kept.
+  // Amounts: a currencyID equal to the document currency (`own`; the tax
+  // currency for its tax total) is mapped; another is kept.
   // Any xs:decimal form ("+110.00", "110.") is written in the JSON form, with every
   // decimal place kept; anything else is kept as printed for toUbl to refuse.
-  const money = (parent: XmlElement | undefined, step: Step): string | undefined => {
+  const money = (
+    parent: XmlElement | undefined,
+    step: Step,
+    own = currency,
+  ): string | undefined => {
     const el = r.one(parent, step);
     const printed = r.value(el, "xml");
     if (printed === undefined || el === undefined) return printed;
     const cur = r.peekAttr(el, "currencyID");
     // Another currency is warned with every position ibr-126 tests (see below).
-    if (cur === undefined || cur === currency) r.useAttr(el, "currencyID");
+    if (cur === undefined || cur === own) r.useAttr(el, "currencyID");
     // PINT A-NZ reads some amounts as raw text: padding that it counts is warned.
     const raw = textOf(el);
     if (raw !== printed) {
@@ -765,6 +794,34 @@ export function toJson(xml: string | Uint8Array, options: ToJsonOptions = {}): T
         {}) as TaxBreakdown;
     });
 
+  // The tax accounting currency (ibt-006), read as a code is, and its tax
+  // total (ibt-111): the first tax total at the root, other than the one
+  // mapped, that holds only its amount, in that currency: the code read, or
+  // the code as printed, as ibr-053 compares them (a padded currencyID beside
+  // a padded code passes it). Any other stays kept as received, and toUbl
+  // checks it beside these.
+  const taxCurrencyCodeEl = r.one(root, cbc("TaxCurrencyCode"));
+  const taxCurrencyCode = r.code(root, cbc("TaxCurrencyCode"));
+  const taxCurrencyTotal =
+    taxCurrencyCode === undefined
+      ? undefined
+      : taxTotals.find(
+          (tt) =>
+            tt !== taxTotal &&
+            amountAloneIn(tt, [taxCurrencyCode, textOf(taxCurrencyCodeEl as XmlElement)]),
+        );
+  const taxCurrencyField = tidy<Partial<TaxCurrency>>({
+    code: taxCurrencyCode,
+    amount:
+      taxCurrencyTotal === undefined
+        ? undefined
+        : money(
+            taxCurrencyTotal,
+            cbc("TaxAmount"),
+            r.peekAttr(r.one(taxCurrencyTotal, cbc("TaxAmount")), "currencyID"),
+          ),
+  });
+
   const lmt = r.one(root, cac("LegalMonetaryTotal"));
   const totals = tidy<Partial<Totals>>({
     lines: money(lmt, cbc("LineExtensionAmount")),
@@ -792,6 +849,22 @@ export function toJson(xml: string | Uint8Array, options: ToJsonOptions = {}): T
   });
 
   const sellerCountry = supplier?.address?.country;
+  // A tax currency that isn't the seller country's GST currency, or none with
+  // an invoice in another currency: warned, nothing changed.
+  // One that carries no GST, every category out of scope, isn't warned.
+  const taxCurrencyWarned = taxCurrencyWarning(
+    sellerCountry,
+    currency,
+    taxCurrencyField?.code,
+    carriesNoGst({
+      tax_codes: codes.list,
+      lines,
+      allowances_charges: allowancesCharges,
+      taxes,
+    }),
+  );
+  if (taxCurrencyWarned !== undefined)
+    warn("W_TAX_CURRENCY", taxCurrencyWarned.detail, taxCurrencyWarned.pointer);
   for (const [index, code] of codes.list.entries()) {
     // One percent printed more than one way: one code, with one text.
     const texts = codes.texts.get(code.id);
@@ -836,6 +909,8 @@ export function toJson(xml: string | Uint8Array, options: ToJsonOptions = {}): T
     type,
     type_code: typeOther,
     currency,
+    // Required in the type; a code with no tax total in it is read without one.
+    tax_currency: taxCurrencyField as TaxCurrency | undefined,
     // Required in the type; a UBL with no ID (ibt-001) is read without one.
     number: number as string,
     issue_date: issueDate,
@@ -1098,7 +1173,7 @@ export function toJson(xml: string | Uint8Array, options: ToJsonOptions = {}): T
   if (taxCurrencyEl !== undefined && !listed(taxCurrency as string))
     currencyWarning(
       "ibr-cl-05",
-      `The tax currency "${taxCurrency}" isn't an ISO 4217 code PINT A-NZ takes: it is kept as received`,
+      `The tax currency "${taxCurrency}" isn't an ISO 4217 code PINT A-NZ takes: it is read as given`,
       taxCurrencyEl,
     );
   // ibr-cl-03: each amount's currencyID, once trimmed (at 1.1.4 a paid and a per-unit amount too).
