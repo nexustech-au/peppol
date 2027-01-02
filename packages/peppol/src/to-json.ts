@@ -35,6 +35,7 @@ import {
   type Delivery,
   type DocumentType,
   type Identifier,
+  type InvoicePeriod,
   type ItemTax,
   type Line,
   type LineAllowanceCharge,
@@ -414,7 +415,12 @@ export function toJson(xml: string | Uint8Array, options: ToJsonOptions = {}): T
   references.receipt = r.get(root, cac("ReceiptDocumentReference"), cbc("ID"));
   references.tender = r.get(root, cac("OriginatorDocumentReference"), cbc("ID"));
 
-  const period = periodOf(r, r.one(root, cac("InvoicePeriod")));
+  const periodEl = r.one(root, cac("InvoicePeriod"));
+  // The tax point date code (ibt-008) is the invoicing period's alone, read as given.
+  const period = tidy<InvoicePeriod>({
+    ...periodOf(r, periodEl),
+    tax_point_code: r.code(periodEl, cbc("DescriptionCode")),
+  });
 
   const preceding = r.all(root, cac("BillingReference")).flatMap((br) => {
     const ref = r.one(br, cac("InvoiceDocumentReference"));

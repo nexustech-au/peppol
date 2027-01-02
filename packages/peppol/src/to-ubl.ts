@@ -1113,7 +1113,9 @@ export const DOCUMENT_SHAPE: Field = field("type", {
     number: filled("ibt-001"),
     issue_date: filled("ibt-002"),
     due_date: filled("ibt-009"),
-    period: period("ibg-14", "ibt-073", "ibt-074"),
+    period: field("ibg-14", {
+      fields: { start: text("ibt-073"), end: text("ibt-074"), tax_point_code: text("ibt-008") },
+    }),
     supplier: party(
       "ibg-04",
       ["ibt-027", "ibt-031", "ibt-029", "ibt-034"],
@@ -3635,6 +3637,13 @@ function convert(
       reasons(line.allowances_charges, `/lines/${i}/allowances_charges`, true);
       check(lists.unit, line.unit_code, ["ibr-cl-23"], `/lines/${i}/unit_code`, "The unit code");
     });
+    check(
+      lists.taxPoint,
+      doc.period?.tax_point_code,
+      ["aligned-ibrp-cl-02"],
+      "/period/tax_point_code",
+      "The tax point date code",
+    );
     // xs:date, as the schema reads it: XML whitespace aside, a year (four
     // digits, not 0000, or more with no leading zero, and an optional minus),
     // a month and a day that exist, and an optional time zone.
@@ -4660,6 +4669,7 @@ function convert(
     b.group("cac:InvoicePeriod", [
       b.leaf("cbc:StartDate", doc.period?.start, "/period/start"),
       b.leaf("cbc:EndDate", doc.period?.end, "/period/end"),
+      b.leaf("cbc:DescriptionCode", doc.period?.tax_point_code, "/period/tax_point_code"),
     ]),
     refs.purchase_order === undefined
       ? undefined

@@ -32,6 +32,10 @@ const PLACES: readonly [KeptPlace, string][] = [
   ["tax-currency", `R/cbc:TaxCurrencyCode${N}`],
   ["base-quantity", `L/cac:Price${N}/cbc:BaseQuantity${N}`],
   ["period-code", `R/cac:InvoicePeriod${N}/cbc:DescriptionCode${N}`],
+  // A line's period has no tax point date code in the JSON: one received beside
+  // its dates is kept (aligned-ibrp-cl-02 reads it; ibr-sr-49 and
+  // aligned-ibrp-006 read the document's period only).
+  ["period-code", `L/cac:InvoicePeriod${N}/cbc:DescriptionCode${N}`],
   ["classification", `L/cac:Item${N}/cac:CommodityClassification${N}`],
   ["line-reference", `L/cac:DocumentReference${N}`],
   ["payee", `R/cac:PayeeParty${N}`],

@@ -649,14 +649,14 @@ export function keptChecks(
     }
   }
 
-  // The invoicing period's description code.
+  // A period's description code, the document's or a line's (aligned-ibrp-cl-02 reads both).
   for (const p of kept("period-code")) {
-    if (!["3", "35", "432"].includes(normalizeSpace(textOf(p.el))))
+    if (!lists.taxPoint.has(normalizeSpace(textOf(p.el))))
       fail(
         "aligned-ibrp-cl-02",
         "invalid_value",
         p.index,
-        `The kept invoicing period description code, "${textOf(p.el)}", isn't 3, 35 or 432`,
+        `The kept period description code, "${textOf(p.el)}", isn't 3, 35 or 432`,
       );
   }
   const periodCodes = down(root, "cac:InvoicePeriod", "cbc:DescriptionCode");

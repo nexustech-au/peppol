@@ -125,7 +125,7 @@ const DOCUMENT: Spec = obj("type", {
   number: S("ibt-001"),
   issue_date: S("ibt-002"),
   due_date: S("ibt-009"),
-  period: period("ibg-14", "ibt-073", "ibt-074"),
+  period: obj("ibg-14", { start: S("ibt-073"), end: S("ibt-074"), tax_point_code: S("ibt-008") }),
   supplier: party(
     "ibg-04",
     ["ibt-027", "ibt-031", "ibt-029", "ibt-034"],
@@ -554,7 +554,7 @@ const CASES = FIELDS.flatMap(({ pointer, kind, rule }) =>
 
 test("the table has every field and wrong type", () => {
   // Update with the table: a field left out of it shows here.
-  expect({ fields: FIELDS.length, cases: CASES.length }).toEqual({ fields: 248, cases: 1247 });
+  expect({ fields: FIELDS.length, cases: CASES.length }).toEqual({ fields: 249, cases: 1252 });
 });
 
 describe("a wrong-typed value is refused at its pointer, under its rule", () => {
