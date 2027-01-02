@@ -66,7 +66,11 @@ import { parseXml, type XmlLimits } from "./xml/parse";
 import { NS, stepName, textOf, type XmlElement, xmlTrim } from "./xml/tree";
 import { canonicalXml, escapeAttribute } from "./xml/write";
 
-const TEN: Decimal = { units: 10n, scale: 0 };
+/** Each country's standard GST rate, and how its seller is named in a warning. */
+const STANDARD_RATES = new Map<string, { percent: Decimal; seller: string }>([
+  ["AU", { percent: { units: 10n, scale: 0 }, seller: "an Australian seller" }],
+  ["NZ", { percent: { units: 15n, scale: 0 }, seller: "a New Zealand seller" }],
+]);
 
 /** Options for {@link toJson}. */
 export interface ToJsonOptions extends XmlLimits {
@@ -786,12 +790,13 @@ export function toJson(xml: string | Uint8Array, options: ToJsonOptions = {}): T
         reason: `The percent is printed as ${[...texts.printed].join(" and ")}, one rate: one tax code, with ${texts.fromRow ? "the tax breakdown's" : "its first item's"} text`,
         pointer: `/tax_codes/${index}/percent`,
       });
-    if (code.rate === "standard" && sellerCountry === "AU") {
+    const standard = sellerCountry === undefined ? undefined : STANDARD_RATES.get(sellerCountry);
+    if (code.rate === "standard" && standard !== undefined) {
       const percent = parseDecimal(code.percent ?? "");
-      if (percent !== null && compare(percent, TEN) !== 0) {
+      if (percent !== null && compare(percent, standard.percent) !== 0) {
         warn(
           "W_GST_RATE",
-          `Standard rate of ${code.percent}% from an Australian seller`,
+          `Standard rate of ${code.percent}% from ${standard.seller}`,
           `/tax_codes/${index}/percent`,
         );
       }

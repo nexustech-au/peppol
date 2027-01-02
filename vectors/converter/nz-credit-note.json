@@ -1,0 +1,108 @@
+{
+  "$comment": "Converter test vector for @nexustech/au-einvoice. CC0-1.0: no rights reserved. Every party, number and address is fictitious; the ABNs, NZBNs and GST numbers are valid check-digit examples.",
+  "license": "CC0-1.0",
+  "name": "nz-credit-note",
+  "description": "A New Zealand credit note at 15% (positive amounts) that refers to the invoice it credits.",
+  "covers": ["ibg-03", "ibt-025"],
+  "document": {
+    "bookkee": "0.3",
+    "id": "019400a0-0000-7000-8000-00000000002a",
+    "type": "credit_note",
+    "currency": "NZD",
+    "number": "KC-0031",
+    "issue_date": "2026-11-28",
+    "supplier": {
+      "name": "Example Plumbing NZ Limited",
+      "tax_id": {
+        "scheme": "NZ:GST",
+        "value": "49-091-850"
+      },
+      "identifiers": [
+        {
+          "scheme": "NZ:NZBN",
+          "value": "9429000000017"
+        }
+      ],
+      "address": {
+        "lines": ["10 Lambton Quay"],
+        "locality": "Wellington",
+        "postcode": "6011",
+        "country": "NZ"
+      }
+    },
+    "buyer": {
+      "name": "Example Supplies NZ Limited",
+      "tax_id": {
+        "scheme": "NZ:GST",
+        "value": "35-901-981"
+      },
+      "identifiers": [
+        {
+          "scheme": "NZ:NZBN",
+          "value": "9429000000024"
+        }
+      ],
+      "address": {
+        "lines": ["22 Queen St"],
+        "locality": "Auckland",
+        "postcode": "1010",
+        "country": "NZ"
+      }
+    },
+    "references": {
+      "purchase_order": "PO-5521"
+    },
+    "preceding": [
+      {
+        "number": "K-0501",
+        "issue_date": "2026-11-28"
+      }
+    ],
+    "tax_codes": [
+      {
+        "id": "S15",
+        "category": "GST",
+        "rate": "standard",
+        "percent": "15"
+      }
+    ],
+    "lines": [
+      {
+        "id": "1",
+        "name": "Copper pipe",
+        "description": "Returned copper pipe, 15 mm, 3 m",
+        "quantity": "2",
+        "unit": "each",
+        "unit_code": "EA",
+        "unit_price": "38.50",
+        "tax": {
+          "code": "S15",
+          "amount": "11.55"
+        },
+        "net": "77.00"
+      }
+    ],
+    "taxes": [
+      {
+        "code": "S15",
+        "base": "77.00",
+        "amount": "11.55"
+      }
+    ],
+    "totals": {
+      "lines": "77.00",
+      "net": "77.00",
+      "tax": "11.55",
+      "total": "88.55",
+      "due": "88.55"
+    }
+  },
+  "expect": {
+    "ok": true,
+    "derived": ["ibt-034", "ibt-049", "ibt-030", "ibt-047"],
+    "warnings": []
+  },
+  "options": {
+    "target": "pint-aunz@1.1.4"
+  }
+}

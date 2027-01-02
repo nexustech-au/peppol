@@ -1392,6 +1392,94 @@ describe("toJson maps the document", () => {
     }
   });
 
+  test("an AU or NZ seller's address, identifier and legal id read alike: as given, a failed check warned", () => {
+    // The seller's EndpointID, PartyIdentification ID and legal CompanyID, all
+    // under one ICD code, one of them `bad`.
+    const sellerIds = (xml: string, icd: string, good: string, bad: string, where: string) => {
+      const from = xml.indexOf("<cac:AccountingSupplierParty>");
+      const to = xml.indexOf("</cac:AccountingSupplierParty>");
+      const v = (at: string) => (where === at ? bad : good);
+      const party = xml
+        .slice(from, to)
+        .replace(
+          /<cbc:EndpointID schemeID="\d+">[^<]*</,
+          `<cbc:EndpointID schemeID="${icd}">${v("endpoint")}<`,
+        )
+        .replace(
+          /(<cac:PartyIdentification>\s*)<cbc:ID schemeID="\d+">[^<]*</,
+          `$1<cbc:ID schemeID="${icd}">${v("id")}<`,
+        )
+        .replace(
+          /(<cac:PartyLegalEntity>[\s\S]*?)<cbc:CompanyID schemeID="\d+">[^<]*</,
+          `$1<cbc:CompanyID schemeID="${icd}">${v("legal")}<`,
+        );
+      return xml.slice(0, from) + party + xml.slice(to);
+    };
+    const PARTY = "/Invoice/cac:AccountingSupplierParty[1]/cac:Party[1]";
+    const paths = {
+      endpoint: [`${PARTY}/cbc:EndpointID[1]`, "EndpointID"],
+      id: [`${PARTY}/cac:PartyIdentification[1]/cbc:ID[1]`, "ID"],
+      legal: [`${PARTY}/cac:PartyLegalEntity[1]/cbc:CompanyID[1]`, "CompanyID"],
+    } as const;
+    const countries = [
+      [
+        "AU",
+        ubl("parties"),
+        "0151",
+        "AU:ABN",
+        "51824753556",
+        "51824753557",
+        "ibr-120",
+        "ABN: 11 digits",
+      ],
+      [
+        "NZ",
+        ubl("nz-seller"),
+        "0088",
+        "NZ:NZBN",
+        "9429000000017",
+        "9429000000018",
+        "ibr-068",
+        "GLN: digits",
+      ],
+    ] as const;
+    for (const [country, xml, icd, scheme, good, bad, rule, what] of countries) {
+      for (const where of ["none", "endpoint", "id", "legal"] as const) {
+        const { document, report } = toJson(sellerIds(xml, icd, good, bad, where));
+        const v = (at: string) => (where === at ? bad : good);
+        expect({ country, where, endpoint: document.supplier?.endpoint }).toEqual({
+          country,
+          where,
+          endpoint: { scheme: icd, value: v("endpoint") },
+        });
+        expect({ country, where, ids: document.supplier?.identifiers }).toEqual({
+          country,
+          where,
+          ids: [
+            { scheme, value: v("id") },
+            { scheme, value: v("legal"), legal: true },
+          ],
+        });
+        const warned = report.warnings.filter((w) => w.code === "W_IDENTIFIER");
+        expect({ country, where, warned }).toEqual({
+          country,
+          where,
+          warned:
+            where === "none"
+              ? []
+              : [
+                  {
+                    code: "W_IDENTIFIER",
+                    rule,
+                    detail: `[${rule}] ${paths[where][1]} ${bad} (schemeID ${icd}) isn't a valid ${what} with its check digit; it is read as given`,
+                    path: paths[where][0],
+                  },
+                ],
+        });
+      }
+    }
+  });
+
   test("an identifier is trimmed of XML whitespace only: a no-break space is kept, and warned", () => {
     const xml = edit(
       INVOICE,
@@ -1965,6 +2053,52 @@ describe("toJson: tax codes by reference", () => {
       detail: "Standard rate of 15% from an Australian seller",
       pointer: "/tax_codes/0/percent",
     });
+  });
+
+  test("W_GST_RATE follows the seller's country: AU 10%, NZ 15%, no other country", () => {
+    const NZ_15 = ubl("minimal-q-nz-15");
+    const percent = (xml: string, from: string, to: string) =>
+      edit(
+        xml,
+        new RegExp(`<cbc:Percent>${from}</cbc:Percent>`, "g"),
+        `<cbc:Percent>${to}</cbc:Percent>`,
+      );
+    // The seller's country, the first IdentificationCode in each vector's UBL.
+    const sellerIn = (xml: string, from: string, to: string) =>
+      edit(
+        xml,
+        `<cbc:IdentificationCode>${from}</cbc:IdentificationCode>`,
+        `<cbc:IdentificationCode>${to}</cbc:IdentificationCode>`,
+      );
+    const rate = (xml: string) =>
+      toJson(xml).report.warnings.filter((w) => w.code === "W_GST_RATE");
+    const at = (detail: string) => [
+      { code: "W_GST_RATE", detail, pointer: "/tax_codes/0/percent" },
+    ];
+    expect(rate(percent(INVOICE, "10", "15"))).toEqual(
+      at("Standard rate of 15% from an Australian seller"),
+    );
+    expect(rate(percent(NZ_15, "15", "10"))).toEqual(
+      at("Standard rate of 10% from a New Zealand seller"),
+    );
+    expect(rate(percent(NZ_15, "15", "12.5"))).toEqual(
+      at("Standard rate of 12.5% from a New Zealand seller"),
+    );
+    // Each country's own rate, however printed, is not warned.
+    expect(rate(INVOICE)).toEqual([]);
+    expect(rate(NZ_15)).toEqual([]);
+    expect(rate(percent(NZ_15, "15", "15.00"))).toEqual([]);
+    // Nor is a seller in another country, or one with no country, at either rate.
+    expect(rate(sellerIn(INVOICE, "AU", "SG"))).toEqual([]);
+    expect(rate(percent(sellerIn(INVOICE, "AU", "SG"), "10", "15"))).toEqual([]);
+    expect(rate(sellerIn(NZ_15, "NZ", "SG"))).toEqual([]);
+    expect(rate(edit(NZ_15, "<cbc:IdentificationCode>NZ</cbc:IdentificationCode>", ""))).toEqual(
+      [],
+    );
+    // The seller's country counts, not the buyer's: an NZ seller to an AU buyer at 10%.
+    expect(rate(sellerIn(INVOICE, "AU", "NZ"))).toEqual(
+      at("Standard rate of 10% from a New Zealand seller"),
+    );
   });
 });
 

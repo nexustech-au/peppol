@@ -1,0 +1,98 @@
+{
+  "$comment": "Converter test vector for @nexustech/au-einvoice. CC0-1.0: no rights reserved. Every party, number and address is fictitious; the ABNs, NZBNs and GST numbers are valid check-digit examples.",
+  "license": "CC0-1.0",
+  "name": "nz-out-of-scope-only",
+  "description": "A New Zealand supplier not registered for GST: one O breakdown, no rate and no GST number (PINT forbids a seller tax id with O); the NZBN is its electronic address and legal registration.",
+  "covers": ["ibt-030", "ibt-034", "ibt-118"],
+  "document": {
+    "bookkee": "0.3",
+    "id": "019400a0-0000-7000-8000-00000000002c",
+    "type": "invoice",
+    "currency": "NZD",
+    "number": "TL-0088",
+    "issue_date": "2026-11-28",
+    "due_date": "2026-12-20",
+    "supplier": {
+      "name": "Example Lawn Care NZ",
+      "identifiers": [
+        {
+          "scheme": "NZ:NZBN",
+          "value": "9429000000031"
+        }
+      ],
+      "address": {
+        "lines": ["5 Cuba St"],
+        "locality": "Wellington",
+        "postcode": "6011",
+        "country": "NZ"
+      }
+    },
+    "buyer": {
+      "name": "Example Supplies NZ Limited",
+      "tax_id": {
+        "scheme": "NZ:GST",
+        "value": "35-901-981"
+      },
+      "identifiers": [
+        {
+          "scheme": "NZ:NZBN",
+          "value": "9429000000024"
+        }
+      ],
+      "address": {
+        "lines": ["22 Queen St"],
+        "locality": "Auckland",
+        "postcode": "1010",
+        "country": "NZ"
+      }
+    },
+    "references": {
+      "purchase_order": "PO-5521"
+    },
+    "tax_codes": [
+      {
+        "id": "O",
+        "category": "GST",
+        "rate": "out_of_scope"
+      }
+    ],
+    "lines": [
+      {
+        "id": "1",
+        "name": "Lawn mowing",
+        "description": "Lawn mowing",
+        "quantity": "3",
+        "unit": "hour",
+        "unit_code": "HUR",
+        "unit_price": "40.00",
+        "tax": {
+          "code": "O",
+          "amount": "0.00"
+        },
+        "net": "120.00"
+      }
+    ],
+    "taxes": [
+      {
+        "code": "O",
+        "base": "120.00",
+        "amount": "0.00"
+      }
+    ],
+    "totals": {
+      "lines": "120.00",
+      "net": "120.00",
+      "tax": "0.00",
+      "total": "120.00",
+      "due": "120.00"
+    }
+  },
+  "expect": {
+    "ok": true,
+    "derived": ["ibt-034", "ibt-049", "ibt-030", "ibt-047"],
+    "warnings": []
+  },
+  "options": {
+    "target": "pint-aunz@1.1.4"
+  }
+}
