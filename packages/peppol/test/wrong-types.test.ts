@@ -69,12 +69,13 @@ const address = (group: string, [line, city, region, post, country]: readonly st
   });
 const party = (
   group: string,
-  [name, taxId, ids, endpoint]: readonly string[],
+  [name, taxId, ids, endpoint, trading]: readonly string[],
   addr: Spec,
   [contact, contactName, phone, email]: readonly string[],
 ) =>
   obj(group, {
     name: S(name as string),
+    trading_name: S(trading as string),
     tax_id: schemed(taxId as string),
     identifiers: list(
       ids as string,
@@ -129,13 +130,13 @@ const DOCUMENT: Spec = obj("type", {
   period: obj("ibg-14", { start: S("ibt-073"), end: S("ibt-074"), tax_point_code: S("ibt-008") }),
   supplier: party(
     "ibg-04",
-    ["ibt-027", "ibt-031", "ibt-029", "ibt-034"],
+    ["ibt-027", "ibt-031", "ibt-029", "ibt-034", "ibt-028"],
     address("ibg-05", ["ibt-035", "ibt-037", "ibt-039", "ibt-038", "ibt-040"]),
     ["ibg-06", "ibt-041", "ibt-042", "ibt-043"],
   ),
   buyer: party(
     "ibg-07",
-    ["ibt-044", "ibt-048", "ibt-046", "ibt-049"],
+    ["ibt-044", "ibt-048", "ibt-046", "ibt-049", "ibt-045"],
     address("ibg-08", ["ibt-050", "ibt-052", "ibt-054", "ibt-053", "ibt-055"]),
     ["ibg-09", "ibt-056", "ibt-057", "ibt-058"],
   ),
@@ -556,7 +557,7 @@ const CASES = FIELDS.flatMap(({ pointer, kind, rule }) =>
 
 test("the table has every field and wrong type", () => {
   // Update with the table: a field left out of it shows here.
-  expect({ fields: FIELDS.length, cases: CASES.length }).toEqual({ fields: 252, cases: 1267 });
+  expect({ fields: FIELDS.length, cases: CASES.length }).toEqual({ fields: 254, cases: 1277 });
 });
 
 describe("a wrong-typed value is refused at its pointer, under its rule", () => {
